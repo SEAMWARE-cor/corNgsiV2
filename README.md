@@ -10,8 +10,8 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 
 | Route | NGSIv2 parameters |
 |---|---|
-| `GET /v2/entities` | `id`, `type`, `idPattern`, `attrs`, `q`, `limit`, `offset`, `options` (`keyValues`, `count`) |
-| `GET /v2/entities/{entityId}` | `type`, `attrs`, `options` (`keyValues`) |
+| `GET /v2/entities` | `id`, `type`, `idPattern`, `attrs`, `q`, `scopeQ`, `limit`, `offset`, `options` (`keyValues`, `count`) |
+| `GET /v2/entities/{entityId}` | `type`, `attrs`, `scopeQ`, `options` (`keyValues`) |
 
 Request headers on both routes: `Fiware-Service` and `Fiware-ServicePath` (below).
 
@@ -19,6 +19,9 @@ Each route runs the broker's NGSI-LD operation (Query Entities, Retrieve Entity)
 own entities and answers in NGSIv2 form.
 
 ## How NGSI-LD is shown as NGSIv2
+
+How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-orion.md](doc/differences-from-orion.md).
+
 
 - **Names**: an NGSIv2 request carries no `@context`. Its names are expanded, and the answer's
   names compacted, with the broker's default user `@context` (`--defaultUserContext`).
@@ -37,9 +40,12 @@ own entities and answers in NGSIv2 form.
   entities: a query answers an empty array, a retrieve 404. With both headers naming different
   tenants: 400.
 - **`Fiware-ServicePath`** is the scope selection, NGSI-LD's `scopeQ`, with its grammar and matching:
-  `/a/#` is `/a` and everything below it, `/a/+` one level below, `,` is or, `;` is and. An entity with
-  no Scope matches no `Fiware-ServicePath`. An entity is shown without its Scope, and a retrieve of an
-  entity outside the service path is a 404.
+  `/a/#` is `/a` and everything below it, `/a/+` one level below, `,` is or, `;` is and - except the
+  two paths of NGSIv2's root, which is no NGSI-LD Scope: `/` is the entities with no Scope, `/#` every
+  entity. An entity is shown without its Scope, and a retrieve of an entity outside the service path
+  is a 404.
+- **`scopeQ`** (URL parameter) is NGSI-LD's scope selection, as NGSI-LD has it, beside the strict
+  NGSIv2 `Fiware-ServicePath`. One of the two per request.
 - **`q`** is NGSI-LD's `q`. Where the NGSI-LD version of a parameter does more, the NGSIv2 routes take
   that version.
 - **Errors**: NGSIv2's `{ "error", "description" }`, also for errors raised before the operation runs

@@ -1,0 +1,206 @@
+#
+# FILE            v2_query_ld.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# What the NGSIv2 routes take from NGSI-LD's query side (doc/differences-from-orion.md): OR between q statements,
+# grouping, a sub-attribute (NGSIv2's metadata) and a path into a structured value in one q, a Relationship in
+# q, and type expressions (an entity of several types).
+#
+--NAME--
+ngsiv2 - NGSI-LD's q and type expressions on GET /v2/entities
+
+--TAGS--
+ngsiv2 query q
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. Four entities"
+echo "================="
+ldCreate '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "type": "Property", "value": 31, "accuracy": { "type": "Property", "value": 0.2 } }, "humidity": { "type": "Property", "value": 40 }, "address": { "type": "Property", "value": { "city": "Madrid" } } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "temperature": { "type": "Property", "value": 20, "accuracy": { "type": "Property", "value": 0.8 } }, "humidity": { "type": "Property", "value": 85 }, "address": { "type": "Property", "value": { "city": "Paris" } } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R3", "type": [ "Room", "Sensor" ], "temperature": { "type": "Property", "value": 22 }, "humidity": { "type": "Property", "value": 50 }, "isIn": { "type": "Relationship", "object": "urn:ngsi-ld:Building:B1" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Sensor:S1", "type": "Sensor", "temperature": { "type": "Property", "value": 35 } }'
+echo
+echo
+
+
+echo "02. q=temperature>30|humidity>80 - OR: R1, R2, S1"
+echo "================================================="
+v2Get 'entities?attrs=temperature&options=keyValues&q=temperature>30|humidity>80'
+echo
+echo
+
+
+echo "03. q=(temperature>30|humidity>80);humidity<90 - grouping: R1, R2 (S1 has no humidity)"
+echo "======================================================================================"
+v2Get 'entities?attrs=temperature&options=keyValues&q=(temperature>30|humidity>80);humidity<90'
+echo
+echo
+
+
+echo "04. q=temperature.accuracy<0.5 - a sub-attribute (NGSIv2's metadata): R1"
+echo "========================================================================"
+v2Get 'entities?attrs=temperature&options=keyValues&q=temperature.accuracy<0.5'
+echo
+echo
+
+
+echo "05. q=address[city]==\"Madrid\" - a path into the value: R1"
+echo "==========================================================="
+v2Get 'entities?attrs=address&options=keyValues&q=address%5Bcity%5D==%22Madrid%22'
+echo
+echo
+
+
+echo "06. q=isIn==\"urn:ngsi-ld:Building:B1\" - a Relationship: R3"
+echo "============================================================"
+v2Get 'entities?attrs=isIn&options=keyValues&q=isIn==%22urn:ngsi-ld:Building:B1%22'
+echo
+echo
+
+
+echo "07. type=Room,Sensor - either: all four; type=(Room;Sensor) - both: R3 (shown with its first type)"
+echo "=================================================================================================="
+v2Get 'entities?attrs=temperature&options=keyValues,count&type=Room,Sensor'
+v2Get 'entities?attrs=temperature&options=keyValues,count&type=(Room;Sensor)'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. Four entities
+=================
+201
+201
+201
+201
+
+
+02. q=temperature>30|humidity>80 - OR: R1, R2, S1
+=================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 31,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "temperature": 20,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Sensor:S1",
+    "temperature": 35,
+    "type": "Sensor"
+  }
+]
+
+
+03. q=(temperature>30|humidity>80);humidity<90 - grouping: R1, R2 (S1 has no humidity)
+======================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 31,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "temperature": 20,
+    "type": "Room"
+  }
+]
+
+
+04. q=temperature.accuracy<0.5 - a sub-attribute (NGSIv2's metadata): R1
+========================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 31,
+    "type": "Room"
+  }
+]
+
+
+05. q=address[city]=="Madrid" - a path into the value: R1
+===========================================================
+200
+Content-Type: application/json
+[
+  {
+    "address": {
+      "city": "Madrid"
+    },
+    "id": "urn:ngsi-ld:Room:R1",
+    "type": "Room"
+  }
+]
+
+
+06. q=isIn=="urn:ngsi-ld:Building:B1" - a Relationship: R3
+============================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R3",
+    "isIn": "urn:ngsi-ld:Building:B1",
+    "type": "Room"
+  }
+]
+
+
+07. type=Room,Sensor - either: all four; type=(Room;Sensor) - both: R3 (shown with its first type)
+==================================================================================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 4
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 31,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "temperature": 20,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R3",
+    "temperature": 22,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Sensor:S1",
+    "temperature": 35,
+    "type": "Sensor"
+  }
+]
+200
+Content-Type: application/json
+Fiware-Total-Count: 1
+[
+  {
+    "id": "urn:ngsi-ld:Room:R3",
+    "temperature": 22,
+    "type": "Room"
+  }
+]
+
+
