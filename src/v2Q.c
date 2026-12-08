@@ -104,7 +104,8 @@ bool v2FeaturesCheck(void)
 //
 // q is NGSI-LD's q only when the request asks for it (NGSILD-Features: q). Otherwise it is NGSIv2's Simple Query
 // Language, which NGSI-LD's parser must not see: q and mq are kept as sent, and v2QSet translates them in the
-// routine. Every other parameter means the same in both APIs and goes to the broker's hook.
+// routine. georel and geometry are NGSIv2's with coords, NGSI-LD's with coordinates: kept as sent too, for v2GeoSet.
+// Every other parameter means the same in both APIs and goes to the broker's hook.
 //
 void v2ParamHook(const char* name, const char* value)
 {
@@ -112,6 +113,10 @@ void v2ParamHook(const char* name, const char* value)
     corNgsild.q = (char*) value;
   else if (strcmp(name, "mq") == 0)
     corNgsild.mq = (char*) value;
+  else if (strcmp(name, "georel") == 0)      // NGSIv2's or NGSI-LD's, depending on coords/coordinates: v2GeoSet
+    corNgsild.georel = (char*) value;
+  else if (strcmp(name, "geometry") == 0)    // the same
+    corNgsild.geometry = (char*) value;
   else
     ldParamHook(name, value);
 }

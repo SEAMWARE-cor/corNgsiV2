@@ -10,7 +10,7 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 
 | Route | NGSIv2 parameters |
 |---|---|
-| `GET /v2/entities` | `id`, `type`, `idPattern`, `attrs`, `q`, `mq`, `scopeQ`, `limit`, `offset`, `options` (`keyValues`, `count`) |
+| `GET /v2/entities` | `id`, `type`, `idPattern`, `attrs`, `q`, `mq`, `georel`, `geometry`, `coords`, `coordinates`, `geoproperty`, `scopeQ`, `limit`, `offset`, `options` (`keyValues`, `count`) |
 | `GET /v2/entities/{entityId}` | `type`, `attrs`, `scopeQ`, `options` (`keyValues`) |
 
 Request headers on both routes: `Fiware-Service`, `Fiware-ServicePath` and `NGSILD-Features` (below).
@@ -51,6 +51,9 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
   400. `NGSILD-Features` lists the features for which the request takes NGSI-LD's version; `q` is the only one.
 - **Errors**: NGSIv2's `{ "error", "description" }`, also for errors raised before the operation runs
   (an unknown URL parameter, a non-URI id).
+- **Geo-queries**: NGSIv2's (`georel`, `geometry`, `coords` - latitude first) are translated to NGSI-LD's;
+  NGSI-LD's (`coordinates` - GeoJSON, longitude first) are taken as they are; one of the two per request.
+  `geoproperty` names the GeoProperty the query is on (default `location`): every one is indexed.
 - **Distributed operations**: with the broker's `--distributed`, NGSI-LD's. A query and a retrieve also ask the
   Context Sources registered (through NGSI-LD) for them. A query with no selector (`type`, `attrs`, `q`, a
   geo-query) is too wide to forward and is answered from the broker's own entities.

@@ -1,0 +1,350 @@
+//
+// FILE            v2Geo.c
+//
+// AUTHOR          Ken Zangelin
+//
+// Copyright 2026 Seamware
+// SPDX-License-Identifier: Apache-2.0
+//
+#include <stdbool.h>                                    // bool
+#include <stddef.h>                                     // NULL
+#include <stdlib.h>                                     // strtod
+#include <string.h>                                     // strcmp, strlen, memcpy, strchr, strncmp
+
+#include "corAlloc/corAllocLib.h"                       // corAlloc
+#include "corRest/CorRestState.h"                       // corRest
+#include "corNgsild/corNgsild.h"                        // corNgsild, ldParamHook
+#include "corNgsild/ldError.h"                          // ldError
+#include "corNgsild/LdProblem.h"                        // LD_ERROR_*
+#include "corNgsild/ldCheckGeo.h"                       // ldCheckGeoQuery
+
+#include "v2Geo.h"                                      // Own interface
+
+
+
+// -----------------------------------------------------------------------------
+//
+// geoError - the translation's 400
+//
+static bool geoError(const char* detail, const char* value)
+{
+  ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Invalid geo-query", "%s: '%s'", detail, value);
+  return false;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// Pair - one NGSIv2 coordinate pair, as the client wrote its two numbers
+//
+typedef struct Pair
+{
+  const char* lat;
+  int         latLen;
+  const char* lon;
+  int         lonLen;
+  double      latValue;
+  double      lonValue;
+} Pair;
+
+
+
+// -----------------------------------------------------------------------------
+//
+// numberParse - a number from s, up to the first of the stop characters (or the end); its text in *startP, *lenP
+//
+static const char* numberParse(const char* s, const char* stops, const char** startP, int* lenP, double* valueP)
+{
+  while (*s == ' ')
+    ++s;
+
+  const char* start = s;
+
+  while ((*s != 0) && (strchr(stops, *s) == NULL))
+    ++s;
+
+  const char* end = s;
+
+  while ((end > start) && (end[-1] == ' '))
+    --end;
+
+  if (end == start)
+    return NULL;
+
+  char  buf[64];
+  int   len = end - start;
+  char* rest;
+
+  if (len >= (int) sizeof(buf))
+    return NULL;
+
+  memcpy(buf, start, len);
+  buf[len] = 0;
+  *valueP  = strtod(buf, &rest);
+
+  if (*rest != 0)
+    return NULL;
+
+  *startP = start;
+  *lenP   = len;
+
+  return s;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// coordsParse - NGSIv2's coords: "lat,lon;lat,lon;..." into pairV (at most pairMax); the number of pairs, -1 on error
+//
+static int coordsParse(const char* coords, Pair* pairV, int pairMax)
+{
+  const char* s = coords;
+  int         n = 0;
+
+  while (true)
+  {
+    if (n == pairMax)
+      return -1;
+
+    Pair* pP = &pairV[n];
+
+    if ((s = numberParse(s, ",;", &pP->lat, &pP->latLen, &pP->latValue)) == NULL) return -1;
+    if (*s != ',') return -1;
+    if ((s = numberParse(s + 1, ",;", &pP->lon, &pP->lonLen, &pP->lonValue)) == NULL) return -1;
+
+    if ((pP->latValue < -90) || (pP->latValue > 90) || (pP->lonValue < -180) || (pP->lonValue > 180))
+      return -1;
+
+    ++n;
+
+    if (*s == 0)
+      return n;
+    if (*s != ';')
+      return -1;
+    ++s;
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// pairOut - one pair as GeoJSON: [lon,lat], the client's own digits
+//
+static int pairOut(char* out, const char* lon, int lonLen, const char* lat, int latLen)
+{
+  int ix = 0;
+
+  out[ix++] = '[';
+  memcpy(&out[ix], lon, lonLen);  ix += lonLen;
+  out[ix++] = ',';
+  memcpy(&out[ix], lat, latLen);  ix += latLen;
+  out[ix++] = ']';
+
+  return ix;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// coordinatesFromV2 - NGSIv2's geometry + coords as NGSI-LD's geometry + coordinates (GeoJSON, lon before lat)
+//
+//   point     one pair                   Point        [lon,lat]
+//   line      two pairs or more          LineString   [[lon,lat],...]
+//   polygon   four pairs or more         Polygon      [[[lon,lat],...]]
+//   box       two pairs: opposite corners  Polygon    the box's four corners, closed
+//
+static bool coordinatesFromV2(const char* geometry, const char* coords, const char** ldGeometryP, char** ldCoordinatesP)
+{
+  Pair pairV[512];
+  int  pairs = coordsParse(coords, pairV, 512);
+
+  if (pairs < 0)
+    return geoError("coords must be lat,lon pairs separated by ';' (latitude -90..90, longitude -180..180)", coords);
+
+  char* out = corAlloc(corRest.kallocP, 3 * strlen(coords) + 8 * pairs + 160);   // a box writes its corners' numbers more than once
+  int   ix  = 0;
+
+  if (strcmp(geometry, "point") == 0)
+  {
+    if (pairs != 1)
+      return geoError("geometry point takes one coordinate pair", coords);
+
+    *ldGeometryP = "Point";
+    ix = pairOut(out, pairV[0].lon, pairV[0].lonLen, pairV[0].lat, pairV[0].latLen);
+  }
+  else if ((strcmp(geometry, "line") == 0) || (strcmp(geometry, "polygon") == 0))
+  {
+    bool polygon = (geometry[0] == 'p');
+
+    if ((polygon == false) && (pairs < 2))
+      return geoError("geometry line takes two coordinate pairs or more", coords);
+    if ((polygon == true) && (pairs < 4))
+      return geoError("geometry polygon takes four coordinate pairs or more, the last one the first one", coords);
+
+    *ldGeometryP = (polygon == true)? "Polygon" : "LineString";
+
+    if (polygon == true)
+      out[ix++] = '[';
+    out[ix++] = '[';
+    for (int pIx = 0; pIx < pairs; pIx++)
+    {
+      if (pIx != 0)
+        out[ix++] = ',';
+      ix += pairOut(&out[ix], pairV[pIx].lon, pairV[pIx].lonLen, pairV[pIx].lat, pairV[pIx].latLen);
+    }
+    out[ix++] = ']';
+    if (polygon == true)
+      out[ix++] = ']';
+  }
+  else if (strcmp(geometry, "box") == 0)
+  {
+    if (pairs != 2)
+      return geoError("geometry box takes two coordinate pairs, opposite corners", coords);
+
+    int s = (pairV[0].latValue <= pairV[1].latValue)? 0 : 1;   // south
+    int w = (pairV[0].lonValue <= pairV[1].lonValue)? 0 : 1;   // west
+    int n = 1 - s;
+    int e = 1 - w;
+
+    *ldGeometryP = "Polygon";
+
+    out[ix++] = '[';
+    out[ix++] = '[';
+    ix += pairOut(&out[ix], pairV[w].lon, pairV[w].lonLen, pairV[s].lat, pairV[s].latLen);  out[ix++] = ',';
+    ix += pairOut(&out[ix], pairV[e].lon, pairV[e].lonLen, pairV[s].lat, pairV[s].latLen);  out[ix++] = ',';
+    ix += pairOut(&out[ix], pairV[e].lon, pairV[e].lonLen, pairV[n].lat, pairV[n].latLen);  out[ix++] = ',';
+    ix += pairOut(&out[ix], pairV[w].lon, pairV[w].lonLen, pairV[n].lat, pairV[n].latLen);  out[ix++] = ',';
+    ix += pairOut(&out[ix], pairV[w].lon, pairV[w].lonLen, pairV[s].lat, pairV[s].latLen);
+    out[ix++] = ']';
+    out[ix++] = ']';
+  }
+  else
+    return geoError("geometry must be point, line, polygon or box", geometry);
+
+  out[ix] = 0;
+  *ldCoordinatesP = out;
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// georelFromV2 - NGSIv2's georel as NGSI-LD's
+//
+//   near;maxDistance:N;minDistance:M   near;maxDistance==N;minDistance==M
+//   coveredBy                          within
+//   intersects, equals, disjoint       the same
+//
+static char* georelFromV2(const char* georel)
+{
+  const char* semi   = strchr(georel, ';');
+  int         relLen = (semi != NULL)? semi - georel : (int) strlen(georel);
+  const char* ldRel;
+
+  if      ((relLen == 4)  && (strncmp(georel, "near",       4)  == 0))  ldRel = "near";
+  else if ((relLen == 9)  && (strncmp(georel, "coveredBy",  9)  == 0))  ldRel = "within";
+  else if ((relLen == 10) && (strncmp(georel, "intersects", 10) == 0))  ldRel = "intersects";
+  else if ((relLen == 6)  && (strncmp(georel, "equals",     6)  == 0))  ldRel = "equals";
+  else if ((relLen == 8)  && (strncmp(georel, "disjoint",   8)  == 0))  ldRel = "disjoint";
+  else
+  {
+    geoError("georel must be near, coveredBy, intersects, equals or disjoint", georel);
+    return NULL;
+  }
+
+  char* out = corAlloc(corRest.kallocP, strlen(georel) + 16);
+  int   ix  = strlen(ldRel);
+
+  memcpy(out, ldRel, ix);
+
+  while (semi != NULL)   // the modifiers: name:value -> name==value
+  {
+    const char* mod   = semi + 1;
+    const char* colon = strchr(mod, ':');
+
+    semi = strchr(mod, ';');
+
+    if ((colon == NULL) || ((semi != NULL) && (colon > semi)))
+    {
+      geoError("a georel modifier is name:value", georel);
+      return NULL;
+    }
+
+    int nameLen  = colon - mod;
+    int valueLen = (semi != NULL)? semi - (colon + 1) : (int) strlen(colon + 1);
+
+    out[ix++] = ';';
+    memcpy(&out[ix], mod, nameLen);           ix += nameLen;
+    out[ix++] = '=';
+    out[ix++] = '=';
+    memcpy(&out[ix], colon + 1, valueLen);    ix += valueLen;
+  }
+
+  out[ix] = 0;
+
+  return out;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2GeoSet - the query's geo-query: NGSIv2's (coords) translated, or NGSI-LD's (coordinates) as is
+//
+// The param hook kept georel and geometry as sent, since their grammar depends on which of the two is used; coords
+// is kept by the broker's hook, coordinates parsed by it. Here both forms end in the broker's hook, as NGSI-LD's.
+//
+bool v2GeoSet(void)
+{
+  const char* georel   = corNgsild.georel;
+  const char* geometry = corNgsild.geometry;
+
+  corNgsild.georel   = NULL;
+  corNgsild.geometry = NULL;
+
+  if (corNgsild.coords != NULL)
+  {
+    if (corNgsild.coordinates != NULL)
+    {
+      ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "coords (NGSIv2) and coordinates (NGSI-LD): one geo-query per request");
+      return false;
+    }
+
+    if ((georel == NULL) || (geometry == NULL))
+      return geoError("a geo-query needs georel, geometry and coords", corNgsild.coords);
+
+    const char* ldGeometry;
+    char*       ldCoordinates;
+    char*       ldGeorel = georelFromV2(georel);
+
+    if ((ldGeorel == NULL) || (coordinatesFromV2(geometry, corNgsild.coords, &ldGeometry, &ldCoordinates) == false))
+      return false;
+
+    // The checks NGSI-LD's geo-query gets in the broker's validator, on the translation: the shape (ranges, a polygon
+    // closed and not crossing itself), and coveredBy (NGSI-LD's within) only with an area
+    if (ldCheckGeoQuery(ldGeometry, ldCoordinates, "coords") == false)
+      return false;
+
+    if ((strncmp(ldGeorel, "within", 6) == 0) && (strcmp(ldGeometry, "Polygon") != 0))
+      return geoError("georel coveredBy needs an area: geometry polygon or box", geometry);
+
+    ldParamHook("georel",      ldGeorel);
+    ldParamHook("geometry",    ldGeometry);
+    ldParamHook("coordinates", ldCoordinates);
+  }
+  else
+  {
+    if (georel != NULL)
+      ldParamHook("georel", georel);
+    if ((geometry != NULL) && (corRest.out.problemType == NULL))
+      ldParamHook("geometry", geometry);
+  }
+
+  return (corRest.out.problemType == NULL);
+}
