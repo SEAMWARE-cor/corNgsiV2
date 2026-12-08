@@ -76,6 +76,23 @@ an NGSI-LD entity can have several types.
 | an attribute with several instances (`datasetId`) | the default instance, else the first |
 | an entity with several types | its first type |
 
+### NGSI-LD's federation
+
+With the broker's `--distributed`, the NGSIv2 routes are distributed as NGSI-LD's are. A query or a retrieve is
+also sent to the Context Sources registered for it, and the answer merges their entities. The registrations are
+NGSI-LD's (`/ngsi-ld/v1/csourceRegistrations`), made on a tenant to serve that `Fiware-Service`. An NGSIv2 `q` is
+forwarded as the NGSI-LD `q` it was translated to.
+
+Orion's own documentation lists these limits on its NGSIv2 registrations and forwarding, as of 2026-12-08 (Orion's
+`doc/manuals/orion-api.md` and `doc/manuals/user/context_providers.md`). None of them applies to coraine's:
+
+| Orion (NGSIv2 registrations) | coraine (NGSI-LD registrations, used by the NGSIv2 routes) |
+|---|---|
+| a registration cannot be updated (`PATCH /v2/registrations/{id}` is not implemented) | `PATCH /ngsi-ld/v1/csourceRegistrations/{id}` |
+| `idPattern` only as `.*`; no `typePattern` | `idPattern` with any regular expression |
+| a query's `q` is not applied to the Context Providers' entities | the query's `q` selects among the Context Sources' entities too |
+| several Context Providers are asked one after the other | asked in parallel |
+
 ### Multi-tenancy is always on
 
 `Fiware-Service` is the tenant (NGSI-LD's `NGSILD-Tenant`). No start-up flag is needed. A service that
@@ -90,7 +107,7 @@ Each restriction is what lets one entity be the same entity through both APIs.
 | Entity id | any string, up to 256 characters, a few characters forbidden | a URI; a non-URI id is a 400 | an NGSI-LD entity id is a URI |
 | Entity key | id + type + service path: one id can be several entities | the id: one id is one entity | NGSI-LD's key is the id. The migration builds a unique id from the three, e.g. the type in a URN |
 | Names (types, attributes, metadata) | plain strings | expanded and compacted: see [Names](#names) | NGSI-LD names are IRIs |
-| Context providers | a query is forwarded to the Context Providers registered for it | the NGSIv2 routes answer from the broker's own entities only | NGSI-LD's distributed operations are served on the NGSI-LD routes |
+| A query with no selector | forwarded to the Context Providers | answered from the broker's own entities | NGSI-LD does not forward a query that selects nothing (too wide, TS 104 175 § 10.4.3.4) |
 
 ## Names
 

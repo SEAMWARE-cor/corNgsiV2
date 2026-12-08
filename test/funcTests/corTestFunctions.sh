@@ -11,6 +11,7 @@
 #   V2_PORT       its port (default 19126 - clear of a broker on 1026 and of coraine's own test ports)
 #   V2_PLUGIN     the plugin under test (default: ngsiv2.so in this repo)
 #   V2_TEST_DIR   scratch directory: the pid and the broker's log
+#   V2_CP_PORT    the port of a second broker, a Context Source for the first (default V2_PORT + 1)
 #
 V2_REPO="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 V2_BROKER="${V2_BROKER:-coraine}"
@@ -18,6 +19,7 @@ V2_PORT="${V2_PORT:-19126}"
 V2_PLUGIN="${V2_PLUGIN:-$V2_REPO/ngsiv2.so}"
 V2_TEST_DIR="${V2_TEST_DIR:-/tmp/ngsiv2-plugin-test}"
 V2_CONTEXT="$V2_REPO/test/funcTests/fixtures/context.jsonld"
+V2_CP_PORT="${V2_CP_PORT:-$((V2_PORT + 1))}"
 
 
 # -----------------------------------------------------------------------------
@@ -41,6 +43,27 @@ pidStop() {
 
 # -----------------------------------------------------------------------------
 #
+# portWait <port> <pid file> <log> - returns once the broker on the port answers
+#
+portWait() {
+  local i
+  for ((i = 0; i < 100; i++)); do
+    curl -s -o /dev/null "localhost:$1/ngsi-ld/v1/types" && return 0
+    if ! kill -0 "$(cat "$2")" 2>/dev/null; then
+      echo "the broker on port $1 died - $3:" >&2
+      tail -20 "$3" >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+
+  echo "no answer on port $1 after 10s" >&2
+  return 1
+}
+
+
+# -----------------------------------------------------------------------------
+#
 # brokerStart [broker options...] - start the broker with the plugin; returns once the port answers
 #
 brokerStart() {
@@ -51,19 +74,7 @@ brokerStart() {
                > "$V2_TEST_DIR/broker.log" 2>&1 &
   echo $! > "$V2_TEST_DIR/broker.pid"
 
-  local i
-  for ((i = 0; i < 100; i++)); do
-    curl -s -o /dev/null "localhost:$V2_PORT/ngsi-ld/v1/types" && return 0
-    if ! kill -0 "$(cat "$V2_TEST_DIR/broker.pid")" 2>/dev/null; then
-      echo "brokerStart: the broker died - $V2_TEST_DIR/broker.log:" >&2
-      tail -20 "$V2_TEST_DIR/broker.log" >&2
-      return 1
-    fi
-    sleep 0.1
-  done
-
-  echo "brokerStart: no answer on port $V2_PORT after 10s" >&2
-  return 1
+  portWait "$V2_PORT" "$V2_TEST_DIR/broker.pid" "$V2_TEST_DIR/broker.log"
 }
 
 
@@ -78,12 +89,46 @@ brokerStop() {
 
 # -----------------------------------------------------------------------------
 #
+# cpStart - a second broker, on V2_CP_PORT, ramDB, the same default user @context, no plugin: a Context Source
+#
+cpStart() {
+  cpStop
+  mkdir -p "$V2_TEST_DIR"
+
+  "$V2_BROKER" --port "$V2_CP_PORT" --database ramDB --defaultUserContext "$V2_CONTEXT" > "$V2_TEST_DIR/cp.log" 2>&1 &
+  echo $! > "$V2_TEST_DIR/cp.pid"
+
+  portWait "$V2_CP_PORT" "$V2_TEST_DIR/cp.pid" "$V2_TEST_DIR/cp.log"
+}
+
+
+# -----------------------------------------------------------------------------
+#
+# cpStop - stop the broker cpStart started
+#
+cpStop() {
+  pidStop "$V2_TEST_DIR/cp.pid"
+}
+
+
+# -----------------------------------------------------------------------------
+#
 # ldCreate <entity JSON> [tenant] - create an entity through NGSI-LD (names expanded with the default user
 #                                   @context), on the tenant if one is given; prints the status code
 #
 ldCreate() {
-  curl -s -o /dev/null -w '%{http_code}\n' -X POST "localhost:$V2_PORT/ngsi-ld/v1/entities" -H 'Content-Type: application/json' \
-       ${2:+-H "NGSILD-Tenant: $2"} -d "$1"
+  ldPost entities "$@"
+}
+
+
+# -----------------------------------------------------------------------------
+#
+# ldPost <path> <JSON> [tenant] [port] - an NGSI-LD POST (path under /ngsi-ld/v1), on the tenant if one is given, to
+#                                        the port if one is given (default V2_PORT); prints the status code
+#
+ldPost() {
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST "localhost:${4:-$V2_PORT}/ngsi-ld/v1/$1" -H 'Content-Type: application/json' \
+       ${3:+-H "NGSILD-Tenant: $3"} -d "$2"
 }
 
 
