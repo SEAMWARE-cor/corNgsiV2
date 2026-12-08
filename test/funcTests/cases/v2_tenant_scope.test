@@ -75,10 +75,10 @@ echo
 echo
 
 
-echo "06c. Fiware-ServicePath: / and q=name==\"R1\" - and'ed: none (R1 has a Scope), q=name==\"R4\": R4"
-echo "==============================================================================================="
-v2Get 'entities?options=keyValues,count&q=name==%22R1%22' 'Fiware-Service: acme' 'Fiware-ServicePath: /'
-v2Get 'entities?options=keyValues,count&q=name==%22R4%22' 'Fiware-Service: acme' 'Fiware-ServicePath: /'
+echo "06c. Fiware-ServicePath: / and q=name==R1 - and'ed: none (R1 has a Scope), q=name==R4: R4"
+echo "========================================================================================="
+v2Get 'entities?options=keyValues,count&q=name==R1' 'Fiware-Service: acme' 'Fiware-ServicePath: /'
+v2Get 'entities?options=keyValues,count&q=name==R4' 'Fiware-Service: acme' 'Fiware-ServicePath: /'
 echo
 echo
 
@@ -287,8 +287,8 @@ Fiware-Total-Count: 1
 ]
 
 
-06c. Fiware-ServicePath: / and q=name=="R1" - and'ed: none (R1 has a Scope), q=name=="R4": R4
-===============================================================================================
+06c. Fiware-ServicePath: / and q=name==R1 - and'ed: none (R1 has a Scope), q=name==R4: R4
+=========================================================================================
 200
 Content-Type: application/json
 Fiware-Total-Count: 0

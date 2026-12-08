@@ -32,9 +32,9 @@
 
 // -----------------------------------------------------------------------------
 //
-// headerValue - the value of a request header, NULL if the request has none
+// v2HeaderValue - the value of a request header, NULL if the request has none
 //
-static const char* headerValue(const char* name)
+const char* v2HeaderValue(const char* name)
 {
   for (int ix = 0; ix < corRest.in.httpHeaderCount; ix++)
   {
@@ -57,12 +57,12 @@ static const char* headerValue(const char* name)
 //
 bool v2TenantSet(bool retrieve)
 {
-  const char* service = headerValue("Fiware-Service");
+  const char* service = v2HeaderValue("Fiware-Service");
 
   if ((service == NULL) || (service[0] == 0))
     return true;
 
-  const char* ldTenant = headerValue("NGSILD-Tenant");
+  const char* ldTenant = v2HeaderValue("NGSILD-Tenant");
 
   if ((ldTenant != NULL) && (ldTenant[0] != 0) && (strcasecmp(ldTenant, service) != 0))
   {
@@ -110,7 +110,7 @@ bool v2TenantSet(bool retrieve)
 //
 bool v2ScopeSet(void)
 {
-  const char* servicePath = headerValue("Fiware-ServicePath");
+  const char* servicePath = v2HeaderValue("Fiware-ServicePath");
 
   if ((servicePath == NULL) || (servicePath[0] == 0))
     return true;
@@ -166,7 +166,7 @@ void v2ScopeCheck(void)
   if ((corRest.out.problemType != NULL) || (corRest.out.responseTree == NULL))
     return;
 
-  const char* servicePath = headerValue("Fiware-ServicePath");
+  const char* servicePath = v2HeaderValue("Fiware-ServicePath");
   CorNode*    scopeP      = corTreeLookup(corRest.out.responseTree, "scope");
 
   if ((servicePath != NULL) && (strcmp(servicePath, "/") == 0))

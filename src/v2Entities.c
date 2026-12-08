@@ -20,6 +20,7 @@
 
 #include "v2EntityFromLd.h"                             // v2EntityFromLd
 #include "v2Headers.h"                                  // v2TenantSet, v2ScopeSet, v2ScopeCheck
+#include "v2Q.h"                                        // v2FeaturesCheck, v2QSet
 #include "v2Entities.h"                                 // Own interface
 
 
@@ -129,7 +130,7 @@ bool v2GetEntities(void)
   if (optionsCountIs())
     corNgsild.count = true;
 
-  if ((v2TenantSet(false) == false) || (v2ScopeSet() == false))
+  if ((v2FeaturesCheck() == false) || (v2QSet() == false) || (v2TenantSet(false) == false) || (v2ScopeSet() == false))
   {
     if ((corRest.out.problemType == NULL) && (corNgsild.count == true))
     {
@@ -159,7 +160,7 @@ bool v2GetEntity(void)
 {
   corNgsild.local = true;
 
-  if ((v2TenantSet(true) == false) || (v2ScopeSet() == false))
+  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false) || (v2ScopeSet() == false))
     return true;
 
   getEntity();

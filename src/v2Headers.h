@@ -15,6 +15,14 @@
 
 // -----------------------------------------------------------------------------
 //
+// v2HeaderValue - the value of a request header, NULL if the request has none
+//
+extern const char* v2HeaderValue(const char* name);
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2TenantSet - Fiware-Service: the request's tenant (NGSI-LD's NGSILD-Tenant)
 //
 // false: the request is answered - an error, or, for a tenant that does not exist, what NGSIv2 answers for a

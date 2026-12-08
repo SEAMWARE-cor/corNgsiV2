@@ -1,0 +1,277 @@
+#
+# FILE            v2_query_v2.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# NGSIv2's own q and mq on GET /v2/entities - the default, with no NGSILD-Features header: Orion's Simple Query
+# Language (unquoted and single-quoted strings, ':' for '==', lists, ranges, a dot as a path into the value, unary
+# statements, '~=') and the metadata query mq, translated to NGSI-LD's q. And the errors: what NGSI-LD's q cannot
+# hold, mq beside NGSILD-Features: q, an unknown feature.
+#
+--NAME--
+ngsiv2 - NGSIv2's q and mq on GET /v2/entities
+
+--TAGS--
+ngsiv2 query q mq
+
+--INIT--
+brokerStart
+
+--RUN--
+names() {
+  echo "$1"
+  shift
+  v2Get "entities?attrs=name&options=keyValues,count&$1" | command grep -v '^Content-Type\|"type"\|"id"\|^\[\|^\]\|^  [{}]'
+}
+
+echo "01. Four entities"
+echo "================="
+ldCreate '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "name": { "type": "Property", "value": "R1" }, "temperature": { "type": "Property", "value": 31, "accuracy": { "type": "Property", "value": 0.2 } }, "humidity": { "type": "Property", "value": 40 }, "address": { "type": "Property", "value": { "city": "Madrid" } }, "label": { "type": "Property", "value": "black" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "name": { "type": "Property", "value": "Room two" }, "temperature": { "type": "Property", "value": 20, "accuracy": { "type": "Property", "value": 0.8 } }, "humidity": { "type": "Property", "value": 85 }, "address": { "type": "Property", "value": { "city": "Paris" } }, "label": { "type": "Property", "value": "light,green" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R3", "type": "Room", "name": { "type": "Property", "value": "R3" }, "temperature": { "type": "Property", "value": 22 }, "label": { "type": "Property", "value": "20" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Sensor:S1", "type": "Sensor", "name": { "type": "Property", "value": "S1" }, "temperature": { "type": "Property", "value": 35 }, "label": { "type": "Property", "value": 20 } }'
+echo
+echo
+
+
+echo "02. Numbers, an unquoted string, ':' for '=='"
+echo "============================================="
+names 'q=temperature>30 - R1, S1'                                    'q=temperature>30'
+names 'q=temperature>30;temperature<35 - ; is AND: R1'               'q=temperature>30;temperature<35'
+names 'q=name==R1 - an unquoted string: R1'                          'q=name==R1'
+names 'q=name:R3 - : is ==: R3'                                      'q=name:R3'
+names "q=name=='Room two' - a single-quoted string: R2"              "q=name=='Room%20two'"
+echo
+echo
+
+
+echo "03. Lists and ranges"
+echo "===================="
+names 'q=name==R1,R3 - any of: R1, R3'                               'q=name==R1,R3'
+names 'q=name!=R1,R3 - none of: R2, S1'                              'q=name!=R1,R3'
+names 'q=temperature==20..31 - a range: R1, R2, R3'                  'q=temperature==20..31'
+names 'q=temperature!=20..31 - out of the range: S1'                 'q=temperature!=20..31'
+names "q=label=='light,green' - a quoted comma is no list: R2"       "q=label=='light,green'"
+echo
+echo
+
+
+echo "04. A quoted value is a string: label=='20' - R3; label==20 - S1"
+echo "================================================================"
+names "q=label=='20'"                                                "q=label=='20'"
+names 'q=label==20'                                                  'q=label==20'
+echo
+echo
+
+
+echo "05. A dot is a path into the value: q=address.city==Madrid - R1"
+echo "================================================================"
+names 'q=address.city==Madrid'                                       'q=address.city==Madrid'
+echo
+echo
+
+
+echo "06. Unary: q=humidity - R1, R2; q=!humidity - R3, S1"
+echo "====================================================="
+names 'q=humidity'                                                   'q=humidity'
+names 'q=!humidity'                                                  'q=!humidity'
+echo
+echo
+
+
+echo "07. ~= is a regular expression: q=name~=^R[13]$ - R1, R3"
+echo "========================================================="
+names 'q=name~=^R[13]$'                                              'q=name~=%5ER%5B13%5D%24'
+echo
+echo
+
+
+echo "08. mq - the metadata (a sub-attribute): accuracy<0.5 - R1; with q=temperature<25 - none; q=temperature<25 alone - R2, R3"
+echo "========================================================================================================================="
+names 'mq=temperature.accuracy<0.5'                                  'mq=temperature.accuracy<0.5'
+names 'q=temperature<25&mq=temperature.accuracy<0.5'                 'q=temperature<25&mq=temperature.accuracy<0.5'
+names 'q=temperature<25'                                             'q=temperature<25'
+echo
+echo
+
+
+echo "09. Errors: 400"
+echo "==============="
+echo "mq=temperature - a metadata path is attribute.metadata"
+v2Get 'entities?mq=temperature'
+echo "q='a.b'==1 - NGSI-LD's q has no attribute name with a dot"
+v2Get "entities?q='a.b'==1"
+echo "q=name=='R1 - an unterminated quote"
+v2Get "entities?q=name=='R1"
+echo "mq with NGSILD-Features: q - NGSI-LD's q covers sub-attributes"
+v2Get 'entities?mq=temperature.accuracy<0.5' 'NGSILD-Features: q'
+echo "NGSILD-Features: geo - an unknown feature"
+v2Get 'entities?q=name==R1' 'NGSILD-Features: geo'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. Four entities
+=================
+201
+201
+201
+201
+
+
+02. Numbers, an unquoted string, ':' for '=='
+=============================================
+q=temperature>30 - R1, S1
+200
+Fiware-Total-Count: 2
+    "name": "R1",
+    "name": "S1",
+q=temperature>30;temperature<35 - ; is AND: R1
+200
+Fiware-Total-Count: 1
+    "name": "R1",
+q=name==R1 - an unquoted string: R1
+200
+Fiware-Total-Count: 1
+    "name": "R1",
+q=name:R3 - : is ==: R3
+200
+Fiware-Total-Count: 1
+    "name": "R3",
+q=name=='Room two' - a single-quoted string: R2
+200
+Fiware-Total-Count: 1
+    "name": "Room two",
+
+
+03. Lists and ranges
+====================
+q=name==R1,R3 - any of: R1, R3
+200
+Fiware-Total-Count: 2
+    "name": "R1",
+    "name": "R3",
+q=name!=R1,R3 - none of: R2, S1
+200
+Fiware-Total-Count: 2
+    "name": "Room two",
+    "name": "S1",
+q=temperature==20..31 - a range: R1, R2, R3
+200
+Fiware-Total-Count: 3
+    "name": "R1",
+    "name": "Room two",
+    "name": "R3",
+q=temperature!=20..31 - out of the range: S1
+200
+Fiware-Total-Count: 1
+    "name": "S1",
+q=label=='light,green' - a quoted comma is no list: R2
+200
+Fiware-Total-Count: 1
+    "name": "Room two",
+
+
+04. A quoted value is a string: label=='20' - R3; label==20 - S1
+================================================================
+q=label=='20'
+200
+Fiware-Total-Count: 1
+    "name": "R3",
+q=label==20
+200
+Fiware-Total-Count: 1
+    "name": "S1",
+
+
+05. A dot is a path into the value: q=address.city==Madrid - R1
+================================================================
+q=address.city==Madrid
+200
+Fiware-Total-Count: 1
+    "name": "R1",
+
+
+06. Unary: q=humidity - R1, R2; q=!humidity - R3, S1
+=====================================================
+q=humidity
+200
+Fiware-Total-Count: 2
+    "name": "R1",
+    "name": "Room two",
+q=!humidity
+200
+Fiware-Total-Count: 2
+    "name": "R3",
+    "name": "S1",
+
+
+07. ~= is a regular expression: q=name~=^R[13]$ - R1, R3
+=========================================================
+q=name~=^R[13]$
+200
+Fiware-Total-Count: 2
+    "name": "R1",
+    "name": "R3",
+
+
+08. mq - the metadata (a sub-attribute): accuracy<0.5 - R1; with q=temperature<25 - none; q=temperature<25 alone - R2, R3
+=========================================================================================================================
+mq=temperature.accuracy<0.5
+200
+Fiware-Total-Count: 1
+    "name": "R1",
+q=temperature<25&mq=temperature.accuracy<0.5
+200
+Fiware-Total-Count: 0
+q=temperature<25
+200
+Fiware-Total-Count: 2
+    "name": "Room two",
+    "name": "R3",
+
+
+09. Errors: 400
+===============
+mq=temperature - a metadata path is attribute.metadata
+400
+Content-Type: application/json
+{
+  "description": "mq: a metadata path is attribute.metadata, at 'temperature'",
+  "error": "BadRequest"
+}
+q='a.b'==1 - NGSI-LD's q has no attribute name with a dot
+400
+Content-Type: application/json
+{
+  "description": "q: a name in the attribute path has a character NGSI-LD's q cannot hold, at 'a.b'==1'",
+  "error": "BadRequest"
+}
+q=name=='R1 - an unterminated quote
+400
+Content-Type: application/json
+{
+  "description": "q: unterminated quote in value, at ''R1'",
+  "error": "BadRequest"
+}
+mq with NGSILD-Features: q - NGSI-LD's q covers sub-attributes
+400
+Content-Type: application/json
+{
+  "description": "mq is NGSIv2's - with NGSILD-Features: q, NGSI-LD's q selects on sub-attributes (attr.metadata)",
+  "error": "BadRequest"
+}
+NGSILD-Features: geo - an unknown feature
+400
+Content-Type: application/json
+{
+  "description": "NGSILD-Features: unknown feature 'geo' (known: q)",
+  "error": "BadRequest"
+}
+
+

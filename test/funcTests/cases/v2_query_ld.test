@@ -4,12 +4,13 @@
 # Copyright 2026 Seamware
 # SPDX-License-Identifier: Apache-2.0
 #
-# What the NGSIv2 routes take from NGSI-LD's query side (doc/differences-from-orion.md): OR between q statements,
-# grouping, a sub-attribute (NGSIv2's metadata) and a path into a structured value in one q, a Relationship in
-# q, and type expressions (an entity of several types).
+# What the NGSIv2 routes take from NGSI-LD's query side (doc/differences-from-orion.md): with the request header
+# NGSILD-Features: q, q is NGSI-LD's - OR between statements, grouping, a sub-attribute (NGSIv2's metadata) and a
+# path into a structured value in one q, a Relationship in q. And type expressions (an entity of several types),
+# with no header. NGSIv2's own q grammar: v2_query_v2.test.
 #
 --NAME--
-ngsiv2 - NGSI-LD's q and type expressions on GET /v2/entities
+ngsiv2 - NGSI-LD's q (NGSILD-Features: q) and type expressions on GET /v2/entities
 
 --TAGS--
 ngsiv2 query q
@@ -30,35 +31,35 @@ echo
 
 echo "02. q=temperature>30|humidity>80 - OR: R1, R2, S1"
 echo "================================================="
-v2Get 'entities?attrs=temperature&options=keyValues&q=temperature>30|humidity>80'
+v2Get 'entities?attrs=temperature&options=keyValues&q=temperature>30|humidity>80' 'NGSILD-Features: q'
 echo
 echo
 
 
 echo "03. q=(temperature>30|humidity>80);humidity<90 - grouping: R1, R2 (S1 has no humidity)"
 echo "======================================================================================"
-v2Get 'entities?attrs=temperature&options=keyValues&q=(temperature>30|humidity>80);humidity<90'
+v2Get 'entities?attrs=temperature&options=keyValues&q=(temperature>30|humidity>80);humidity<90' 'NGSILD-Features: q'
 echo
 echo
 
 
 echo "04. q=temperature.accuracy<0.5 - a sub-attribute (NGSIv2's metadata): R1"
 echo "========================================================================"
-v2Get 'entities?attrs=temperature&options=keyValues&q=temperature.accuracy<0.5'
+v2Get 'entities?attrs=temperature&options=keyValues&q=temperature.accuracy<0.5' 'NGSILD-Features: q'
 echo
 echo
 
 
 echo "05. q=address[city]==\"Madrid\" - a path into the value: R1"
 echo "==========================================================="
-v2Get 'entities?attrs=address&options=keyValues&q=address%5Bcity%5D==%22Madrid%22'
+v2Get 'entities?attrs=address&options=keyValues&q=address%5Bcity%5D==%22Madrid%22' 'NGSILD-Features: q'
 echo
 echo
 
 
 echo "06. q=isIn==\"urn:ngsi-ld:Building:B1\" - a Relationship: R3"
 echo "============================================================"
-v2Get 'entities?attrs=isIn&options=keyValues&q=isIn==%22urn:ngsi-ld:Building:B1%22'
+v2Get 'entities?attrs=isIn&options=keyValues&q=isIn==%22urn:ngsi-ld:Building:B1%22' 'NGSILD-Features: q'
 echo
 echo
 
