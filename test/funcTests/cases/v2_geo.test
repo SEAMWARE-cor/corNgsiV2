@@ -1,0 +1,214 @@
+#
+# FILE            v2_geo.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Geographical queries on GET /v2/entities. NGSIv2's (georel, geometry, coords - latitude before longitude) are
+# translated to NGSI-LD's (GeoJSON, longitude first): point, box and polygon, near with maxDistance, coveredBy.
+# NGSI-LD's own (coordinates) are taken as they are, and geoproperty selects which GeoProperty a query is on - an
+# entity can have several, each one queryable (Orion: one per entity). And the 400s.
+#
+--NAME--
+ngsiv2 - geographical queries on GET /v2/entities, NGSIv2's and NGSI-LD's
+
+--TAGS--
+ngsiv2 query geo
+
+--INIT--
+brokerStart
+
+--RUN--
+names() {
+  echo "$1"
+  shift
+  v2Get "entities?attrs=name&options=keyValues,count&$1" | command grep -v '^Content-Type\|"type"\|"id"\|^\[\|^\]\|^  [{}]'
+}
+
+echo "01. Four entities: R1 at Puerta del Sol, R2 4 km north, R3 in Paris, R4 in Paris with an origin in Madrid"
+echo "============================================================================================================"
+ldCreate '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "name": { "type": "Property", "value": "R1" }, "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [ -3.7038, 40.4168 ] } } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "name": { "type": "Property", "value": "R2" }, "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [ -3.6883, 40.4530 ] } } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R3", "type": "Room", "name": { "type": "Property", "value": "R3" }, "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [ 2.3522, 48.8566 ] } } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R4", "type": "Room", "name": { "type": "Property", "value": "R4" }, "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [ 2.3500, 48.8600 ] } }, "origin": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [ -3.7000, 40.4200 ] } } }'
+echo
+echo
+
+
+echo "02. NGSIv2 near a point (lat,lon): 1 km from Puerta del Sol - R1; 6 km - R1, R2"
+echo "================================================================================"
+names 'georel=near;maxDistance:1000&geometry=point&coords=40.4168,-3.7038'   'georel=near;maxDistance:1000&geometry=point&coords=40.4168,-3.7038'
+names 'georel=near;maxDistance:6000&geometry=point&coords=40.4168,-3.7038'   'georel=near;maxDistance:6000&geometry=point&coords=40.4168,-3.7038'
+echo
+echo
+
+
+echo "03. NGSIv2 coveredBy a box (two corners, lat,lon) and a polygon around central Madrid - R1, R2"
+echo "=============================================================================================="
+names 'georel=coveredBy&geometry=box&coords=40.40,-3.72;40.46,-3.68'         'georel=coveredBy&geometry=box&coords=40.40,-3.72;40.46,-3.68'
+names 'georel=coveredBy&geometry=polygon&coords=40.40,-3.72;40.40,-3.68;40.46,-3.68;40.46,-3.72;40.40,-3.72' 'georel=coveredBy&geometry=polygon&coords=40.40,-3.72;40.40,-3.68;40.46,-3.68;40.46,-3.72;40.40,-3.72'
+echo
+echo
+
+
+echo "04. NGSIv2 coveredBy a box around Paris - R3, R4; with geoproperty=origin - none; around Madrid with geoproperty=origin - R4"
+echo "==========================================================================================================================="
+names 'georel=coveredBy&geometry=box&coords=48.80,2.30;48.90,2.40'                       'georel=coveredBy&geometry=box&coords=48.80,2.30;48.90,2.40'
+names 'georel=coveredBy&geometry=box&coords=48.80,2.30;48.90,2.40&geoproperty=origin'    'georel=coveredBy&geometry=box&coords=48.80,2.30;48.90,2.40&geoproperty=origin'
+names 'georel=coveredBy&geometry=box&coords=40.40,-3.72;40.46,-3.68&geoproperty=origin'  'georel=coveredBy&geometry=box&coords=40.40,-3.72;40.46,-3.68&geoproperty=origin'
+echo
+echo
+
+
+echo "05. NGSI-LD's geo-query (coordinates, GeoJSON) on the same route: near 1 km of Puerta del Sol - R1"
+echo "================================================================================================="
+names 'georel=near;maxDistance==1000&geometry=Point&coordinates=[-3.7038,40.4168]'   'georel=near;maxDistance==1000&geometry=Point&coordinates=%5B-3.7038,40.4168%5D'
+echo
+echo
+
+
+echo "06. Errors: 400"
+echo "==============="
+echo "coords and coordinates in one request"
+v2Get 'entities?georel=near;maxDistance:1000&geometry=point&coords=40.4168,-3.7038&coordinates=%5B-3.7038,40.4168%5D'
+echo "a latitude out of range (140.4168,-3.7038)"
+v2Get 'entities?georel=near;maxDistance:1000&geometry=point&coords=140.4168,-3.7038'
+echo "geometry=circle"
+v2Get 'entities?georel=near;maxDistance:1000&geometry=circle&coords=40.4168,-3.7038'
+echo "georel=within - NGSI-LD's name, with NGSIv2's coords"
+v2Get 'entities?georel=within&geometry=box&coords=40.40,-3.72;40.46,-3.68'
+echo "a box of three pairs"
+v2Get 'entities?georel=coveredBy&geometry=box&coords=40.40,-3.72;40.46,-3.68;40.50,-3.60'
+echo "coveredBy a point - coveredBy needs an area"
+v2Get 'entities?georel=coveredBy&geometry=point&coords=40.4168,-3.7038'
+echo "a polygon that is not closed (the last pair is not the first)"
+v2Get 'entities?georel=coveredBy&geometry=polygon&coords=40.40,-3.72;40.40,-3.68;40.46,-3.68;40.46,-3.72'
+echo "coords with no georel"
+v2Get 'entities?geometry=point&coords=40.4168,-3.7038'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. Four entities: R1 at Puerta del Sol, R2 4 km north, R3 in Paris, R4 in Paris with an origin in Madrid
+============================================================================================================
+201
+201
+201
+201
+
+
+02. NGSIv2 near a point (lat,lon): 1 km from Puerta del Sol - R1; 6 km - R1, R2
+================================================================================
+georel=near;maxDistance:1000&geometry=point&coords=40.4168,-3.7038
+200
+Fiware-Total-Count: 1
+    "name": "R1",
+georel=near;maxDistance:6000&geometry=point&coords=40.4168,-3.7038
+200
+Fiware-Total-Count: 2
+    "name": "R1",
+    "name": "R2",
+
+
+03. NGSIv2 coveredBy a box (two corners, lat,lon) and a polygon around central Madrid - R1, R2
+==============================================================================================
+georel=coveredBy&geometry=box&coords=40.40,-3.72;40.46,-3.68
+200
+Fiware-Total-Count: 2
+    "name": "R1",
+    "name": "R2",
+georel=coveredBy&geometry=polygon&coords=40.40,-3.72;40.40,-3.68;40.46,-3.68;40.46,-3.72;40.40,-3.72
+200
+Fiware-Total-Count: 2
+    "name": "R1",
+    "name": "R2",
+
+
+04. NGSIv2 coveredBy a box around Paris - R3, R4; with geoproperty=origin - none; around Madrid with geoproperty=origin - R4
+===========================================================================================================================
+georel=coveredBy&geometry=box&coords=48.80,2.30;48.90,2.40
+200
+Fiware-Total-Count: 2
+    "name": "R3",
+    "name": "R4",
+georel=coveredBy&geometry=box&coords=48.80,2.30;48.90,2.40&geoproperty=origin
+200
+Fiware-Total-Count: 0
+georel=coveredBy&geometry=box&coords=40.40,-3.72;40.46,-3.68&geoproperty=origin
+200
+Fiware-Total-Count: 1
+    "name": "R4",
+
+
+05. NGSI-LD's geo-query (coordinates, GeoJSON) on the same route: near 1 km of Puerta del Sol - R1
+=================================================================================================
+georel=near;maxDistance==1000&geometry=Point&coordinates=[-3.7038,40.4168]
+200
+Fiware-Total-Count: 1
+    "name": "R1",
+
+
+06. Errors: 400
+===============
+coords and coordinates in one request
+400
+Content-Type: application/json
+{
+  "description": "coords (NGSIv2) and coordinates (NGSI-LD): one geo-query per request",
+  "error": "BadRequest"
+}
+a latitude out of range (140.4168,-3.7038)
+400
+Content-Type: application/json
+{
+  "description": "coords must be lat,lon pairs separated by ';' (latitude -90..90, longitude -180..180): '140.4168,-3.7038'",
+  "error": "BadRequest"
+}
+geometry=circle
+400
+Content-Type: application/json
+{
+  "description": "geometry must be point, line, polygon or box: 'circle'",
+  "error": "BadRequest"
+}
+georel=within - NGSI-LD's name, with NGSIv2's coords
+400
+Content-Type: application/json
+{
+  "description": "georel must be near, coveredBy, intersects, equals or disjoint: 'within'",
+  "error": "BadRequest"
+}
+a box of three pairs
+400
+Content-Type: application/json
+{
+  "description": "geometry box takes two coordinate pairs, opposite corners: '40.40,-3.72;40.46,-3.68;40.50,-3.60'",
+  "error": "BadRequest"
+}
+coveredBy a point - coveredBy needs an area
+400
+Content-Type: application/json
+{
+  "description": "georel coveredBy needs an area: geometry polygon or box: 'point'",
+  "error": "BadRequest"
+}
+a polygon that is not closed (the last pair is not the first)
+400
+Content-Type: application/json
+{
+  "description": "GeoJSON polygon ring must be closed (first == last position)",
+  "error": "BadRequest"
+}
+coords with no georel
+400
+Content-Type: application/json
+{
+  "description": "incomplete geo-query: missing georel",
+  "error": "BadRequest"
+}
+
+

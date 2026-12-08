@@ -76,6 +76,28 @@ an NGSI-LD entity can have several types.
 | an attribute with several instances (`datasetId`) | the default instance, else the first |
 | an entity with several types | its first type |
 
+### Every geo attribute can be queried
+
+Orion indexes one geo attribute per entity, the one it keeps as the entity's location; any other geo attribute is
+stored but cannot be queried by position. In coraine every GeoProperty is indexed, and the URL parameter
+`geoproperty` (NGSI-LD's) names the one a geo-query is on: an entity can have `location`, `deliveryArea` and
+`lastSeenAt`, each one queryable. Without `geoproperty`, a geo-query is on `location`.
+
+### Geographical queries: NGSIv2's and NGSI-LD's
+
+An NGSIv2 geo-query (`georel`, `geometry`, `coords`) is translated to NGSI-LD's. NGSI-LD's (`georel`,
+`geometry`, `coordinates`) is taken as it is, on the same route. One of the two per request.
+
+| | NGSIv2 | NGSI-LD |
+|---|---|---|
+| Coordinates | `coords=40.4168,-3.7038`: latitude, longitude; pairs separated by `;` | `coordinates=[-3.7038,40.4168]`: GeoJSON, longitude first |
+| Geometry | `point`, `line`, `polygon`, `box` (two opposite corners) | `Point`, `LineString`, `Polygon` (a box is a Polygon of its four corners) |
+| Inside an area | `coveredBy` | `within` |
+| Distance | `near;maxDistance:1000`, `minDistance:` | `near;maxDistance==1000`, `minDistance==` |
+| Other relations | `intersects`, `equals`, `disjoint` | the same, and `contains`, `overlaps` |
+
+Entities are stored in NGSI-LD's form, GeoJSON (longitude first), which is what the geo indexes read.
+
 ### NGSI-LD's federation
 
 With the broker's `--distributed`, the NGSIv2 routes are distributed as NGSI-LD's are. A query or a retrieve is
@@ -138,4 +160,4 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 
 Write operations (create, update, delete, batch); subscriptions and notifications (including custom
 notifications); registrations; `GET /v2/types`; `options=values` and `options=unique`; `orderBy`;
-geographical queries (`georel`, `geometry`, `coords`); the `metadata` URL parameter.
+the `metadata` URL parameter.
