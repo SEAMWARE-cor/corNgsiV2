@@ -24,10 +24,11 @@
 //
 // A parameter NAME has one bit for the whole broker, so the NGSIv2 routes take NGSI-LD's: id, type, idPattern,
 // attrs, q, limit, offset and options mean the same in both APIs, and where NGSI-LD's version does more (q, the
-// type expressions), the NGSIv2 routes take that too.
+// type expressions), the NGSIv2 routes take that too. scopeQ is NGSI-LD's scope selection, beside NGSIv2's
+// Fiware-ServicePath (strict NGSIv2) - see v2Headers.c.
 //
-#define V2_QUERY_PARAMS     (LD_PARAM_ID | LD_PARAM_TYPE | LD_PARAM_ID_PATTERN | LD_PARAM_ATTRS | LD_PARAM_Q | LD_PARAM_LIMIT | LD_PARAM_OFFSET | LD_PARAM_OPTIONS)
-#define V2_RETRIEVE_PARAMS  (LD_PARAM_TYPE | LD_PARAM_ATTRS | LD_PARAM_OPTIONS)
+#define V2_QUERY_PARAMS     (LD_PARAM_ID | LD_PARAM_TYPE | LD_PARAM_ID_PATTERN | LD_PARAM_ATTRS | LD_PARAM_Q | LD_PARAM_SCOPE_Q | LD_PARAM_LIMIT | LD_PARAM_OFFSET | LD_PARAM_OPTIONS)
+#define V2_RETRIEVE_PARAMS  (LD_PARAM_TYPE | LD_PARAM_ATTRS | LD_PARAM_SCOPE_Q | LD_PARAM_OPTIONS)
 
 
 
