@@ -1,20 +1,23 @@
 {
   "@context": {
-    "Room":        "https://example.org/Room",
-    "Building":    "https://example.org/Building",
+    "Room": "https://example.org/Room",
+    "Building": "https://example.org/Building",
     "temperature": "https://example.org/temperature",
-    "pressure":    "https://example.org/pressure",
-    "name":        "https://example.org/name",
-    "label":       "https://example.org/label",
-    "tags":        "https://example.org/tags",
-    "open":        "https://example.org/open",
-    "address":     "https://example.org/address",
-    "builtAt":     "https://example.org/builtAt",
-    "isIn":        "https://example.org/isIn",
-    "location":    "https://example.org/location",
+    "pressure": "https://example.org/pressure",
+    "name": "https://example.org/name",
+    "label": "https://example.org/label",
+    "tags": "https://example.org/tags",
+    "open": "https://example.org/open",
+    "address": "https://example.org/address",
+    "builtAt": "https://example.org/builtAt",
+    "isIn": "https://example.org/isIn",
+    "location": "https://example.org/location",
     "TimeInstant": "https://example.org/TimeInstant",
-    "accuracy":    "https://example.org/accuracy",
-    "Number":      "https://example.org/v2/Number",
-    "Text":        "https://example.org/v2/Text"
+    "accuracy": "https://example.org/accuracy",
+    "Number": "https://example.org/v2/Number",
+    "Text": "https://example.org/v2/Text",
+    "Sensor": "https://example.org/Sensor",
+    "humidity": "https://example.org/humidity",
+    "city": "https://example.org/city"
   }
 }

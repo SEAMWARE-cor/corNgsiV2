@@ -8,14 +8,18 @@
 //
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
+#include <string.h>                                     // strcmp, strlen, memcpy
 #include <strings.h>                                    // strcasecmp
 
 #include "corTree/CorNode.h"                            // CorNode
 #include "corTree/corTreeBuilder.h"                     // corTreeArray
 #include "corTree/corTreeLookup.h"                      // corTreeLookup
+#include "corAlloc/corAllocLib.h"                       // corAlloc
 #include "corRest/CorRestState.h"                       // corRest
 #include "corNgsild/corNgsild.h"                        // corNgsild
 #include "corNgsild/LdScopeExpr.h"                      // ldScopeExprParse
+#include "corNgsild/ldQParse.h"                         // ldQParse
+#include "corNgsild/ldExpandParams.h"                   // ldExpandParamsQ
 #include "corNgsild/ldEntityMatch.h"                    // ldEntityMatchScope
 #include "corNgsild/ldError.h"                          // ldError
 #include "corNgsild/LdProblem.h"                        // LD_ERROR_*
@@ -93,12 +97,57 @@ bool v2TenantSet(bool retrieve)
 //
 // v2ScopeSet -
 //
+// NGSIv2's root service path is no NGSI-LD Scope (a Scope has a level, § 5.2.7): an NGSIv2 entity on "/" is an
+// NGSI-LD Entity with no Scope. So the two paths that name the root are NGSIv2's, not scopeQ's:
+//
+//   /     the entities with no Scope - the query's q gets "!scope", and'ed with the client's q
+//   /#    every entity, Scope or not - no selection at all
+//
+// Every other path is a scopeQ.
+//
+// The URL parameter scopeQ is NGSI-LD's scope selection, as in NGSI-LD (its "/#" is every entity WITH a Scope);
+// the param hook has parsed it. Fiware-ServicePath and scopeQ in one request: 400 - one scope selection.
+//
 bool v2ScopeSet(void)
 {
   const char* servicePath = headerValue("Fiware-ServicePath");
 
   if ((servicePath == NULL) || (servicePath[0] == 0))
     return true;
+
+  if (corNgsild.scopeQ != NULL)
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "Fiware-ServicePath and scopeQ: one scope selection per request");
+    return false;
+  }
+
+  if (strcmp(servicePath, "/#") == 0)
+    return true;
+
+  if (strcmp(servicePath, "/") == 0)
+  {
+    if (corRest.in.wildcard[0] != NULL)   // a retrieve: v2ScopeCheck looks at the entity
+      return true;
+
+    char* q;
+
+    if ((corNgsild.q == NULL) || (corNgsild.q[0] == 0))
+      q = (char*) "!scope";
+    else
+    {
+      int len = strlen(corNgsild.q);
+
+      q = corAlloc(corRest.kallocP, len + sizeof("();!scope"));
+      q[0] = '(';
+      memcpy(&q[1], corNgsild.q, len);
+      memcpy(&q[1 + len], ");!scope", sizeof(");!scope"));
+    }
+
+    corNgsild.q     = q;
+    corNgsild.qExpr = ldQParse(q, corRest.kallocP);
+
+    return (corNgsild.qExpr != NULL) && ldExpandParamsQ(corRest.kallocP);
+  }
 
   corNgsild.scopeQ    = (char*) servicePath;
   corNgsild.scopeExpr = ldScopeExprParse(servicePath, corRest.kallocP);
@@ -114,10 +163,18 @@ bool v2ScopeSet(void)
 //
 void v2ScopeCheck(void)
 {
-  if ((corNgsild.scopeExpr == NULL) || (corRest.out.problemType != NULL) || (corRest.out.responseTree == NULL))
+  if ((corRest.out.problemType != NULL) || (corRest.out.responseTree == NULL))
     return;
 
-  if (ldEntityMatchScope(corTreeLookup(corRest.out.responseTree, "scope"), corNgsild.scopeExpr) == true)
+  const char* servicePath = headerValue("Fiware-ServicePath");
+  CorNode*    scopeP      = corTreeLookup(corRest.out.responseTree, "scope");
+
+  if ((servicePath != NULL) && (strcmp(servicePath, "/") == 0))
+  {
+    if (scopeP == NULL)
+      return;
+  }
+  else if ((corNgsild.scopeExpr == NULL) || (ldEntityMatchScope(scopeP, corNgsild.scopeExpr) == true))
     return;
 
   corRest.out.responseTree = NULL;
