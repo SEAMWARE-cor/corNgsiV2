@@ -1,0 +1,86 @@
+#
+# Build the plugin against the cor stack and run its functional tests against a broker built from the
+# same stack.
+#
+# The job runs inside the cor stack's CI base image - the image coraine's own CI uses - and the repos
+# are SIBLINGS, as on a workstation: this one in stack/<repo>, corLibs' bootstrap.sh clones the cor
+# libs beside it, coraine is checked out beside them. The plugin builds against coraine's src/lib and
+# the cor libs' headers, and the broker it is loaded into is built from the same checkout - the two
+# must agree on the headers (corRest's CorRestServiceSimplified). The tests need no database server:
+# the broker runs on ramDB.
+#
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    #
+    # Pinned, as in coraine's ci.yml: a red run is then a change in this repo, not in the image.
+    # TODO: move the tag with coraine's.
+    #
+    container:
+      image: quay.io/seamware/coraine-ci:2026-11-18-30e070f
+
+    env:
+      SEAMWARE_PLUGIN_DIR: /opt/seamware/plugins
+
+    steps:
+      - name: Check out this plugin
+        uses: actions/checkout@v4
+        with:
+          path: stack/corNgsiV2
+
+      - name: Check out corLibs
+        uses: actions/checkout@v4
+        with:
+          repository: SEAMWARE-cor/corLibs
+          path: stack/corLibs
+
+      - name: Check out coraine
+        uses: actions/checkout@v4
+        with:
+          repository: SEAMWARE/coraine
+          path: stack/coraine
+
+      - name: Clone and build the cor libs
+        working-directory: stack/corLibs
+        run: ./bootstrap.sh
+
+      - name: Build the plugin - release, then debug
+        working-directory: stack/corNgsiV2
+        run: |
+          make BUILD=release
+          make clean
+          make
+
+      - name: Build and install coraine
+        working-directory: stack/coraine
+        run: |
+          mkdir -p /opt/seamware/plugins /opt/seamware/etc
+          make di
+
+      - name: Functional tests
+        working-directory: stack/corNgsiV2
+        #
+        # corTest sorts JSON bodies with the corJson tool and refuses to run without it: built with corJson,
+        # not on PATH here (as in coraine's ci.yml)
+        #
+        env:
+          CORJSON: ${{ github.workspace }}/stack/corJson/bin/corJson
+        run: make test CORTEST=../corLibs/bin/corTest
+
+      - name: Keep what a failing test left
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: functests
+          path: |
+            stack/corNgsiV2/test/funcTests/cases/*.out
+            stack/corNgsiV2/test/funcTests/cases/*.diff
+            stack/corNgsiV2/test/funcTests/cases/*.stderr
+            /tmp/ngsiv2-plugin-test/broker.log
