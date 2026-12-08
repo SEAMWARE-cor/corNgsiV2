@@ -79,11 +79,27 @@ Each restriction is what lets one entity be the same entity through both APIs.
 |---|---|---|---|
 | Entity id | any string, up to 256 characters, a few characters forbidden | a URI; a non-URI id is a 400 | an NGSI-LD entity id is a URI |
 | Entity key | id + type + service path: one id can be several entities | the id: one id is one entity | NGSI-LD's key is the id. The migration builds a unique id from the three, e.g. the type in a URN |
-| Names (types, attributes, metadata) | plain strings | expanded with the broker's `@context` (`--defaultUserContext`) and shown short | NGSI-LD names are IRIs |
+| Names (types, attributes, metadata) | plain strings | expanded and compacted: see [Names](#names) | NGSI-LD names are IRIs |
 | Strings in `q` | unquoted or single-quoted | double-quoted: `name=="Room one"` | NGSI-LD's grammar |
 | A dot in a `q` path | a path into the value (`address.city`) | a sub-attribute (`temperature.accuracy`); a path into the value is `address[city]` | NGSI-LD's grammar |
 | `:` for `==` in `q` | accepted | not accepted | NGSI-LD's grammar |
 | Context providers | a query is forwarded to the Context Providers registered for it | the NGSIv2 routes answer from the broker's own entities only | NGSI-LD's distributed operations are served on the NGSI-LD routes |
+
+## Names
+
+An NGSIv2 request carries no `@context`, yet NGSI-LD names are IRIs. An NGSIv2 name is expanded, and
+the answer's names compacted, in this order:
+
+1. **The broker's default user `@context`** (`--defaultUserContext`). For a database migrated from
+   NGSIv2, this is the `@context` the migration writes, with the long name the data owner gave each
+   type, attribute and metadata.
+2. **The core `@context`'s `@vocab`**: any other name `X` is
+   `https://uri.etsi.org/ngsi-ld/default-context/X`.
+
+Either way the client sees the name it sent, and an NGSI-LD client sees the same entity: with the same
+`@context`, under the same names. Short names are never refused, since every NGSIv2 name is one.
+
+The default user `@context` is the broker's, so it also applies to an NGSI-LD request that sends none.
 
 ## Same as Orion
 
