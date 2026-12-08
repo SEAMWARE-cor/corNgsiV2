@@ -24,6 +24,24 @@ V2_CP_PORT="${V2_CP_PORT:-$((V2_PORT + 1))}"
 
 # -----------------------------------------------------------------------------
 #
+# pidAlive <pid> - is the process still running? A zombie has exited, though `kill -0` on it succeeds
+#
+# The broker is an orphan by the time a test stops it (corTest runs each section in its own bash). In a GitHub
+# Actions job container PID 1 is `tail -f /dev/null`, which never reaps: an exited broker stays a zombie, and a
+# `kill -0` wait ran to its full 5 seconds on every test (as coraine's corPidAlive explains). The state is field 3
+# of /proc/<pid>/stat.
+#
+pidAlive() {
+  local _p _c state
+
+  [ -r "/proc/$1/stat" ] || return 1
+  read -r _p _c state _ 2>/dev/null < "/proc/$1/stat" || return 1
+  [ "$state" != "Z" ]
+}
+
+
+# -----------------------------------------------------------------------------
+#
 # pidStop <pid file> - stop what the pid file names (never by name), and wait for it to go
 #
 pidStop() {
@@ -33,7 +51,7 @@ pidStop() {
   pid=$(cat "$1")
   kill "$pid" 2>/dev/null
   for ((i = 0; i < 50; i++)); do
-    kill -0 "$pid" 2>/dev/null || break
+    pidAlive "$pid" || break
     sleep 0.1
   done
   kill -9 "$pid" 2>/dev/null
@@ -49,7 +67,7 @@ portWait() {
   local i
   for ((i = 0; i < 100; i++)); do
     curl -s -o /dev/null "localhost:$1/ngsi-ld/v1/types" && return 0
-    if ! kill -0 "$(cat "$2")" 2>/dev/null; then
+    if ! pidAlive "$(cat "$2")"; then
       echo "the broker on port $1 died - $3:" >&2
       tail -20 "$3" >&2
       return 1
