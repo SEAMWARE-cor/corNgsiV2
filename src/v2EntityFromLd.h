@@ -1,0 +1,27 @@
+#ifndef V2_ENTITY_FROM_LD_H_
+#define V2_ENTITY_FROM_LD_H_
+
+//
+// FILE            v2EntityFromLd.h
+//
+// AUTHOR          Ken Zangelin
+//
+// Copyright 2026 Seamware
+// SPDX-License-Identifier: Apache-2.0
+//
+#include <stdbool.h>                                    // bool
+
+#include "corAlloc/CorAlloc.h"                          // CorAlloc
+#include "corTree/CorNode.h"                            // CorNode
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2EntityFromLd - an NGSI-LD entity (API form, normalized, names expanded) made an NGSIv2 entity, in place
+//
+// keyValues: each attribute is its value (NGSIv2 options=keyValues).
+//
+extern void v2EntityFromLd(CorNode* entityP, bool keyValues, CorAlloc* allocP);
+
+#endif  // V2_ENTITY_FROM_LD_H_

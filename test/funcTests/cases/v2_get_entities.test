@@ -1,0 +1,252 @@
+#
+# FILE            v2_get_entities.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# GET /v2/entities on entities created through NGSI-LD: the NGSIv2 form (type/value/metadata), keyValues,
+# options=count as Fiware-Total-Count, attrs, type, id, idPattern, q (NGSI-LD's), limit/offset - and a query
+# with no filter at all, which NGSIv2 allows.
+#
+--NAME--
+ngsiv2 - GET /v2/entities on NGSI-LD-created entities
+
+--TAGS--
+ngsiv2 query
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. Three entities created through NGSI-LD"
+echo "==========================================="
+ldCreate '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "type": "Property", "value": 23.5, "valueType": "Number", "unitCode": "CEL", "TimeInstant": { "type": "Property", "value": "2026-12-07T10:00:00.000Z" } }, "name": { "type": "Property", "value": "Room one" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "temperature": { "type": "Property", "value": 19 }, "name": { "type": "Property", "value": "Room two" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Building:B1", "type": "Building", "name": { "type": "Property", "value": "HQ" } }'
+echo
+echo
+
+
+echo "02. GET /v2/entities - no filter at all, every entity, NGSIv2 normalized"
+echo "========================================================================"
+v2Get 'entities'
+echo
+echo
+
+
+echo "03. GET /v2/entities?type=Room&options=keyValues,count - Fiware-Total-Count, each attribute its value"
+echo "====================================================================================================="
+v2Get 'entities?type=Room&options=keyValues,count'
+echo
+echo
+
+
+echo "04. GET /v2/entities?type=Room&attrs=temperature&options=keyValues"
+echo "=================================================================="
+v2Get 'entities?type=Room&attrs=temperature&options=keyValues'
+echo
+echo
+
+
+echo "05. GET /v2/entities?q=temperature>20&options=keyValues - NGSI-LD's q"
+echo "====================================================================="
+v2Get 'entities?q=temperature>20&options=keyValues'
+echo
+echo
+
+
+echo "06. GET /v2/entities?id=urn:ngsi-ld:Room:R2&options=keyValues"
+echo "============================================================="
+v2Get 'entities?id=urn:ngsi-ld:Room:R2&options=keyValues'
+echo
+echo
+
+
+echo "07. GET /v2/entities?idPattern=.*B1&options=keyValues"
+echo "====================================================="
+v2Get 'entities?idPattern=.*B1&options=keyValues'
+echo
+echo
+
+
+echo "08. GET /v2/entities?type=Room&limit=1&offset=1&options=keyValues,count - the second Room, count 2"
+echo "=================================================================================================="
+v2Get 'entities?type=Room&limit=1&offset=1&options=keyValues,count'
+echo
+echo
+
+
+echo "09. GET /v2/entities?type=Nope - an empty array"
+echo "==============================================="
+v2Get 'entities?type=Nope'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. Three entities created through NGSI-LD
+===========================================
+201
+201
+201
+
+
+02. GET /v2/entities - no filter at all, every entity, NGSIv2 normalized
+========================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "name": {
+      "metadata": {},
+      "type": "Text",
+      "value": "Room one"
+    },
+    "temperature": {
+      "metadata": {
+        "TimeInstant": {
+          "type": "Text",
+          "value": "2026-12-07T10:00:00.000Z"
+        },
+        "unitCode": {
+          "type": "Text",
+          "value": "CEL"
+        }
+      },
+      "type": "Number",
+      "value": 23.5
+    },
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "name": {
+      "metadata": {},
+      "type": "Text",
+      "value": "Room two"
+    },
+    "temperature": {
+      "metadata": {},
+      "type": "Number",
+      "value": 19
+    },
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Building:B1",
+    "name": {
+      "metadata": {},
+      "type": "Text",
+      "value": "HQ"
+    },
+    "type": "Building"
+  }
+]
+
+
+03. GET /v2/entities?type=Room&options=keyValues,count - Fiware-Total-Count, each attribute its value
+=====================================================================================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 2
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "name": "Room one",
+    "temperature": 23.5,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "name": "Room two",
+    "temperature": 19,
+    "type": "Room"
+  }
+]
+
+
+04. GET /v2/entities?type=Room&attrs=temperature&options=keyValues
+==================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 23.5,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "temperature": 19,
+    "type": "Room"
+  }
+]
+
+
+05. GET /v2/entities?q=temperature>20&options=keyValues - NGSI-LD's q
+=====================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "name": "Room one",
+    "temperature": 23.5,
+    "type": "Room"
+  }
+]
+
+
+06. GET /v2/entities?id=urn:ngsi-ld:Room:R2&options=keyValues
+=============================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "name": "Room two",
+    "temperature": 19,
+    "type": "Room"
+  }
+]
+
+
+07. GET /v2/entities?idPattern=.*B1&options=keyValues
+=====================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Building:B1",
+    "name": "HQ",
+    "type": "Building"
+  }
+]
+
+
+08. GET /v2/entities?type=Room&limit=1&offset=1&options=keyValues,count - the second Room, count 2
+==================================================================================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 2
+[
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "name": "Room two",
+    "temperature": 19,
+    "type": "Room"
+  }
+]
+
+
+09. GET /v2/entities?type=Nope - an empty array
+===============================================
+200
+Content-Type: application/json
+[]
+
+

@@ -1,0 +1,96 @@
+#
+# FILE            v2_errors.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# The NGSIv2 routes answer errors in NGSIv2's form, { "error", "description" } - also the errors raised before
+# the routine runs (an entity id that is not a URI, an unknown URL parameter), and the NGSI-LD routes keep
+# theirs (ProblemDetails).
+#
+--NAME--
+ngsiv2 - errors in NGSIv2 form, NGSI-LD's untouched
+
+--TAGS--
+ngsiv2 errors
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. GET /v2/entities/Room1 - not a URI: 400 (an NGSIv2 entity id is an NGSI-LD one)"
+echo "===================================================================================="
+v2Get 'entities/Room1'
+echo
+echo
+
+
+echo "02. GET /v2/entities/urn:ngsi-ld:Room:nope - 404"
+echo "================================================"
+v2Get 'entities/urn:ngsi-ld:Room:nope'
+echo
+echo
+
+
+echo "03. GET /v2/entities?metadata=x - a URL parameter the route does not take: 400"
+echo "=============================================================================="
+v2Get 'entities?metadata=x'
+echo
+echo
+
+
+echo "04. GET /ngsi-ld/v1/entities/Room1 - NGSI-LD's error stays ProblemDetails"
+echo "========================================================================="
+curl -s -w '\n%{http_code}\n' "localhost:$V2_PORT/ngsi-ld/v1/entities/Room1" | python3 -c 'import sys
+lines = sys.stdin.read().strip().split("\n")
+import json
+print(lines[-1]); print(json.dumps(json.loads(lines[0]), indent=2, sort_keys=True))'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. GET /v2/entities/Room1 - not a URI: 400 (an NGSIv2 entity id is an NGSI-LD one)
+====================================================================================
+400
+Content-Type: application/json
+{
+  "description": "'Room1' is not a valid URI",
+  "error": "BadRequest"
+}
+
+
+02. GET /v2/entities/urn:ngsi-ld:Room:nope - 404
+================================================
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:nope' not found",
+  "error": "NotFound"
+}
+
+
+03. GET /v2/entities?metadata=x - a URL parameter the route does not take: 400
+==============================================================================
+400
+Content-Type: application/json
+{
+  "description": "Unknown/unsupported URL parameter: metadata",
+  "error": "BadRequest"
+}
+
+
+04. GET /ngsi-ld/v1/entities/Room1 - NGSI-LD's error stays ProblemDetails
+=========================================================================
+400
+{
+  "detail": "'Room1' is not a valid URI",
+  "status": 400,
+  "title": "Invalid URI",
+  "type": "https://uri.etsi.org/ngsi-ld/errors/BadRequestData"
+}
+
+

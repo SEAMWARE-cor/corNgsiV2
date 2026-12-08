@@ -1,0 +1,58 @@
+# corNgsiV2
+
+An **API plugin** for the coraine NGSI-LD broker: `ngsiv2.so` serves the NGSIv2 API on the broker's
+own NGSI-LD entities. One database, two APIs. An entity created through NGSI-LD can be read through
+NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGSI-LD.
+
+    coraine --apiPlugins ngsiv2 --defaultUserContext <the @context of the NGSIv2 names>
+
+## What it serves today
+
+| Route | NGSIv2 parameters |
+|---|---|
+| `GET /v2/entities` | `id`, `type`, `idPattern`, `attrs`, `q`, `limit`, `offset`, `options` (`keyValues`, `count`) |
+| `GET /v2/entities/{entityId}` | `type`, `attrs`, `options` (`keyValues`) |
+
+Each route runs the broker's NGSI-LD operation (Query Entities, Retrieve Entity) on the broker's
+own entities and answers in NGSIv2 form.
+
+## How NGSI-LD is shown as NGSIv2
+
+- **Names**: an NGSIv2 request carries no `@context`. Its names are expanded, and the answer's
+  names compacted, with the broker's default user `@context` (`--defaultUserContext`).
+- **Entity id**: must be a URI, because it is an NGSI-LD entity id. A non-URI id is a 400.
+- **Entity type**: one type; an entity with several shows the first.
+- **Attribute type**: the attribute's `valueType` when it has one. Without one, a Property is typed by
+  its value: `Number`, `Text`, `Boolean`, `StructuredValue`, `None`, and `DateTime` for an NGSI-LD
+  DateTime. A GeoProperty is `geo:json`, and every other attribute type keeps its NGSI-LD name
+  (`Relationship`, `LanguageProperty`, ...).
+- **Attribute value**: whatever member held the value: `value`, `object`, `languageMap`, `valueList`, ...
+- **Metadata**: the sub-attributes, each shown the same way, and `observedAt` (`DateTime`) and
+  `unitCode` (`Text`).
+- **Several instances** of an attribute: the default instance (no `datasetId`), else the first.
+- **`options=count`**: the total is in the `Fiware-Total-Count` header.
+- **`q`** is NGSI-LD's `q`. Where the NGSI-LD version of a parameter does more, the NGSIv2 routes take
+  that version.
+- **Errors**: NGSIv2's `{ "error", "description" }`, also for errors raised before the operation runs
+  (an unknown URL parameter, a non-URI id).
+- **Distributed operations**: none. The NGSIv2 routes answer from the broker's own entities only.
+
+## Build, install, test
+
+Built against the headers of the broker it is loaded into: the cor libs and coraine's `src/lib`, in
+the sibling layout (`COR_LIBS=..`, `CORAINE=$(COR_LIBS)/coraine`). The broker and the plugin must be
+built from the same headers.
+
+    make                 debug build
+    make BUILD=release   release build
+    make install         into /opt/seamware/plugins/api
+    make test            the functional tests (test/funcTests/cases)
+
+The tests start their own broker on port 19126 (`V2_PORT`), with ramDB as its store, loading this
+build of the plugin by path. Entities are created through NGSI-LD and read through NGSIv2.
+
+Needs a broker whose corRest has `problemRender` (SEAMWARE-cor/corRest#71).
+
+## Licence
+
+Apache-2.0

@@ -1,0 +1,148 @@
+//
+// FILE            v2Entities.c
+//
+// AUTHOR          Ken Zangelin
+//
+// Copyright 2026 Seamware
+// SPDX-License-Identifier: Apache-2.0
+//
+#include <stdbool.h>                                    // bool
+#include <stddef.h>                                     // NULL
+#include <string.h>                                     // strcmp, strncmp
+
+#include "corTree/CorNode.h"                            // CorNode, CorArray
+#include "corRest/CorRestState.h"                       // corRest
+#include "corNgsild/corNgsild.h"                        // corNgsild, ldStripSysAttrs, ldEntityToApi
+#include "corNgsild/LdFormat.h"                         // LdFormatSimplified
+
+#include "serviceRoutines/getEntities.h"                // getEntities
+#include "serviceRoutines/getEntity.h"                  // getEntity
+
+#include "v2EntityFromLd.h"                             // v2EntityFromLd
+#include "v2Entities.h"                                 // Own interface
+
+
+
+// -----------------------------------------------------------------------------
+//
+// optionsCountIs - is "count" one of the options (?options=count,keyValues)?
+//
+// NGSI-LD's options parser accepts count and does nothing with it - its count is ?count=true. NGSIv2's is an option.
+//
+static bool optionsCountIs(void)
+{
+  for (int ix = 0; ix < corRest.in.uriParamCount; ix++)
+  {
+    if (strcmp(corRest.in.uriParamV[ix].key, "options") != 0)
+      continue;
+
+    const char* tokenP = corRest.in.uriParamV[ix].value;
+
+    while ((tokenP != NULL) && (*tokenP != 0))
+    {
+      if ((strncmp(tokenP, "count", 5) == 0) && ((tokenP[5] == 0) || (tokenP[5] == ',')))
+        return true;
+
+      tokenP = strchr(tokenP, ',');
+      if (tokenP != NULL)
+        ++tokenP;
+    }
+  }
+
+  return false;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// countHeaderRename - NGSILD-Results-Count is NGSIv2's Fiware-Total-Count
+//
+static void countHeaderRename(void)
+{
+  for (int ix = 0; ix < corRest.out.headerCount; ix++)
+  {
+    if (strcmp(corRest.out.headerV[ix].key, "NGSILD-Results-Count") == 0)
+      corRest.out.headerV[ix].key = (char*) "Fiware-Total-Count";
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// responseToV2 - what the NGSI-LD routine answered (storage form), as NGSIv2
+//
+// The NGSI-LD render hook still runs after this: rawResponse keeps it from making the tree NGSI-LD's API form,
+// and it compacts the names - and the type values - with the request's @context (the broker's default user
+// context, --defaultUserContext, as an NGSIv2 request brings none): the same @context the migration expanded
+// the NGSIv2 names with.
+//
+static void responseToV2(void)
+{
+  if (corRest.out.problemType != NULL)
+    return;
+
+  CorNode* treeP     = corRest.out.responseTree;
+  bool     keyValues = (corNgsild.format == LdFormatSimplified);
+
+  corNgsild.rawResponse = true;
+  countHeaderRename();
+
+  if (treeP == NULL)
+    return;
+
+  ldStripSysAttrs(treeP);
+
+  if (treeP->type == CorArray)
+  {
+    for (CorNode* entityP = treeP->value.head; entityP != NULL; entityP = entityP->next)
+    {
+      ldEntityToApi(entityP, &corRest.kalloc);
+      v2EntityFromLd(entityP, keyValues, corRest.kallocP);
+    }
+  }
+  else
+  {
+    ldEntityToApi(treeP, &corRest.kalloc);
+    v2EntityFromLd(treeP, keyValues, corRest.kallocP);
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2GetEntities - GET /v2/entities
+//
+// NGSI-LD's Query Entities, on this broker's own entities (local: NGSIv2 has no distributed operations, and a
+// query with no filter at all - fine in NGSIv2 - is then not too wide).
+//
+bool v2GetEntities(void)
+{
+  corNgsild.local = true;
+
+  if (optionsCountIs())
+    corNgsild.count = true;
+
+  getEntities();
+  responseToV2();
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2GetEntity - GET /v2/entities/{entityId}
+//
+bool v2GetEntity(void)
+{
+  corNgsild.local = true;
+
+  getEntity();
+  responseToV2();
+
+  return true;
+}

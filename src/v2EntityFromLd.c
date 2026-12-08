@@ -1,0 +1,321 @@
+//
+// FILE            v2EntityFromLd.c
+//
+// AUTHOR          Ken Zangelin
+//
+// Copyright 2026 Seamware
+// SPDX-License-Identifier: Apache-2.0
+//
+#include <stdbool.h>                                    // bool
+#include <stddef.h>                                     // NULL
+#include <string.h>                                     // strcmp
+
+#include "corAlloc/CorAlloc.h"                          // CorAlloc
+#include "corTree/CorNode.h"                            // CorNode, Cor*
+#include "corTree/corTreeBuilder.h"                     // corTreeObject, corTreeString, corTreeChildAdd, corTreeChildRemove
+#include "corTree/corTreeChildReplace.h"                // corTreeChildReplace
+#include "corTree/corTreeLookup.h"                      // corTreeLookup
+#include "corNgsild/CorTerm.h"                          // CorTerm*
+#include "corNgsild/ldTermId.h"                         // ldTermId
+
+#include "v2EntityFromLd.h"                             // Own interface
+
+
+
+// -----------------------------------------------------------------------------
+//
+// valueKeyIs - is this the member that holds an NGSI-LD attribute's value (one name per attribute type)?
+//
+static bool valueKeyIs(CorNode* nodeP)
+{
+  switch (ldTermId(nodeP))
+  {
+  case CorTermValue:
+  case CorTermObject:
+  case CorTermLanguageMap:
+  case CorTermValueList:
+  case CorTermObjectList:
+  case CorTermJson:
+  case CorTermVocab:
+    return true;
+  default:
+    return false;
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2TypeOf - the NGSIv2 attribute type of an NGSI-LD attribute that has no valueType
+//
+// A Property is typed by its JSON value as NGSIv2 types it: Number, Text, Boolean, StructuredValue, None - and
+// DateTime for an NGSI-LD DateTime ({ "@type": "DateTime", "@value": ... }). A GeoProperty is geo:json. Every
+// other attribute type keeps its NGSI-LD name (Relationship, LanguageProperty, ListProperty, ...).
+//
+static const char* v2TypeOf(const char* ldType, CorNode* valueP)
+{
+  if (strcmp(ldType, "GeoProperty") == 0)
+    return "geo:json";
+
+  if (strcmp(ldType, "Property") != 0)
+    return ldType;
+
+  if (valueP == NULL)
+    return "None";
+
+  switch (valueP->type)
+  {
+  case CorInt:
+  case CorFloat:    return "Number";
+  case CorString:   return "Text";
+  case CorBoolean:  return "Boolean";
+  case CorNull:     return "None";
+  default:          break;
+  }
+
+  return "StructuredValue";
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// dateTimeUnwrap - an NGSI-LD DateTime value { "@type": "DateTime", "@value": "..." } is the string, in NGSIv2
+//
+static CorNode* dateTimeUnwrap(CorNode* attrP, CorNode* valueP)
+{
+  if ((valueP == NULL) || (valueP->type != CorObject))
+    return NULL;
+
+  CorNode* atTypeP  = corTreeLookup(valueP, "@type");
+  CorNode* atValueP = corTreeLookup(valueP, "@value");
+
+  if ((atTypeP == NULL) || (atValueP == NULL) || (atTypeP->type != CorString) || (strcmp(atTypeP->value.s, "DateTime") != 0))
+    return NULL;
+
+  corTreeChildRemove(valueP, atValueP);
+  atValueP->name = valueP->name;
+  corTreeChildReplace(attrP, valueP, atValueP);
+
+  return atValueP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// metadataItem - an NGSIv2 metadata item { "type": T, "value": V } holding V
+//
+static CorNode* metadataItem(CorAlloc* allocP, const char* name, const char* type, CorNode* valueP)
+{
+  CorNode* itemP = corTreeObject(allocP, name);
+
+  valueP->name = (char*) "value";
+  corTreeChildAdd(itemP, corTreeString(allocP, "type", type));
+  corTreeChildAdd(itemP, valueP);
+
+  return itemP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// attrFromLd - one NGSI-LD attribute (an object) made an NGSIv2 attribute (isMetadata: an NGSIv2 metadata), in
+// place: { "type", "value", "metadata" }
+//
+// - type:      the attribute's valueType, when it has one (an NGSIv2 attribute type migrated is a valueType); else
+//              v2TypeOf
+// - value:     the NGSI-LD value, whatever member held it (value, object, languageMap, valueList, ...)
+// - metadata:  the sub-attributes, each made an NGSIv2 metadata the same way, and observedAt (DateTime) and
+//              unitCode (Text), which NGSIv2 has no place for but metadata. A metadata has no metadata.
+//
+// Returns the node that stands for the attribute in keyValues - its value.
+//
+static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, CorAlloc* allocP)
+{
+  CorNode* typeP      = NULL;
+  CorNode* valueP     = NULL;
+  CorNode* valueTypeP = NULL;
+
+  for (CorNode* memberP = attrP->value.head; memberP != NULL; memberP = memberP->next)
+  {
+    if      (ldTermId(memberP) == CorTermType)       typeP      = memberP;
+    else if (ldTermId(memberP) == CorTermValueType)  valueTypeP = memberP;
+    else if (valueKeyIs(memberP))                    valueP     = memberP;
+  }
+
+  const char* ldType  = ((typeP != NULL) && (typeP->type == CorString)) ? typeP->value.s : "Property";
+  CorNode*    dtP     = (strcmp(ldType, "Property") == 0) ? dateTimeUnwrap(attrP, valueP) : NULL;
+  const char* v2Type;
+
+  if (dtP != NULL)
+  {
+    valueP = dtP;
+    v2Type = "DateTime";
+  }
+  else
+    v2Type = v2TypeOf(ldType, valueP);
+
+  if ((valueTypeP != NULL) && (valueTypeP->type == CorString))
+    v2Type = valueTypeP->value.s;
+
+  //
+  // Everything but type and value leaves the attribute; what NGSIv2 can show goes into its metadata
+  //
+  CorNode* metadataP = corTreeObject(allocP, "metadata");
+  CorNode* memberP   = attrP->value.head;
+
+  while (memberP != NULL)
+  {
+    CorNode* nextP = memberP->next;
+
+    if ((memberP == typeP) || (memberP == valueP))
+    {
+      memberP = nextP;
+      continue;
+    }
+
+    corTreeChildRemove(attrP, memberP);
+
+    int termId = ldTermId(memberP);
+
+    if (isMetadata == false)
+    {
+      if (termId == CorTermObservedAt)
+        corTreeChildAdd(metadataP, metadataItem(allocP, memberP->name, "DateTime", memberP));
+      else if (termId == CorTermUnitCode)
+        corTreeChildAdd(metadataP, metadataItem(allocP, memberP->name, "Text", memberP));
+      else if ((memberP->type == CorObject) && (termId != CorTermValueType))
+      {
+        attrFromLd(memberP, true, allocP);
+        corTreeChildAdd(metadataP, memberP);
+      }
+    }
+
+    memberP = nextP;
+  }
+
+  if (typeP == NULL)
+  {
+    typeP = corTreeString(allocP, "type", v2Type);
+    corTreeChildAdd(attrP, typeP);
+  }
+  else
+  {
+    typeP->type    = CorString;
+    typeP->value.s = (char*) v2Type;
+  }
+
+  if (valueP == NULL)
+  {
+    valueP = corTreeNull(allocP, "value");
+    corTreeChildAdd(attrP, valueP);
+  }
+  else
+    valueP->name = (char*) "value";
+
+  if (isMetadata == false)
+    corTreeChildAdd(attrP, metadataP);
+
+  return valueP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// instancePick - the instance NGSIv2 shows of a multi-instance attribute: the default instance (no datasetId), else
+// the first. NGSIv2 has one instance per attribute.
+//
+static CorNode* instancePick(CorNode* arrayP)
+{
+  for (CorNode* instanceP = arrayP->value.head; instanceP != NULL; instanceP = instanceP->next)
+  {
+    if ((instanceP->type == CorObject) && (corTreeLookup(instanceP, "datasetId") == NULL))
+      return instanceP;
+  }
+
+  return arrayP->value.head;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2EntityFromLd -
+//
+void v2EntityFromLd(CorNode* entityP, bool keyValues, CorAlloc* allocP)
+{
+  if ((entityP == NULL) || (entityP->type != CorObject))
+    return;
+
+  CorNode* memberP = entityP->value.head;
+
+  while (memberP != NULL)
+  {
+    CorNode* nextP  = memberP->next;
+    int      termId = ldTermId(memberP);
+
+    if (termId == CorTermId)
+    {
+      memberP = nextP;
+      continue;
+    }
+
+    if (termId == CorTermType)
+    {
+      //
+      // An NGSIv2 entity has one type: the first of several
+      //
+      if ((memberP->type == CorArray) && (memberP->value.head != NULL))
+      {
+        memberP->type    = CorString;
+        memberP->value.s = memberP->value.head->value.s;
+      }
+
+      memberP = nextP;
+      continue;
+    }
+
+    //
+    // Not an attribute: scope (Fiware-ServicePath is to come), @context, expiresAt, ...
+    //
+    if ((memberP->name[0] == '@') || (termId == CorTermScope) || ((memberP->type != CorObject) && (memberP->type != CorArray)))
+    {
+      corTreeChildRemove(entityP, memberP);
+      memberP = nextP;
+      continue;
+    }
+
+    CorNode* attrP = memberP;
+
+    if (memberP->type == CorArray)
+    {
+      attrP = instancePick(memberP);
+
+      if ((attrP == NULL) || (attrP->type != CorObject))
+      {
+        corTreeChildRemove(entityP, memberP);
+        memberP = nextP;
+        continue;
+      }
+
+      corTreeChildRemove(memberP, attrP);
+      attrP->name = memberP->name;
+      corTreeChildReplace(entityP, memberP, attrP);
+    }
+
+    CorNode* valueP = attrFromLd(attrP, false, allocP);
+
+    if (keyValues)
+    {
+      corTreeChildRemove(attrP, valueP);
+      valueP->name = attrP->name;
+      corTreeChildReplace(entityP, attrP, valueP);
+    }
+
+    memberP = nextP;
+  }
+}

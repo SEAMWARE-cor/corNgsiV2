@@ -1,0 +1,59 @@
+//
+// FILE            v2Register.c
+//
+// AUTHOR          Ken Zangelin
+//
+// Copyright 2026 Seamware
+// SPDX-License-Identifier: Apache-2.0
+//
+#include <stddef.h>                                     // NULL
+
+#include "corRest/corRest.h"                            // CorRestServiceSimplified, CorVerbGet
+#include "corNgsild/ldParams.h"                         // LD_PARAM_*
+
+#include "plugin/ApiPlugin.h"                           // ApiPlugin
+
+#include "v2Entities.h"                                 // v2GetEntities, v2GetEntity
+#include "v2Problem.h"                                  // v2ProblemRender
+
+
+
+// -----------------------------------------------------------------------------
+//
+// URL parameters
+//
+// A parameter NAME has one bit for the whole broker, so the NGSIv2 routes take NGSI-LD's: id, type, idPattern,
+// attrs, q, limit, offset and options mean the same in both APIs, and where NGSI-LD's version does more (q, the
+// type expressions), the NGSIv2 routes take that too.
+//
+#define V2_QUERY_PARAMS     (LD_PARAM_ID | LD_PARAM_TYPE | LD_PARAM_ID_PATTERN | LD_PARAM_ATTRS | LD_PARAM_Q | LD_PARAM_LIMIT | LD_PARAM_OFFSET | LD_PARAM_OPTIONS)
+#define V2_RETRIEVE_PARAMS  (LD_PARAM_TYPE | LD_PARAM_ATTRS | LD_PARAM_OPTIONS)
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2Services -
+//
+// The entity id in the path must be a URI (an NGSI-LD Entity id - the NGSIv2 routes serve the same entities),
+// so uriAt0: a non-URI id is a 400 before the routine runs.
+//
+static CorRestServiceSimplified v2Services[] =
+{
+  { CorVerbGet, "/v2/entities",   v2GetEntities, V2_QUERY_PARAMS,    0, NULL, { .features = { 0 } },              v2ProblemRender },
+  { CorVerbGet, "/v2/entities/*", v2GetEntity,   V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 } }, v2ProblemRender }
+};
+
+
+
+// -----------------------------------------------------------------------------
+//
+// apiRegister - called by the broker's plugin loader after dlopen; the only symbol the plugin exports
+//
+__attribute__((visibility("default"))) void apiRegister(ApiPlugin* pluginP)
+{
+  pluginP->alias        = "ngsiv2";
+  pluginP->version      = "0.1.0";
+  pluginP->services     = v2Services;
+  pluginP->serviceCount = sizeof(v2Services) / sizeof(v2Services[0]);
+}

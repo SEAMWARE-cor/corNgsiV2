@@ -1,0 +1,232 @@
+#
+# FILE            v2_get_entity.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# GET /v2/entities/{entityId} on an entity created through NGSI-LD, one attribute of each kind, as NGSIv2
+# shows it:
+#
+#   Property with valueType  -> its valueType is the NGSIv2 type
+#   Property, no valueType   -> Number / Text / Boolean / StructuredValue by its value
+#   DateTime                 -> DateTime, the string
+#   Relationship             -> Relationship, its object the value
+#   GeoProperty              -> geo:json
+#   LanguageProperty         -> LanguageProperty, its languageMap the value
+#   sub-attributes           -> metadata; observedAt (DateTime) and unitCode (Text) too
+#   several instances        -> the default instance (no datasetId)
+#   several types            -> the first
+#
+--NAME--
+ngsiv2 - GET /v2/entities/{id}, every attribute kind in NGSIv2 form
+
+--TAGS--
+ngsiv2 retrieve
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. An entity created through NGSI-LD, one attribute of each kind"
+echo "=================================================================="
+ldCreate '{
+  "id": "urn:ngsi-ld:Room:R1",
+  "type": "Room",
+  "temperature": [
+    { "type": "Property", "value": 23.5, "valueType": "Number", "observedAt": "2026-12-07T10:00:00.000Z", "unitCode": "CEL", "accuracy": { "type": "Property", "value": 0.5 } },
+    { "type": "Property", "value": 99, "datasetId": "urn:ngsi-ld:Dataset:raw" }
+  ],
+  "pressure": { "type": "Property", "value": 1013 },
+  "name":     { "type": "Property", "value": "Room one" },
+  "open":     { "type": "Property", "value": true },
+  "address":  { "type": "Property", "value": { "street": "Main 1", "city": "Madrid" } },
+  "builtAt":  { "type": "Property", "value": { "@type": "DateTime", "@value": "2020-01-01T00:00:00.000Z" } },
+  "isIn":     { "type": "Relationship", "object": "urn:ngsi-ld:Building:B1" },
+  "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [ -3.7, 40.4 ] } },
+  "label":    { "type": "LanguageProperty", "languageMap": { "en": "Room", "es": "Sala" } }
+}'
+echo
+echo
+
+
+echo "02. GET /v2/entities/urn:ngsi-ld:Room:R1 - NGSIv2 normalized"
+echo "============================================================"
+v2Get 'entities/urn:ngsi-ld:Room:R1'
+echo
+echo
+
+
+echo "03. GET /v2/entities/urn:ngsi-ld:Room:R1?options=keyValues"
+echo "=========================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1?options=keyValues'
+echo
+echo
+
+
+echo "04. GET /v2/entities/urn:ngsi-ld:Room:R1?attrs=name,isIn"
+echo "========================================================"
+v2Get 'entities/urn:ngsi-ld:Room:R1?attrs=name,isIn'
+echo
+echo
+
+
+echo "05. An entity with two types - NGSIv2 shows the first"
+echo "====================================================="
+ldCreate '{ "id": "urn:ngsi-ld:Room:R2", "type": [ "Room", "Building" ], "name": { "type": "Property", "value": "both" } }'
+v2Get 'entities/urn:ngsi-ld:Room:R2?options=keyValues'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. An entity created through NGSI-LD, one attribute of each kind
+==================================================================
+201
+
+
+02. GET /v2/entities/urn:ngsi-ld:Room:R1 - NGSIv2 normalized
+============================================================
+200
+Content-Type: application/json
+{
+  "address": {
+    "metadata": {},
+    "type": "StructuredValue",
+    "value": {
+      "city": "Madrid",
+      "street": "Main 1"
+    }
+  },
+  "builtAt": {
+    "metadata": {},
+    "type": "DateTime",
+    "value": "2020-01-01T00:00:00.000Z"
+  },
+  "id": "urn:ngsi-ld:Room:R1",
+  "isIn": {
+    "metadata": {},
+    "type": "Relationship",
+    "value": "urn:ngsi-ld:Building:B1"
+  },
+  "label": {
+    "metadata": {},
+    "type": "LanguageProperty",
+    "value": {
+      "en": "Room",
+      "es": "Sala"
+    }
+  },
+  "location": {
+    "metadata": {},
+    "type": "geo:json",
+    "value": {
+      "coordinates": [
+        -3.7,
+        40.4
+      ],
+      "type": "Point"
+    }
+  },
+  "name": {
+    "metadata": {},
+    "type": "Text",
+    "value": "Room one"
+  },
+  "open": {
+    "metadata": {},
+    "type": "Boolean",
+    "value": true
+  },
+  "pressure": {
+    "metadata": {},
+    "type": "Number",
+    "value": 1013
+  },
+  "temperature": {
+    "metadata": {
+      "accuracy": {
+        "type": "Number",
+        "value": 0.5
+      },
+      "observedAt": {
+        "type": "DateTime",
+        "value": "2026-12-07T10:00:00Z"
+      },
+      "unitCode": {
+        "type": "Text",
+        "value": "CEL"
+      }
+    },
+    "type": "Number",
+    "value": 23.5
+  },
+  "type": "Room"
+}
+
+
+03. GET /v2/entities/urn:ngsi-ld:Room:R1?options=keyValues
+==========================================================
+200
+Content-Type: application/json
+{
+  "address": {
+    "city": "Madrid",
+    "street": "Main 1"
+  },
+  "builtAt": "2020-01-01T00:00:00.000Z",
+  "id": "urn:ngsi-ld:Room:R1",
+  "isIn": "urn:ngsi-ld:Building:B1",
+  "label": {
+    "en": "Room",
+    "es": "Sala"
+  },
+  "location": {
+    "coordinates": [
+      -3.7,
+      40.4
+    ],
+    "type": "Point"
+  },
+  "name": "Room one",
+  "open": true,
+  "pressure": 1013,
+  "temperature": 23.5,
+  "type": "Room"
+}
+
+
+04. GET /v2/entities/urn:ngsi-ld:Room:R1?attrs=name,isIn
+========================================================
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:R1",
+  "isIn": {
+    "metadata": {},
+    "type": "Relationship",
+    "value": "urn:ngsi-ld:Building:B1"
+  },
+  "name": {
+    "metadata": {},
+    "type": "Text",
+    "value": "Room one"
+  },
+  "type": "Room"
+}
+
+
+05. An entity with two types - NGSIv2 shows the first
+=====================================================
+201
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:R2",
+  "name": "both",
+  "type": "Room"
+}
+
+
