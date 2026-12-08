@@ -34,18 +34,28 @@ The two are alternatives: one request with both is a 400. `Fiware-ServicePath` g
 exactly what it expects. `scopeQ` adds the single-level wildcard and AND, and selects across the
 several Scopes an NGSI-LD entity can be in.
 
-### `q` is NGSI-LD's query language
+### Two query languages: strict NGSIv2, and NGSI-LD's
 
-NGSIv2's Simple Query Language is an AND of statements (`;`), with OR only inside a value list
-(`color==black,red`). NGSI-LD's `q` (TS 104 175 § 7.2.3) adds:
+`q` is NGSIv2's Simple Query Language, with `mq` for the metadata, exactly as in Orion. A request that sends the
+header `NGSILD-Features: q` gets NGSI-LD's `q` (TS 104 175 § 7.2.3) instead:
 
-- **OR between statements**: `temperature>30|humidity>80`.
-- **Grouping**: `(temperature>30|humidity>80);type=="Room"`.
-- **Sub-attributes** (NGSIv2's metadata) in the same expression as attribute values:
-  `temperature.accuracy<0.5`. In NGSIv2 that needs a separate `mq` parameter.
-- **Paths into a structured value**: `address[city]=="Madrid"`.
-- **Every attribute kind**: Relationships (`isIn=="urn:ngsi-ld:Building:B1"`), LanguageProperties,
-  and the temporal values (`observedAt`, DateTimes).
+| | NGSIv2 (no header) | `NGSILD-Features: q` |
+|---|---|---|
+| AND | `;` | `;` |
+| OR | only in a value list: `color==black,red` | also between statements: `temperature>30\|humidity>80` |
+| Grouping | none | `(temperature>30\|humidity>80);type=="Room"` |
+| Strings | unquoted or single-quoted: `name==R1`, `name=='Room one'` | double-quoted: `name=="Room one"` |
+| `:` | the same as `==` | not accepted |
+| A dot | a path into the value: `address.city==Madrid` | a sub-attribute: `temperature.accuracy<0.5`; a path into the value is `address[city]=="Madrid"` |
+| Metadata | `mq=temperature.accuracy<0.5`, AND'ed with `q` | in `q` itself, as sub-attributes; `mq` is a 400 |
+| Attribute kinds | Properties | also Relationships (`isIn=="urn:ngsi-ld:Building:B1"`), LanguageProperties, temporal values |
+
+The NGSIv2 form is translated to NGSI-LD's `q`, so both are matched by the same code, and an NGSIv2 client written
+for Orion runs unchanged. `NGSILD-Features` is a comma-separated list of the features for which a request takes
+NGSI-LD's version. `q` is the only one today, and an unknown name is a 400.
+
+An NGSIv2 `q` that NGSI-LD's `q` has no way to express is a 400: an attribute name with a dot (`'a.b'==1`), and a
+value holding a double quote.
 
 ### `type` takes expressions
 
@@ -80,9 +90,6 @@ Each restriction is what lets one entity be the same entity through both APIs.
 | Entity id | any string, up to 256 characters, a few characters forbidden | a URI; a non-URI id is a 400 | an NGSI-LD entity id is a URI |
 | Entity key | id + type + service path: one id can be several entities | the id: one id is one entity | NGSI-LD's key is the id. The migration builds a unique id from the three, e.g. the type in a URN |
 | Names (types, attributes, metadata) | plain strings | expanded and compacted: see [Names](#names) | NGSI-LD names are IRIs |
-| Strings in `q` | unquoted or single-quoted | double-quoted: `name=="Room one"` | NGSI-LD's grammar |
-| A dot in a `q` path | a path into the value (`address.city`) | a sub-attribute (`temperature.accuracy`); a path into the value is `address[city]` | NGSI-LD's grammar |
-| `:` for `==` in `q` | accepted | not accepted | NGSI-LD's grammar |
 | Context providers | a query is forwarded to the Context Providers registered for it | the NGSIv2 routes answer from the broker's own entities only | NGSI-LD's distributed operations are served on the NGSI-LD routes |
 
 ## Names
@@ -107,11 +114,11 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
   This includes errors raised before the operation runs: an unknown URL parameter, a non-URI id.
 - `options=keyValues`, and `options=count` with the total in `Fiware-Total-Count`.
 - `id`, `idPattern` (a regular expression), `attrs`, `limit`, `offset`.
-- `~=` in `q` is a regular expression match, in both.
+- `q` and `mq`, with no `NGSILD-Features` header. `~=` is a regular expression match.
 - A query with no filter returns every entity (with `limit`).
 
 ## Not served yet
 
 Write operations (create, update, delete, batch); subscriptions and notifications (including custom
 notifications); registrations; `GET /v2/types`; `options=values` and `options=unique`; `orderBy`;
-geographical queries (`georel`, `geometry`, `coords`); `mq` and the `metadata` URL parameter.
+geographical queries (`georel`, `geometry`, `coords`); the `metadata` URL parameter.

@@ -10,10 +10,10 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 
 | Route | NGSIv2 parameters |
 |---|---|
-| `GET /v2/entities` | `id`, `type`, `idPattern`, `attrs`, `q`, `scopeQ`, `limit`, `offset`, `options` (`keyValues`, `count`) |
+| `GET /v2/entities` | `id`, `type`, `idPattern`, `attrs`, `q`, `mq`, `scopeQ`, `limit`, `offset`, `options` (`keyValues`, `count`) |
 | `GET /v2/entities/{entityId}` | `type`, `attrs`, `scopeQ`, `options` (`keyValues`) |
 
-Request headers on both routes: `Fiware-Service` and `Fiware-ServicePath` (below).
+Request headers on both routes: `Fiware-Service`, `Fiware-ServicePath` and `NGSILD-Features` (below).
 
 Each route runs the broker's NGSI-LD operation (Query Entities, Retrieve Entity) on the broker's
 own entities and answers in NGSIv2 form.
@@ -46,8 +46,9 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
   is a 404.
 - **`scopeQ`** (URL parameter) is NGSI-LD's scope selection, as NGSI-LD has it, beside the strict
   NGSIv2 `Fiware-ServicePath`. One of the two per request.
-- **`q`** is NGSI-LD's `q`. Where the NGSI-LD version of a parameter does more, the NGSIv2 routes take
-  that version.
+- **`q`** and **`mq`** are NGSIv2's, as in Orion, translated to NGSI-LD's `q`. With the request header
+  **`NGSILD-Features: q`**, `q` is NGSI-LD's instead (OR, grouping, sub-attributes, Relationships), and `mq` is a
+  400. `NGSILD-Features` lists the features for which the request takes NGSI-LD's version; `q` is the only one.
 - **Errors**: NGSIv2's `{ "error", "description" }`, also for errors raised before the operation runs
   (an unknown URL parameter, a non-URI id).
 - **Distributed operations**: none. The NGSIv2 routes answer from the broker's own entities only.
@@ -66,7 +67,8 @@ built from the same headers.
 The tests start their own broker on port 19126 (`V2_PORT`), with ramDB as its store, loading this
 build of the plugin by path. Entities are created through NGSI-LD and read through NGSIv2.
 
-Needs a broker whose corRest has `problemRender` (SEAMWARE-cor/corRest#71).
+Needs a broker whose corRest has `problemRender` and `paramHook` (SEAMWARE-cor/corRest#71, #72) and whose corNgsild
+has the `mq` parameter (SEAMWARE-cor/corNgsild#145).
 
 ## Licence
 

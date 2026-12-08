@@ -15,6 +15,7 @@
 
 #include "v2Entities.h"                                 // v2GetEntities, v2GetEntity
 #include "v2Problem.h"                                  // v2ProblemRender
+#include "v2Q.h"                                        // v2ParamHook
 
 
 
@@ -24,10 +25,11 @@
 //
 // A parameter NAME has one bit for the whole broker, so the NGSIv2 routes take NGSI-LD's: id, type, idPattern,
 // attrs, q, limit, offset and options mean the same in both APIs, and where NGSI-LD's version does more (q, the
-// type expressions), the NGSIv2 routes take that too. scopeQ is NGSI-LD's scope selection, beside NGSIv2's
+// type expressions), the NGSIv2 routes take that too - except q: NGSIv2's Simple Query Language (with mq), unless the
+// request asks for NGSI-LD's with the header NGSILD-Features: q (v2Q.c), so the query route has its own param hook. scopeQ is NGSI-LD's scope selection, beside NGSIv2's
 // Fiware-ServicePath (strict NGSIv2) - see v2Headers.c.
 //
-#define V2_QUERY_PARAMS     (LD_PARAM_ID | LD_PARAM_TYPE | LD_PARAM_ID_PATTERN | LD_PARAM_ATTRS | LD_PARAM_Q | LD_PARAM_SCOPE_Q | LD_PARAM_LIMIT | LD_PARAM_OFFSET | LD_PARAM_OPTIONS)
+#define V2_QUERY_PARAMS     (LD_PARAM_ID | LD_PARAM_TYPE | LD_PARAM_ID_PATTERN | LD_PARAM_ATTRS | LD_PARAM_Q | LD_PARAM_MQ | LD_PARAM_SCOPE_Q | LD_PARAM_LIMIT | LD_PARAM_OFFSET | LD_PARAM_OPTIONS)
 #define V2_RETRIEVE_PARAMS  (LD_PARAM_TYPE | LD_PARAM_ATTRS | LD_PARAM_SCOPE_Q | LD_PARAM_OPTIONS)
 
 
@@ -41,8 +43,8 @@
 //
 static CorRestServiceSimplified v2Services[] =
 {
-  { CorVerbGet, "/v2/entities",   v2GetEntities, V2_QUERY_PARAMS,    0, NULL, { .features = { 0 } },              v2ProblemRender },
-  { CorVerbGet, "/v2/entities/*", v2GetEntity,   V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 } }, v2ProblemRender }
+  { CorVerbGet, "/v2/entities",   v2GetEntities, V2_QUERY_PARAMS,    0, NULL, { .features = { 0 } },              v2ProblemRender, v2ParamHook },
+  { CorVerbGet, "/v2/entities/*", v2GetEntity,   V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 } }, v2ProblemRender, NULL }
 };
 
 
