@@ -51,7 +51,9 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
   400. `NGSILD-Features` lists the features for which the request takes NGSI-LD's version; `q` is the only one.
 - **Errors**: NGSIv2's `{ "error", "description" }`, also for errors raised before the operation runs
   (an unknown URL parameter, a non-URI id).
-- **Distributed operations**: none. The NGSIv2 routes answer from the broker's own entities only.
+- **Distributed operations**: with the broker's `--distributed`, NGSI-LD's. A query and a retrieve also ask the
+  Context Sources registered (through NGSI-LD) for them. A query with no selector (`type`, `attrs`, `q`, a
+  geo-query) is too wide to forward and is answered from the broker's own entities.
 
 ## Build, install, test
 

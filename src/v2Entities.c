@@ -117,16 +117,16 @@ static void responseToV2(void)
 //
 // v2GetEntities - GET /v2/entities
 //
-// NGSI-LD's Query Entities, on this broker's own entities (local: NGSIv2 has no distributed operations, and a
-// query with no filter at all - fine in NGSIv2 - is then not too wide).
+// NGSI-LD's Query Entities. With the broker's --distributed, a query is forwarded to the Context Sources registered
+// for it (NGSI-LD registrations), as an NGSI-LD query is: an NGSIv2 client gets NGSI-LD's federation. A query with
+// no selector at all (type, attrs, q, a geo-query) is fine in NGSIv2 but too wide to forward (§ 10.4.3.4): it is
+// answered from this broker's own entities.
 //
 // Fiware-Service is the tenant, Fiware-ServicePath the scope selection (scopeQ). A service with no tenant has no
 // entities: an empty array.
 //
 bool v2GetEntities(void)
 {
-  corNgsild.local = true;
-
   if (optionsCountIs())
     corNgsild.count = true;
 
@@ -142,6 +142,11 @@ bool v2GetEntities(void)
     return true;
   }
 
+  bool selector = (corNgsild.typeV != NULL) || (corNgsild.typeExpr != NULL) || (corNgsild.attrsV != NULL) || (corNgsild.qExpr != NULL) || (corNgsild.georel != NULL);
+
+  if (selector == false)
+    corNgsild.local = true;
+
   getEntities();
   responseToV2();
 
@@ -155,11 +160,11 @@ bool v2GetEntities(void)
 // v2GetEntity - GET /v2/entities/{entityId}
 //
 // Within the Fiware-Service (tenant) and Fiware-ServicePath (scope): an entity out of them is not found.
+// With the broker's --distributed, NGSI-LD's Retrieve Entity is distributed: the Context Sources registered for the
+// entity are asked too.
 //
 bool v2GetEntity(void)
 {
-  corNgsild.local = true;
-
   if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false) || (v2ScopeSet() == false))
     return true;
 

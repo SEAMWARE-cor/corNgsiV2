@@ -1,0 +1,168 @@
+#
+# FILE            v2_federation.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# NGSI-LD's federation for an NGSIv2 client: the broker runs with --distributed, a second broker (CP) is registered
+# as a Context Source through NGSI-LD, and the NGSIv2 routes answer with its entities too - an NGSIv2 query (q in
+# NGSIv2's grammar) is forwarded as an NGSI-LD query, a retrieve asks the source, a registration on a tenant serves
+# the NGSIv2 Fiware-Service. A query with no selector is too wide to forward: answered locally.
+#
+--NAME--
+ngsiv2 - GET /v2/entities and /v2/entities/{id} with entities of a registered Context Source
+
+--TAGS--
+ngsiv2 distributed
+
+--INIT--
+cpStart
+brokerStart --distributed
+
+--RUN--
+echo "01. R1 on the broker, R8 and R9 on the CP (default tenant), R7 on the CP's tenant acme"
+echo "======================================================================================="
+ldCreate '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "type": "Property", "value": 21 } }'
+ldPost entities '{ "id": "urn:ngsi-ld:Room:R8", "type": "Room", "temperature": { "type": "Property", "value": 18 } }' '' $V2_CP_PORT
+ldPost entities '{ "id": "urn:ngsi-ld:Room:R9", "type": "Room", "temperature": { "type": "Property", "value": 29 } }' '' $V2_CP_PORT
+ldPost entities '{ "id": "urn:ngsi-ld:Room:R7", "type": "Room", "temperature": { "type": "Property", "value": 27 } }' acme $V2_CP_PORT
+echo
+echo
+
+
+echo "02. The CP registered for Rooms, through NGSI-LD: on the default tenant, and on tenant acme (the CP's acme)"
+echo "=========================================================================================================="
+ldPost csourceRegistrations '{ "id": "urn:ngsi-ld:ContextSourceRegistration:cp", "type": "ContextSourceRegistration", "information": [ { "entities": [ { "type": "Room" } ] } ], "endpoint": "http://localhost:'$V2_CP_PORT'" }'
+ldPost csourceRegistrations '{ "id": "urn:ngsi-ld:ContextSourceRegistration:cpAcme", "type": "ContextSourceRegistration", "information": [ { "entities": [ { "type": "Room" } ] } ], "endpoint": "http://localhost:'$V2_CP_PORT'", "tenant": "acme" }' acme
+echo
+echo
+
+
+echo "03. type=Room - R1 and the CP's R8, R9"
+echo "======================================"
+v2Get 'entities?type=Room&options=keyValues,count'
+echo
+echo
+
+
+echo "04. q=temperature>25 (NGSIv2's grammar), forwarded as NGSI-LD's q - R9"
+echo "======================================================================"
+v2Get 'entities?q=temperature>25&options=keyValues'
+echo
+echo
+
+
+echo "05. GET /v2/entities/urn:ngsi-ld:Room:R9 - held by the CP only"
+echo "==============================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R9?options=keyValues'
+echo
+echo
+
+
+echo "06. Fiware-Service: acme, type=Room - the CP's acme: R7"
+echo "========================================================"
+v2Get 'entities?type=Room&options=keyValues' 'Fiware-Service: acme'
+echo
+echo
+
+
+echo "07. No selector at all - too wide to forward, answered locally: R1"
+echo "=================================================================="
+v2Get 'entities?options=keyValues'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+cpStop
+
+--EXPECT--
+01. R1 on the broker, R8 and R9 on the CP (default tenant), R7 on the CP's tenant acme
+=======================================================================================
+201
+201
+201
+201
+
+
+02. The CP registered for Rooms, through NGSI-LD: on the default tenant, and on tenant acme (the CP's acme)
+==========================================================================================================
+201
+201
+
+
+03. type=Room - R1 and the CP's R8, R9
+======================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 3
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 21,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R8",
+    "temperature": 18,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R9",
+    "temperature": 29,
+    "type": "Room"
+  }
+]
+
+
+04. q=temperature>25 (NGSIv2's grammar), forwarded as NGSI-LD's q - R9
+======================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R9",
+    "temperature": 29,
+    "type": "Room"
+  }
+]
+
+
+05. GET /v2/entities/urn:ngsi-ld:Room:R9 - held by the CP only
+===============================================================
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:R9",
+  "temperature": 29,
+  "type": "Room"
+}
+
+
+06. Fiware-Service: acme, type=Room - the CP's acme: R7
+========================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R7",
+    "temperature": 27,
+    "type": "Room"
+  }
+]
+
+
+07. No selector at all - too wide to forward, answered locally: R1
+==================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 21,
+    "type": "Room"
+  }
+]
+
+
