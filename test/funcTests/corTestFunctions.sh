@@ -78,23 +78,29 @@ brokerStop() {
 
 # -----------------------------------------------------------------------------
 #
-# ldCreate <entity JSON> - create an entity through NGSI-LD (names expanded with the default user @context);
-#                          prints the status code
+# ldCreate <entity JSON> [tenant] - create an entity through NGSI-LD (names expanded with the default user
+#                                   @context), on the tenant if one is given; prints the status code
 #
 ldCreate() {
-  curl -s -o /dev/null -w '%{http_code}\n' -X POST "localhost:$V2_PORT/ngsi-ld/v1/entities" -H 'Content-Type: application/json' -d "$1"
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST "localhost:$V2_PORT/ngsi-ld/v1/entities" -H 'Content-Type: application/json' \
+       ${2:+-H "NGSILD-Tenant: $2"} -d "$1"
 }
 
 
 # -----------------------------------------------------------------------------
 #
-# v2Get <path and query> - an NGSIv2 GET: the status code, Content-Type and Fiware-Total-Count (when sent), then
-#                          the body as JSON with sorted members
+# v2Get <path and query> [header...] - an NGSIv2 GET, with the request headers given ("Fiware-Service: acme"):
+#                                      the status code, Content-Type and Fiware-Total-Count (when sent), then the
+#                                      body as JSON with sorted members
 #
 v2Get() {
-  local hdr="$V2_TEST_DIR/v2Get.headers" body="$V2_TEST_DIR/v2Get.body" code
+  local hdr="$V2_TEST_DIR/v2Get.headers" body="$V2_TEST_DIR/v2Get.body" code path="$1" h
+  local -a hV=()
 
-  code=$(curl -s -o "$body" -D "$hdr" -w '%{http_code}' "localhost:$V2_PORT/v2/$1")
+  shift
+  for h in "$@"; do hV+=(-H "$h"); done
+
+  code=$(curl -s -o "$body" -D "$hdr" -w '%{http_code}' "${hV[@]}" "localhost:$V2_PORT/v2/$path")
   echo "$code"
   tr -d '\r' < "$hdr" | command grep -i '^Content-Type:\|^Fiware-Total-Count:\|^NGSILD-Results-Count:' | sort
   python3 -c 'import sys, json

@@ -13,6 +13,8 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 | `GET /v2/entities` | `id`, `type`, `idPattern`, `attrs`, `q`, `limit`, `offset`, `options` (`keyValues`, `count`) |
 | `GET /v2/entities/{entityId}` | `type`, `attrs`, `options` (`keyValues`) |
 
+Request headers on both routes: `Fiware-Service` and `Fiware-ServicePath` (below).
+
 Each route runs the broker's NGSI-LD operation (Query Entities, Retrieve Entity) on the broker's
 own entities and answers in NGSIv2 form.
 
@@ -31,6 +33,13 @@ own entities and answers in NGSIv2 form.
   `unitCode` (`Text`).
 - **Several instances** of an attribute: the default instance (no `datasetId`), else the first.
 - **`options=count`**: the total is in the `Fiware-Total-Count` header.
+- **`Fiware-Service`** is the tenant, NGSI-LD's `NGSILD-Tenant`. A service that has no tenant has no
+  entities: a query answers an empty array, a retrieve 404. With both headers naming different
+  tenants: 400.
+- **`Fiware-ServicePath`** is the scope selection, NGSI-LD's `scopeQ`, with its grammar and matching:
+  `/a/#` is `/a` and everything below it, `/a/+` one level below, `,` is or, `;` is and. An entity with
+  no Scope matches no `Fiware-ServicePath`. An entity is shown without its Scope, and a retrieve of an
+  entity outside the service path is a 404.
 - **`q`** is NGSI-LD's `q`. Where the NGSI-LD version of a parameter does more, the NGSIv2 routes take
   that version.
 - **Errors**: NGSIv2's `{ "error", "description" }`, also for errors raised before the operation runs
