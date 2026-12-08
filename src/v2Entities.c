@@ -19,6 +19,7 @@
 #include "serviceRoutines/getEntity.h"                  // getEntity
 
 #include "v2EntityFromLd.h"                             // v2EntityFromLd
+#include "v2Headers.h"                                  // v2TenantSet, v2ScopeSet, v2ScopeCheck
 #include "v2Entities.h"                                 // Own interface
 
 
@@ -118,12 +119,27 @@ static void responseToV2(void)
 // NGSI-LD's Query Entities, on this broker's own entities (local: NGSIv2 has no distributed operations, and a
 // query with no filter at all - fine in NGSIv2 - is then not too wide).
 //
+// Fiware-Service is the tenant, Fiware-ServicePath the scope selection (scopeQ). A service with no tenant has no
+// entities: an empty array.
+//
 bool v2GetEntities(void)
 {
   corNgsild.local = true;
 
   if (optionsCountIs())
     corNgsild.count = true;
+
+  if ((v2TenantSet(false) == false) || (v2ScopeSet() == false))
+  {
+    if ((corRest.out.problemType == NULL) && (corNgsild.count == true))
+    {
+      corRest.out.headerV[corRest.out.headerCount].key   = (char*) "Fiware-Total-Count";
+      corRest.out.headerV[corRest.out.headerCount].value = (char*) "0";
+      corRest.out.headerCount++;
+    }
+
+    return true;
+  }
 
   getEntities();
   responseToV2();
@@ -137,11 +153,17 @@ bool v2GetEntities(void)
 //
 // v2GetEntity - GET /v2/entities/{entityId}
 //
+// Within the Fiware-Service (tenant) and Fiware-ServicePath (scope): an entity out of them is not found.
+//
 bool v2GetEntity(void)
 {
   corNgsild.local = true;
 
+  if ((v2TenantSet(true) == false) || (v2ScopeSet() == false))
+    return true;
+
   getEntity();
+  v2ScopeCheck();
   responseToV2();
 
   return true;

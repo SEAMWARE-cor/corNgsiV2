@@ -41,7 +41,7 @@ else
 CFLAGS       += -g -O2
 endif
 
-SOURCES       = src/v2Register.c src/v2Entities.c src/v2EntityFromLd.c src/v2Problem.c
+SOURCES       = src/v2Register.c src/v2Entities.c src/v2EntityFromLd.c src/v2Headers.c src/v2Problem.c
 OBJS          = $(SOURCES:.c=.o)
 DEPS          = $(SOURCES:.c=.d)
 

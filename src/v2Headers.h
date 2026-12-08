@@ -1,0 +1,45 @@
+#ifndef V2_HEADERS_H_
+#define V2_HEADERS_H_
+
+//
+// FILE            v2Headers.h
+//
+// AUTHOR          Ken Zangelin
+//
+// Copyright 2026 Seamware
+// SPDX-License-Identifier: Apache-2.0
+//
+#include <stdbool.h>                                    // bool
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2TenantSet - Fiware-Service: the request's tenant (NGSI-LD's NGSILD-Tenant)
+//
+// false: the request is answered - an error, or, for a tenant that does not exist, what NGSIv2 answers for a
+// service with no entities: an empty array (query), 404 (retrieve).
+//
+extern bool v2TenantSet(bool retrieve);
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2ScopeSet - Fiware-ServicePath: the request's scope selection, NGSI-LD's scopeQ (its grammar, § 7.2.5)
+//
+// false: not a scope query - the 400 is set.
+//
+extern bool v2ScopeSet(void);
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2ScopeCheck - the retrieved entity (storage form) against the Fiware-ServicePath: 404 when it is out of it
+//
+// NGSI-LD's Retrieve Entity has no scopeQ; NGSIv2's retrieve is within its service path.
+//
+extern void v2ScopeCheck(void);
+
+#endif  // V2_HEADERS_H_

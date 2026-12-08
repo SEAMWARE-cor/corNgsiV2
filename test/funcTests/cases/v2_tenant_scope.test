@@ -1,0 +1,282 @@
+#
+# FILE            v2_tenant_scope.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Fiware-Service is the tenant (NGSILD-Tenant), Fiware-ServicePath the scope selection - NGSI-LD's scopeQ, its
+# grammar and its matching (/a/# below a, /a/+ one level, ',' or, ';' and). A service that has no tenant has no
+# entities: an empty array, a 404 on retrieve. An entity outside the service path is not found.
+#
+--NAME--
+ngsiv2 - Fiware-Service as the tenant, Fiware-ServicePath as scopeQ
+
+--TAGS--
+ngsiv2 tenant scope
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. Four entities on tenant acme (three with a Scope), one on the default tenant, one on tenant other"
+echo "====================================================================================================="
+ldCreate '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "scope": "/Madrid/Centro", "name": { "type": "Property", "value": "R1" } }' acme
+ldCreate '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "scope": "/Madrid/Norte",  "name": { "type": "Property", "value": "R2" } }' acme
+ldCreate '{ "id": "urn:ngsi-ld:Room:R3", "type": "Room", "scope": "/Paris",         "name": { "type": "Property", "value": "R3" } }' acme
+ldCreate '{ "id": "urn:ngsi-ld:Room:R4", "type": "Room",                            "name": { "type": "Property", "value": "R4" } }' acme
+ldCreate '{ "id": "urn:ngsi-ld:Room:D1", "type": "Room",                            "name": { "type": "Property", "value": "D1" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:O1", "type": "Room",                            "name": { "type": "Property", "value": "O1" } }' other
+echo
+echo
+
+
+echo "02. No Fiware-Service - the default tenant"
+echo "=========================================="
+v2Get 'entities?options=keyValues,count'
+echo
+echo
+
+
+echo "03. Fiware-Service: acme - its four entities (the scope is not shown: NGSIv2 has no place for it)"
+echo "================================================================================================="
+v2Get 'entities?options=keyValues,count' 'Fiware-Service: acme'
+echo
+echo
+
+
+echo "04. Fiware-Service: acme, Fiware-ServicePath: /Madrid/# - R1 and R2"
+echo "==================================================================="
+v2Get 'entities?options=keyValues,count' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid/#'
+echo
+echo
+
+
+echo "05. Fiware-ServicePath: /Madrid/Centro,/Paris - R1 or R3"
+echo "========================================================"
+v2Get 'entities?options=keyValues,count' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid/Centro,/Paris'
+echo
+echo
+
+
+echo "06. Fiware-ServicePath: /# - every entity with a Scope: not R4"
+echo "=============================================================="
+v2Get 'entities?options=keyValues,count' 'Fiware-Service: acme' 'Fiware-ServicePath: /#'
+echo
+echo
+
+
+echo "07. Fiware-Service: nope - a service with no entities: an empty array, count 0"
+echo "=============================================================================="
+v2Get 'entities?options=keyValues,count' 'Fiware-Service: nope'
+echo
+echo
+
+
+echo "08. Fiware-ServicePath: /Madrid/(  - not a scope query: 400"
+echo "==========================================================="
+v2Get 'entities' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid/('
+echo
+echo
+
+
+echo "09. Fiware-Service: acme and NGSILD-Tenant: other - two tenants: 400"
+echo "====================================================================="
+v2Get 'entities' 'Fiware-Service: acme' 'NGSILD-Tenant: other'
+echo
+echo
+
+
+echo "10. GET /v2/entities/urn:ngsi-ld:Room:R1 - in acme, in /Madrid/#, not in /Paris, not in the default tenant, not in nope"
+echo "======================================================================================================================"
+v2Get 'entities/urn:ngsi-ld:Room:R1?options=keyValues' 'Fiware-Service: acme'
+v2Get 'entities/urn:ngsi-ld:Room:R1?options=keyValues' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid/#'
+v2Get 'entities/urn:ngsi-ld:Room:R1?options=keyValues' 'Fiware-Service: acme' 'Fiware-ServicePath: /Paris'
+v2Get 'entities/urn:ngsi-ld:Room:R1?options=keyValues'
+v2Get 'entities/urn:ngsi-ld:Room:R1?options=keyValues' 'Fiware-Service: nope'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. Four entities on tenant acme (three with a Scope), one on the default tenant, one on tenant other
+=====================================================================================================
+201
+201
+201
+201
+201
+201
+
+
+02. No Fiware-Service - the default tenant
+==========================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 1
+[
+  {
+    "id": "urn:ngsi-ld:Room:D1",
+    "name": "D1",
+    "type": "Room"
+  }
+]
+
+
+03. Fiware-Service: acme - its four entities (the scope is not shown: NGSIv2 has no place for it)
+=================================================================================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 4
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "name": "R1",
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "name": "R2",
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R3",
+    "name": "R3",
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R4",
+    "name": "R4",
+    "type": "Room"
+  }
+]
+
+
+04. Fiware-Service: acme, Fiware-ServicePath: /Madrid/# - R1 and R2
+===================================================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 2
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "name": "R1",
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "name": "R2",
+    "type": "Room"
+  }
+]
+
+
+05. Fiware-ServicePath: /Madrid/Centro,/Paris - R1 or R3
+========================================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 2
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "name": "R1",
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R3",
+    "name": "R3",
+    "type": "Room"
+  }
+]
+
+
+06. Fiware-ServicePath: /# - every entity with a Scope: not R4
+==============================================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 3
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "name": "R1",
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "name": "R2",
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R3",
+    "name": "R3",
+    "type": "Room"
+  }
+]
+
+
+07. Fiware-Service: nope - a service with no entities: an empty array, count 0
+==============================================================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 0
+[]
+
+
+08. Fiware-ServicePath: /Madrid/(  - not a scope query: 400
+===========================================================
+400
+Content-Type: application/json
+{
+  "description": "unbalanced parenthesis in scopeQ expression",
+  "error": "BadRequest"
+}
+
+
+09. Fiware-Service: acme and NGSILD-Tenant: other - two tenants: 400
+=====================================================================
+400
+Content-Type: application/json
+{
+  "description": "Fiware-Service 'acme' and NGSILD-Tenant 'other' name different tenants",
+  "error": "BadRequest"
+}
+
+
+10. GET /v2/entities/urn:ngsi-ld:Room:R1 - in acme, in /Madrid/#, not in /Paris, not in the default tenant, not in nope
+======================================================================================================================
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:R1",
+  "name": "R1",
+  "type": "Room"
+}
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:R1",
+  "name": "R1",
+  "type": "Room"
+}
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:R1' not found",
+  "error": "NotFound"
+}
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:R1' not found",
+  "error": "NotFound"
+}
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:R1' not found",
+  "error": "NotFound"
+}
+
+
