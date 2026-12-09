@@ -25,9 +25,9 @@
 // v2OptionV - the NGSIv2 options of the read routes
 //
 // keyValues, values and unique are the three representations (NGSIv2 "Simplified Entity Representation"); count
-// asks for Fiware-Total-Count. NGSI-LD's options are not NGSIv2's: options never reaches NGSI-LD's parser.
+// asks for Fiware-Total-Count; noAttrDetail leaves the attribute types out of GET /v2/types (v2Types.c). NGSI-LD's options are not NGSIv2's: options never reaches NGSI-LD's parser.
 //
-static const char* v2OptionV[] = { "keyValues", "values", "unique", "count", NULL };
+static const char* v2OptionV[] = { "keyValues", "values", "unique", "count", "noAttrDetail", NULL };
 
 
 
