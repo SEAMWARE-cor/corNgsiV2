@@ -1,0 +1,245 @@
+#
+# FILE            v2_types.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# GET /v2/types and GET /v2/types/{type} on entities created through NGSI-LD: options=values (the type names),
+# options=noAttrDetail (each type's attribute names and entity count), count, limit/offset, a type no entity has
+# (404), Fiware-Service. What needs the attribute types or a Fiware-ServicePath scope is a 501 - not implemented yet.
+#
+--NAME--
+ngsiv2 - GET /v2/types, GET /v2/types/{type}: values, noAttrDetail, count, paging, 404, 501
+
+--TAGS--
+ngsiv2 types
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. Rooms R1 (temperature, name), R2 (temperature, humidity), Building B1 (name); Car C1 (speed) in acme"
+echo "========================================================================================================"
+ldCreate '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "type": "Property", "value": 23.5 }, "name": { "type": "Property", "value": "Room one" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "temperature": { "type": "Property", "value": 19 }, "humidity": { "type": "Property", "value": 40 } }'
+ldCreate '{ "id": "urn:ngsi-ld:Building:B1", "type": "Building", "name": { "type": "Property", "value": "HQ" } }'
+ldPost entities '{ "id": "urn:ngsi-ld:Car:C1", "type": "Car", "speed": { "type": "Property", "value": 80 } }' acme
+echo
+echo
+
+
+echo "02. GET /v2/types?options=values - the type names, sorted"
+echo "========================================================="
+v2Get 'types?options=values'
+echo
+echo
+
+
+echo "03. GET /v2/types?options=noAttrDetail,count - each type, its attribute names and entity count; 2 types"
+echo "======================================================================================================="
+v2Get 'types?options=noAttrDetail,count'
+echo
+echo
+
+
+echo "04. GET /v2/types?options=noAttrDetail&limit=1&offset=1 - the second type: Room"
+echo "==============================================================================="
+v2Get 'types?options=noAttrDetail&limit=1&offset=1'
+echo
+echo
+
+
+echo "05. GET /v2/types/Room?options=noAttrDetail - no type member; GET /v2/types/Nope - 404"
+echo "======================================================================================"
+v2Get 'types/Room?options=noAttrDetail'
+v2Get 'types/Nope?options=noAttrDetail'
+echo
+echo
+
+
+echo "06. Fiware-Service: acme - Car; a service with no entities - [] and 404"
+echo "======================================================================="
+v2Get 'types?options=values' 'Fiware-Service: acme'
+v2Get 'types?options=values' 'Fiware-Service: nosuch'
+v2Get 'types/Room?options=noAttrDetail' 'Fiware-Service: nosuch'
+echo
+echo
+
+
+echo "07. Not implemented yet - the attribute types, a Fiware-ServicePath scope: 501; /# is every scope: 200"
+echo "======================================================================================================"
+v2Get 'types'
+v2Get 'types/Room'
+v2Get 'types?options=values' 'Fiware-ServicePath: /a'
+v2Get 'types?options=values' 'Fiware-ServicePath: /#'
+echo
+echo
+
+
+echo "08. options=bogus - 400"
+echo "======================="
+v2Get 'types?options=bogus'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. Rooms R1 (temperature, name), R2 (temperature, humidity), Building B1 (name); Car C1 (speed) in acme
+========================================================================================================
+201
+201
+201
+201
+
+
+02. GET /v2/types?options=values - the type names, sorted
+=========================================================
+200
+Content-Type: application/json
+[
+  "Building",
+  "Room"
+]
+
+
+03. GET /v2/types?options=noAttrDetail,count - each type, its attribute names and entity count; 2 types
+=======================================================================================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 2
+[
+  {
+    "attrs": {
+      "name": {
+        "types": []
+      }
+    },
+    "count": 1,
+    "type": "Building"
+  },
+  {
+    "attrs": {
+      "humidity": {
+        "types": []
+      },
+      "name": {
+        "types": []
+      },
+      "temperature": {
+        "types": []
+      }
+    },
+    "count": 2,
+    "type": "Room"
+  }
+]
+
+
+04. GET /v2/types?options=noAttrDetail&limit=1&offset=1 - the second type: Room
+===============================================================================
+200
+Content-Type: application/json
+[
+  {
+    "attrs": {
+      "humidity": {
+        "types": []
+      },
+      "name": {
+        "types": []
+      },
+      "temperature": {
+        "types": []
+      }
+    },
+    "count": 2,
+    "type": "Room"
+  }
+]
+
+
+05. GET /v2/types/Room?options=noAttrDetail - no type member; GET /v2/types/Nope - 404
+======================================================================================
+200
+Content-Type: application/json
+{
+  "attrs": {
+    "humidity": {
+      "types": []
+    },
+    "name": {
+      "types": []
+    },
+    "temperature": {
+      "types": []
+    }
+  },
+  "count": 2
+}
+404
+Content-Type: application/json
+{
+  "description": "Entity type not found",
+  "error": "NotFound"
+}
+
+
+06. Fiware-Service: acme - Car; a service with no entities - [] and 404
+=======================================================================
+200
+Content-Type: application/json
+[
+  "Car"
+]
+200
+Content-Type: application/json
+[]
+404
+Content-Type: application/json
+{
+  "description": "Entity type not found",
+  "error": "NotFound"
+}
+
+
+07. Not implemented yet - the attribute types, a Fiware-ServicePath scope: 501; /# is every scope: 200
+======================================================================================================
+501
+Content-Type: application/json
+{
+  "description": "the attribute types are not implemented yet - options=noAttrDetail gives the attribute names",
+  "error": "NotImplemented"
+}
+501
+Content-Type: application/json
+{
+  "description": "the attribute types are not implemented yet - options=noAttrDetail gives the attribute names",
+  "error": "NotImplemented"
+}
+501
+Content-Type: application/json
+{
+  "description": "entity types within a Fiware-ServicePath are not implemented yet (only none or /#)",
+  "error": "NotImplemented"
+}
+200
+Content-Type: application/json
+[
+  "Building",
+  "Room"
+]
+
+
+08. options=bogus - 400
+=======================
+400
+Content-Type: application/json
+{
+  "description": "Invalid value for URI param /options/: bogus",
+  "error": "BadRequest"
+}
+
+

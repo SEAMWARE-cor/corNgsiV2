@@ -33,6 +33,7 @@ static const char* v2ErrorName(int status)
   case 413: return "RequestEntityTooLarge";
   case 415: return "UnsupportedMediaType";
   case 422: return "Unprocessable";
+  case 501: return "NotImplemented";
   case 503: return "NoResourcesAvailable";
   }
 

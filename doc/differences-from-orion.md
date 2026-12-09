@@ -176,9 +176,22 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 - `q` and `mq`, with no `NGSILD-Features` header. `~=` is a regular expression match. A builtin attribute or
   metadata compares with a date (`dateModified>2026-12-09T10:00:00Z`).
 - A query with no filter returns every entity (with `limit`).
+- `GET /v2/types` with `options=values` (the type names) or `options=noAttrDetail` (each type's attribute names,
+  each with `"types": []`, and its entity count), `count`, `limit` (default 20) and `offset`; types and attributes
+  sorted by name. `GET /v2/types/{entityType}` with `options=noAttrDetail`; a type no entity has is 404
+  `Entity type not found`.
 
 ## Not served yet
 
-Write operations (create, update, delete, batch); subscriptions and notifications (including custom
-notifications); registrations; `GET /v2/types`; the builtin metadata of notifications (`previousValue`,
+Write operations (create, update, delete, batch); `POST /v2/op/query`; subscriptions and notifications
+(including custom notifications); registrations; the builtin metadata of notifications (`previousValue`,
 `actionType`).
+
+`GET /v2/types` and `GET /v2/types/{entityType}` answer 501 `NotImplemented`:
+
+- without `options=noAttrDetail` (or `values`): the attribute types. An NGSIv2 attribute type is a value's
+  `valueType`, or what its JSON value is, so it is per value; the store's type aggregation, which the two routes
+  are built on, knows the NGSI-LD attribute types only. Adding the NGSIv2 ones to the aggregation of each store is
+  planned.
+- with a `Fiware-ServicePath` other than `/#`: the aggregation counts every entity of the service, not those of a
+  scope.
