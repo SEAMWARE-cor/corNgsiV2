@@ -1,0 +1,355 @@
+#
+# FILE            v2_op_query.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# POST /v2/op/query: the query of GET /v2/entities with its filters in the payload - entities (an entity is returned
+# when one of the items matches it: its id or idPattern, and its type; no type is any type), attrs, metadata and
+# expression (q, mq, georel, geometry, coords) - and limit, offset, orderBy and options in the URL. The payload's
+# errors: 400.
+#
+--NAME--
+ngsiv2 - POST /v2/op/query: entities (one item matches), attrs, metadata, expression, URL options; 400s
+
+--TAGS--
+ngsiv2 query
+
+--INIT--
+brokerStart
+
+--RUN--
+#
+# ids <path and query> <JSON> - the status code, Fiware-Total-Count (when sent) and the ids of the answer, in order
+#
+ids()
+{
+  v2Post "$1" "$2" > "$V2_TEST_DIR/ids.out"
+  head -1 "$V2_TEST_DIR/ids.out"
+  command grep '^Fiware-Total-Count' "$V2_TEST_DIR/ids.out"
+  sed -n '/^\[/,$p' "$V2_TEST_DIR/ids.out" | python3 -c 'import sys, json; print("ids:", [e["id"].split(":")[-1] for e in json.load(sys.stdin)])'
+}
+
+
+echo "01. Rooms R1 (23.5, accuracy 0.2, Madrid), R2 (19, accuracy 0.8), R3 (30, Paris); Building B1; Car C1"
+echo "======================================================================================================"
+ldCreate '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "type": "Property", "value": 23.5, "accuracy": { "type": "Property", "value": 0.2 } }, "name": { "type": "Property", "value": "one" }, "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [ -3.7038, 40.4168 ] } } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "temperature": { "type": "Property", "value": 19, "accuracy": { "type": "Property", "value": 0.8 } }, "name": { "type": "Property", "value": "two" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R3", "type": "Room", "temperature": { "type": "Property", "value": 30 }, "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [ 2.3522, 48.8566 ] } } }'
+ldCreate '{ "id": "urn:ngsi-ld:Building:B1", "type": "Building", "name": { "type": "Property", "value": "HQ" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Car:C1", "type": "Car", "speed": { "type": "Property", "value": 80 } }'
+echo
+echo
+
+
+echo "02. One item: id R1, type Room - [R1], in the normalized form"
+echo "============================================================="
+v2Post 'op/query' '{ "entities": [ { "id": "urn:ngsi-ld:Room:R1", "type": "Room" } ] }'
+echo
+echo
+
+
+echo "03. Two items: idPattern Room:R[12], type Room; id B1, type Building - R1, R2, B1"
+echo "================================================================================="
+ids 'op/query' '{ "entities": [ { "idPattern": "^urn:ngsi-ld:Room:R[12]$", "type": "Room" }, { "id": "urn:ngsi-ld:Building:B1", "type": "Building" } ] }'
+echo
+echo
+
+
+echo "04. An item with no type: id C1 - C1; ids of two types - R3, C1"
+echo "================================================================"
+ids 'op/query' '{ "entities": [ { "id": "urn:ngsi-ld:Car:C1" } ] }'
+ids 'op/query' '{ "entities": [ { "id": "urn:ngsi-ld:Room:R3", "type": "Room" }, { "id": "urn:ngsi-ld:Car:C1", "type": "Car" } ] }'
+echo
+echo
+
+
+echo "05. attrs [temperature], options=keyValues - the Rooms with their temperature only"
+echo "=================================================================================="
+v2Post 'op/query?options=keyValues' '{ "entities": [ { "idPattern": ".*", "type": "Room" } ], "attrs": [ "temperature" ] }'
+echo
+echo
+
+
+echo "06. expression: q temperature>20 - R1, R3; mq temperature.accuracy<0.5 - R1; georel near Madrid - R1"
+echo "===================================================================================================="
+ids 'op/query' '{ "entities": [ { "idPattern": ".*", "type": "Room" } ], "expression": { "q": "temperature>20" } }'
+ids 'op/query' '{ "entities": [ { "idPattern": ".*", "type": "Room" } ], "expression": { "mq": "temperature.accuracy<0.5" } }'
+ids 'op/query' '{ "entities": [ { "idPattern": ".*", "type": "Room" } ], "expression": { "georel": "near;maxDistance:1000", "geometry": "point", "coords": "40.4168,-3.7038" } }'
+echo
+echo
+
+
+echo "07. attrs in the URL - 400 (the payload's); metadata [accuracy] - R2's temperature with its accuracy; [nope] - without"
+echo "======================================================================================================================"
+v2Post 'op/query?attrs=x' '{ "entities": [ { "id": "urn:ngsi-ld:Room:R2", "type": "Room" } ], "attrs": [ "temperature" ], "metadata": [ "accuracy" ] }'
+v2Post 'op/query' '{ "entities": [ { "id": "urn:ngsi-ld:Room:R2", "type": "Room" } ], "attrs": [ "temperature" ], "metadata": [ "accuracy" ] }'
+v2Post 'op/query' '{ "entities": [ { "id": "urn:ngsi-ld:Room:R2", "type": "Room" } ], "attrs": [ "temperature" ], "metadata": [ "nope" ] }'
+echo
+echo
+
+
+echo "08. URL: options=count, orderBy=!temperature, limit=1, offset=1 - 3 Rooms, the second warmest: R1"
+echo "================================================================================================"
+ids 'op/query?options=count&orderBy=!temperature&limit=1&offset=1' '{ "entities": [ { "idPattern": ".*", "type": "Room" } ] }'
+echo
+echo
+
+
+echo "09. options=values, attrs [name, temperature] - in that order"
+echo "============================================================="
+v2Post 'op/query?options=values&orderBy=id' '{ "entities": [ { "idPattern": "^urn:ngsi-ld:Room:R[12]$", "type": "Room" } ], "attrs": [ "name", "temperature" ] }'
+echo
+echo
+
+
+echo "10. An empty payload: every entity - 5"
+echo "======================================"
+ids 'op/query?options=count&orderBy=id' '{}'
+echo
+echo
+
+
+echo "11. 400: typePattern; id and idPattern; neither; an unknown member; entities not an array; attrs not strings;"
+echo "    an unknown member of expression; a non-URI id; a payload not an object"
+echo "============================================================================================================"
+v2Post 'op/query' '{ "entities": [ { "idPattern": ".*", "typePattern": "R.*" } ] }'
+v2Post 'op/query' '{ "entities": [ { "id": "urn:ngsi-ld:Room:R1", "idPattern": ".*" } ] }'
+v2Post 'op/query' '{ "entities": [ { "type": "Room" } ] }'
+v2Post 'op/query' '{ "entities": [ { "idPattern": ".*" } ], "filter": {} }'
+v2Post 'op/query' '{ "entities": { "idPattern": ".*" } }'
+v2Post 'op/query' '{ "attrs": [ 1 ] }'
+v2Post 'op/query' '{ "expression": { "scopeQ": "/a" } }'
+v2Post 'op/query' '{ "entities": [ { "id": "R1" } ] }'
+v2Post 'op/query' '[]'
+echo
+echo
+
+
+--EXPECT--
+01. Rooms R1 (23.5, accuracy 0.2, Madrid), R2 (19, accuracy 0.8), R3 (30, Paris); Building B1; Car C1
+======================================================================================================
+201
+201
+201
+201
+201
+
+
+02. One item: id R1, type Room - [R1], in the normalized form
+=============================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "location": {
+      "metadata": {},
+      "type": "geo:json",
+      "value": {
+        "coordinates": [
+          -3.7038,
+          40.4168
+        ],
+        "type": "Point"
+      }
+    },
+    "name": {
+      "metadata": {},
+      "type": "Text",
+      "value": "one"
+    },
+    "temperature": {
+      "metadata": {
+        "accuracy": {
+          "type": "Number",
+          "value": 0.2
+        }
+      },
+      "type": "Number",
+      "value": 23.5
+    },
+    "type": "Room"
+  }
+]
+
+
+03. Two items: idPattern Room:R[12], type Room; id B1, type Building - R1, R2, B1
+=================================================================================
+200
+ids: ['R1', 'R2', 'B1']
+
+
+04. An item with no type: id C1 - C1; ids of two types - R3, C1
+================================================================
+200
+ids: ['C1']
+200
+ids: ['R3', 'C1']
+
+
+05. attrs [temperature], options=keyValues - the Rooms with their temperature only
+==================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 23.5,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "temperature": 19,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R3",
+    "temperature": 30,
+    "type": "Room"
+  }
+]
+
+
+06. expression: q temperature>20 - R1, R3; mq temperature.accuracy<0.5 - R1; georel near Madrid - R1
+====================================================================================================
+200
+ids: ['R1', 'R3']
+200
+ids: ['R1']
+200
+ids: ['R1']
+
+
+07. attrs in the URL - 400 (the payload's); metadata [accuracy] - R2's temperature with its accuracy; [nope] - without
+======================================================================================================================
+400
+Content-Type: application/json
+{
+  "description": "Unknown/unsupported URL parameter: attrs",
+  "error": "BadRequest"
+}
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "temperature": {
+      "metadata": {
+        "accuracy": {
+          "type": "Number",
+          "value": 0.8
+        }
+      },
+      "type": "Number",
+      "value": 19
+    },
+    "type": "Room"
+  }
+]
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "temperature": {
+      "metadata": {},
+      "type": "Number",
+      "value": 19
+    },
+    "type": "Room"
+  }
+]
+
+
+08. URL: options=count, orderBy=!temperature, limit=1, offset=1 - 3 Rooms, the second warmest: R1
+================================================================================================
+200
+Fiware-Total-Count: 3
+ids: ['R1']
+
+
+09. options=values, attrs [name, temperature] - in that order
+=============================================================
+200
+Content-Type: application/json
+[
+  [
+    "one",
+    23.5
+  ],
+  [
+    "two",
+    19
+  ]
+]
+
+
+10. An empty payload: every entity - 5
+======================================
+200
+Fiware-Total-Count: 5
+ids: ['B1', 'C1', 'R1', 'R2', 'R3']
+
+
+11. 400: typePattern; id and idPattern; neither; an unknown member; entities not an array; attrs not strings;
+    an unknown member of expression; a non-URI id; a payload not an object
+============================================================================================================
+400
+Content-Type: application/json
+{
+  "description": "entities: typePattern is not supported - an entity type is an NGSI-LD type, no pattern selects it",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "entities: an item has id or idPattern, not both",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "entities: an item has id or idPattern",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "filter: unknown - the payload's members are entities, attrs, expression and metadata",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "entities: not an array",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "attrs: each item a name",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "expression: its members are q, mq, georel, geometry and coords",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "Not a valid URI: 'R1'",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "payload: not a JSON object",
+  "error": "BadRequest"
+}
+
+
+--TEARDOWN--
+brokerStop

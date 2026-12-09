@@ -17,6 +17,7 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 | `GET /v2/entities/{entityId}/attrs/{attrName}/value` | `type`, `scopeQ` |
 | `GET /v2/types` | `limit`, `offset`, `options` (`values`, `noAttrDetail`, `count`) |
 | `GET /v2/types/{entityType}` | `options` (`noAttrDetail`) |
+| `POST /v2/op/query` | payload: `entities` (`id` or `idPattern`, and `type`), `attrs`, `metadata`, `expression` (`q`, `mq`, `georel`, `geometry`, `coords`); URL: `limit`, `offset`, `orderBy`, `options` (`keyValues`, `values`, `unique`, `count`) |
 
 Request headers on every route: `Fiware-Service`, `Fiware-ServicePath` and `NGSILD-Features` (below).
 The attribute value route answers `text/plain` too, as NGSIv2 has it: an object or array as JSON or
