@@ -297,6 +297,9 @@ static char* georelFromV2(const char* georel)
 //
 // v2GeoSet - the query's geo-query: NGSIv2's (coords) translated, or NGSI-LD's (coordinates) as is
 //
+// NGSIv2's without geoproperty is on any GeoProperty (geoproperty=*, coraine's doc/geo-queries.md); NGSI-LD's on
+// location, as NGSI-LD has it.
+//
 // The param hook kept georel and geometry as sent, since their grammar depends on which of the two is used; coords
 // is kept by the broker's hook, coordinates parsed by it. Here both forms end in the broker's hook, as NGSI-LD's.
 //
@@ -337,6 +340,11 @@ bool v2GeoSet(void)
     ldParamHook("georel",      ldGeorel);
     ldParamHook("geometry",    ldGeometry);
     ldParamHook("coordinates", ldCoordinates);
+
+    // NGSIv2's geo-query is on the entity's geo attribute, whatever its name (Orion's one per entity): without
+    // geoproperty, any GeoProperty (the broker's geoproperty=*). NGSI-LD's form below keeps NGSI-LD's default, location.
+    if (corNgsild.geoproperty == NULL)
+      corNgsild.geoproperty = (char*) "*";
   }
   else
   {

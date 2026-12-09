@@ -7,7 +7,9 @@
 # Geographical queries on GET /v2/entities. NGSIv2's (georel, geometry, coords - latitude before longitude) are
 # translated to NGSI-LD's (GeoJSON, longitude first): point, box and polygon, near with maxDistance, coveredBy.
 # NGSI-LD's own (coordinates) are taken as they are, and geoproperty selects which GeoProperty a query is on - an
-# entity can have several, each one queryable (Orion: one per entity). And the 400s.
+# entity can have several, each one queryable (Orion: one per entity). NGSIv2's without geoproperty is on ANY
+# GeoProperty (the broker's geoproperty=*: NGSIv2's one geo attribute, whatever its name); NGSI-LD's on location.
+# And the 400s.
 #
 --NAME--
 ngsiv2 - geographical queries on GET /v2/entities, NGSIv2's and NGSI-LD's
@@ -35,16 +37,17 @@ echo
 echo
 
 
-echo "02. NGSIv2 near a point (lat,lon): 1 km from Puerta del Sol - R1; 6 km - R1, R2"
-echo "================================================================================"
+echo "02. NGSIv2 near a point (lat,lon), any GeoProperty: 1 km from Puerta del Sol - R1, R4 (its origin); 6 km - R1, R4, R2; geoproperty=location - R1"
+echo "================================================================================================================================================"
 names 'georel=near;maxDistance:1000&geometry=point&coords=40.4168,-3.7038'   'georel=near;maxDistance:1000&geometry=point&coords=40.4168,-3.7038'
 names 'georel=near;maxDistance:6000&geometry=point&coords=40.4168,-3.7038'   'georel=near;maxDistance:6000&geometry=point&coords=40.4168,-3.7038'
+names 'georel=near;maxDistance:1000&geometry=point&coords=40.4168,-3.7038&geoproperty=location'   'georel=near;maxDistance:1000&geometry=point&coords=40.4168,-3.7038&geoproperty=location'
 echo
 echo
 
 
-echo "03. NGSIv2 coveredBy a box (two corners, lat,lon) and a polygon around central Madrid - R1, R2"
-echo "=============================================================================================="
+echo "03. NGSIv2 coveredBy a box (two corners, lat,lon) and a polygon around central Madrid - R1, R2, R4 (its origin)"
+echo "==============================================================================================================="
 names 'georel=coveredBy&geometry=box&coords=40.40,-3.72;40.46,-3.68'         'georel=coveredBy&geometry=box&coords=40.40,-3.72;40.46,-3.68'
 names 'georel=coveredBy&geometry=polygon&coords=40.40,-3.72;40.40,-3.68;40.46,-3.68;40.46,-3.72;40.40,-3.72' 'georel=coveredBy&geometry=polygon&coords=40.40,-3.72;40.40,-3.68;40.46,-3.68;40.46,-3.72;40.40,-3.72'
 echo
@@ -101,31 +104,39 @@ brokerStop
 201
 
 
-02. NGSIv2 near a point (lat,lon): 1 km from Puerta del Sol - R1; 6 km - R1, R2
-================================================================================
+02. NGSIv2 near a point (lat,lon), any GeoProperty: 1 km from Puerta del Sol - R1, R4 (its origin); 6 km - R1, R4, R2; geoproperty=location - R1
+================================================================================================================================================
 georel=near;maxDistance:1000&geometry=point&coords=40.4168,-3.7038
+200
+Fiware-Total-Count: 2
+    "name": "R1",
+    "name": "R4",
+georel=near;maxDistance:6000&geometry=point&coords=40.4168,-3.7038
+200
+Fiware-Total-Count: 3
+    "name": "R1",
+    "name": "R4",
+    "name": "R2",
+georel=near;maxDistance:1000&geometry=point&coords=40.4168,-3.7038&geoproperty=location
 200
 Fiware-Total-Count: 1
     "name": "R1",
-georel=near;maxDistance:6000&geometry=point&coords=40.4168,-3.7038
-200
-Fiware-Total-Count: 2
-    "name": "R1",
-    "name": "R2",
 
 
-03. NGSIv2 coveredBy a box (two corners, lat,lon) and a polygon around central Madrid - R1, R2
-==============================================================================================
+03. NGSIv2 coveredBy a box (two corners, lat,lon) and a polygon around central Madrid - R1, R2, R4 (its origin)
+===============================================================================================================
 georel=coveredBy&geometry=box&coords=40.40,-3.72;40.46,-3.68
 200
-Fiware-Total-Count: 2
+Fiware-Total-Count: 3
     "name": "R1",
     "name": "R2",
+    "name": "R4",
 georel=coveredBy&geometry=polygon&coords=40.40,-3.72;40.40,-3.68;40.46,-3.68;40.46,-3.72;40.40,-3.72
 200
-Fiware-Total-Count: 2
+Fiware-Total-Count: 3
     "name": "R1",
     "name": "R2",
+    "name": "R4",
 
 
 04. NGSIv2 coveredBy a box around Paris - R3, R4; with geoproperty=origin - none; around Madrid with geoproperty=origin - R4

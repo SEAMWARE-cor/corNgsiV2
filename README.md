@@ -53,7 +53,9 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
   (an unknown URL parameter, a non-URI id).
 - **Geo-queries**: NGSIv2's (`georel`, `geometry`, `coords` - latitude first) are translated to NGSI-LD's;
   NGSI-LD's (`coordinates` - GeoJSON, longitude first) are taken as they are; one of the two per request.
-  `geoproperty` names the GeoProperty the query is on (default `location`): every one is indexed.
+  `geoproperty` names the GeoProperty the query is on, every one indexed. Without it, NGSIv2's is on any
+  GeoProperty of the entity (the broker's `geoproperty=*`), as NGSIv2's one geo attribute, whatever its name;
+  NGSI-LD's is on `location`.
 - **Distributed operations**: with the broker's `--distributed`, NGSI-LD's. A query and a retrieve also ask the
   Context Sources registered (through NGSI-LD) for them. A query with no selector (`type`, `attrs`, `q`, a
   geo-query) is too wide to forward and is answered from the broker's own entities.

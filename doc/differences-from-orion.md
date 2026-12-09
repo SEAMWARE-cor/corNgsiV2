@@ -81,7 +81,10 @@ an NGSI-LD entity can have several types.
 Orion indexes one geo attribute per entity, the one it keeps as the entity's location; any other geo attribute is
 stored but cannot be queried by position. In coraine every GeoProperty is indexed, and the URL parameter
 `geoproperty` (NGSI-LD's) names the one a geo-query is on: an entity can have `location`, `deliveryArea` and
-`lastSeenAt`, each one queryable. Without `geoproperty`, a geo-query is on `location`.
+`lastSeenAt`, each one queryable. Without `geoproperty`, an NGSIv2 geo-query (`coords`) is on any GeoProperty of
+the entity - the broker's `geoproperty=*` ([coraine's geo-queries](https://github.com/SEAMWARE/coraine/blob/main/doc/geo-queries.md)):
+it matches when one of them does, as Orion's matches on the entity's one geo attribute, whatever its name. An
+NGSI-LD geo-query (`coordinates`) without `geoproperty` is on `location`, as NGSI-LD has it.
 
 ### Geographical queries: NGSIv2's and NGSI-LD's
 
