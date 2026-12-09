@@ -26,5 +26,8 @@ extern bool v2GetEntities(void);
 // v2GetEntity - GET /v2/entities/{entityId}
 //
 extern bool v2GetEntity(void);
+extern bool v2GetEntityAttrs(void);
+extern bool v2GetEntityAttr(void);
+extern bool v2GetEntityAttrValue(void);
 
 #endif  // V2_ENTITIES_H_

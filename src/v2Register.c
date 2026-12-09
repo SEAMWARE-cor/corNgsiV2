@@ -13,7 +13,7 @@
 
 #include "plugin/ApiPlugin.h"                           // ApiPlugin
 
-#include "v2Entities.h"                                 // v2GetEntities, v2GetEntity
+#include "v2Entities.h"                                 // v2GetEntities, v2GetEntity, v2GetEntityAttrs, v2GetEntityAttr, v2GetEntityAttrValue
 #include "v2Problem.h"                                  // v2ProblemRender
 #include "v2Q.h"                                        // v2ParamHook
 
@@ -31,6 +31,7 @@
 //
 #define V2_QUERY_PARAMS     (LD_PARAM_ID | LD_PARAM_TYPE | LD_PARAM_ID_PATTERN | LD_PARAM_ATTRS | LD_PARAM_Q | LD_PARAM_GEOREL | LD_PARAM_GEOMETRY | LD_PARAM_COORDINATES | LD_PARAM_GEOPROPERTY | LD_PARAM_SCOPE_Q | LD_PARAM_LIMIT | LD_PARAM_OFFSET | LD_PARAM_OPTIONS)
 #define V2_RETRIEVE_PARAMS  (LD_PARAM_TYPE | LD_PARAM_ATTRS | LD_PARAM_SCOPE_Q | LD_PARAM_OPTIONS)
+#define V2_ATTR_PARAMS      (LD_PARAM_TYPE | LD_PARAM_SCOPE_Q)
 
 
 
@@ -59,12 +60,17 @@ static CorRestParam v2Params[] =
 // v2Services -
 //
 // The entity id in the path must be a URI (an NGSI-LD Entity id - the NGSIv2 routes serve the same entities),
-// so uriAt0: a non-URI id is a 400 before the routine runs.
+// so uriAt0: a non-URI id is a 400 before the routine runs. The attribute value route answers text/plain too, and
+// negotiates the media type itself (ownAccept). Every route has the NGSIv2 parameter hook: NGSIv2's options are
+// not NGSI-LD's (v2Options.c).
 //
 static CorRestServiceSimplified v2Services[] =
 {
-  { CorVerbGet, "/v2/entities",   v2GetEntities, V2_QUERY_PARAMS,    0, NULL, { .features = { 0 } },              v2ProblemRender, v2ParamHook, V2_PARAM_MQ | V2_PARAM_COORDS },
-  { CorVerbGet, "/v2/entities/*", v2GetEntity,   V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 } }, v2ProblemRender, NULL }
+  { CorVerbGet, "/v2/entities",                 v2GetEntities,        V2_QUERY_PARAMS,    0, NULL, { .features = { 0 } },                                                v2ProblemRender, v2ParamHook, V2_PARAM_MQ | V2_PARAM_COORDS },
+  { CorVerbGet, "/v2/entities/*",               v2GetEntity,          V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 } },                                    v2ProblemRender, v2ParamHook },
+  { CorVerbGet, "/v2/entities/*/attrs",         v2GetEntityAttrs,     V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 } },                                    v2ProblemRender, v2ParamHook },
+  { CorVerbGet, "/v2/entities/*/attrs/*",       v2GetEntityAttr,      V2_ATTR_PARAMS,     0, NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 } },                      v2ProblemRender, v2ParamHook },
+  { CorVerbGet, "/v2/entities/*/attrs/*/value", v2GetEntityAttrValue, V2_ATTR_PARAMS,     0, NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 }, .features = { .ownAccept = 1 } }, v2ProblemRender, v2ParamHook }
 };
 
 
