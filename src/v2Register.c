@@ -16,6 +16,7 @@
 #include "v2Entities.h"                                 // v2GetEntities, v2GetEntity, v2GetEntityAttrs, v2GetEntityAttr, v2GetEntityAttrValue
 #include "v2Problem.h"                                  // v2ProblemRender
 #include "v2Q.h"                                        // v2ParamHook
+#include "v2OpQuery.h"                                 // v2PostQuery
 #include "v2Types.h"                                    // v2GetTypes, v2GetType
 
 
@@ -35,6 +36,7 @@
 #define V2_ATTR_PARAMS      (LD_PARAM_TYPE | LD_PARAM_SCOPE_Q)
 #define V2_TYPES_PARAMS     (LD_PARAM_LIMIT | LD_PARAM_OFFSET | LD_PARAM_OPTIONS)
 #define V2_TYPE_PARAMS      (LD_PARAM_OPTIONS)
+#define V2_OPQUERY_PARAMS   (LD_PARAM_LIMIT | LD_PARAM_OFFSET | LD_PARAM_OPTIONS | LD_PARAM_ORDER_BY)
 
 
 
@@ -67,8 +69,8 @@ static CorRestParam v2Params[] =
 //
 // The entity id in the path must be a URI (an NGSI-LD Entity id - the NGSIv2 routes serve the same entities),
 // so uriAt0: a non-URI id is a 400 before the routine runs. The attribute value route answers text/plain too, and
-// negotiates the media type itself (ownAccept). Every route has the NGSIv2 parameter hook: NGSIv2's options are
-// not NGSI-LD's (v2Options.c).
+// negotiates the media type itself (ownAccept). POST /v2/op/query's payload is NGSIv2's, no JSON-LD document
+// (plainJsonBody). Every route has the NGSIv2 parameter hook: NGSIv2's options are not NGSI-LD's (v2Options.c).
 //
 static CorRestServiceSimplified v2Services[] =
 {
@@ -78,7 +80,8 @@ static CorRestServiceSimplified v2Services[] =
   { CorVerbGet, "/v2/entities/*/attrs/*",       v2GetEntityAttr,      V2_ATTR_PARAMS,     0, NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 } },                      v2ProblemRender, v2ParamHook, V2_PARAM_METADATA },
   { CorVerbGet, "/v2/entities/*/attrs/*/value", v2GetEntityAttrValue, V2_ATTR_PARAMS,     0, NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 }, .features = { .ownAccept = 1 } }, v2ProblemRender, v2ParamHook },
   { CorVerbGet, "/v2/types",                    v2GetTypes,           V2_TYPES_PARAMS,    0, NULL, { .features = { 0 } },                                                v2ProblemRender, v2ParamHook },
-  { CorVerbGet, "/v2/types/*",                  v2GetType,            V2_TYPE_PARAMS,     0, NULL, { .features = { 0 } },                                                v2ProblemRender, v2ParamHook }
+  { CorVerbGet, "/v2/types/*",                  v2GetType,            V2_TYPE_PARAMS,     0, NULL, { .features = { 0 } },                                                v2ProblemRender, v2ParamHook },
+  { CorVerbPost, "/v2/op/query",                v2PostQuery,          V2_OPQUERY_PARAMS,  0, NULL, { .features = { .plainJsonBody = 1 } },                             v2ProblemRender, v2ParamHook }
 };
 
 

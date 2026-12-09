@@ -152,6 +152,25 @@ ldPost() {
 
 # -----------------------------------------------------------------------------
 #
+# v2Post <path and query> <JSON> [header...] - an NGSIv2 POST, with the request headers given: printed as v2Get prints
+#
+v2Post() {
+  local hdr="$V2_TEST_DIR/v2Post.headers" body="$V2_TEST_DIR/v2Post.body" code path="$1" payload="$2" h
+  local -a hV=()
+
+  shift 2
+  for h in "$@"; do hV+=(-H "$h"); done
+
+  code=$(curl -s -o "$body" -D "$hdr" -w '%{http_code}' -X POST -H 'Content-Type: application/json' "${hV[@]}" -d "$payload" "localhost:$V2_PORT/v2/$path")
+  echo "$code"
+  tr -d '\r' < "$hdr" | command grep -i '^Content-Type:\|^Fiware-Total-Count:\|^NGSILD-Results-Count:' | sort
+  python3 -c 'import sys, json
+print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' "$body" 2>/dev/null || cat "$body"
+}
+
+
+# -----------------------------------------------------------------------------
+#
 # v2Get <path and query> [header...] - an NGSIv2 GET, with the request headers given ("Fiware-Service: acme"):
 #                                      the status code, Content-Type and Fiware-Total-Count (when sent), then the
 #                                      body as JSON with sorted members

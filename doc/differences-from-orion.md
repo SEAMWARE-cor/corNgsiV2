@@ -137,6 +137,8 @@ Each restriction is what lets one entity be the same entity through both APIs.
 | Entity key | id + type + service path: one id can be several entities | the id: one id is one entity | NGSI-LD's key is the id. The migration builds a unique id from the three, e.g. the type in a URN |
 | Names (types, attributes, metadata) | plain strings | expanded and compacted: see [Names](#names) | NGSI-LD names are IRIs |
 | A query with no selector | forwarded to the Context Providers | answered from the broker's own entities | NGSI-LD does not forward a query that selects nothing (too wide, TS 104 175 § 10.4.3.4) |
+| `typePattern` in `POST /v2/op/query` | a regular expression on the type | a 400 | an entity type is an NGSI-LD type (an IRI): NGSI-LD selects types by name, not by pattern |
+| An item of `entities` with no `type` in `POST /v2/op/query` | any type, forwarded | any type, answered from the broker's own entities | an NGSI-LD EntitySelector of any type (`"*"`) implies local scope (TS 104 175 § 5.2.6.6.3) |
 
 ## Names
 
@@ -176,6 +178,10 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 - `q` and `mq`, with no `NGSILD-Features` header. `~=` is a regular expression match. A builtin attribute or
   metadata compares with a date (`dateModified>2026-12-09T10:00:00Z`).
 - A query with no filter returns every entity (with `limit`).
+- `POST /v2/op/query`: the query of `GET /v2/entities` with `entities`, `attrs`, `metadata` and `expression` (`q`,
+  `mq`, `georel`, `geometry`, `coords`) in the payload, and `limit`, `offset`, `orderBy` and `options` in the URL.
+  An entity is returned when one item of `entities` matches it: its `id` (or `idPattern`) and its `type`; an item
+  with no `type` is any type. An item has `id` or `idPattern`, one of them.
 - `GET /v2/types` with `options=values` (the type names) or `options=noAttrDetail` (each type's attribute names,
   each with `"types": []`, and its entity count), `count`, `limit` (default 20) and `offset`; types and attributes
   sorted by name. `GET /v2/types/{entityType}` with `options=noAttrDetail`; a type no entity has is 404
@@ -183,7 +189,7 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 
 ## Not served yet
 
-Write operations (create, update, delete, batch); `POST /v2/op/query`; subscriptions and notifications
+Write operations (create, update, delete, batch); subscriptions and notifications
 (including custom notifications); registrations; the builtin metadata of notifications (`previousValue`,
 `actionType`).
 
