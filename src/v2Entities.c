@@ -26,10 +26,12 @@
 #include "serviceRoutines/getEntities.h"                // getEntities
 #include "serviceRoutines/getEntity.h"                  // getEntity
 
+#include "v2Builtins.h"                                 // V2Projection, v2ProjectionGet, v2AttrsList
 #include "v2EntityFromLd.h"                             // v2EntityFromLd
 #include "v2Headers.h"                                  // v2TenantSet, v2ScopeSet, v2ScopeCheck
 #include "v2Q.h"                                        // v2FeaturesCheck, v2QSet
 #include "v2Geo.h"                                      // v2GeoSet
+#include "v2OrderBy.h"                                  // v2OrderBySet
 #include "v2Options.h"                                  // v2OptionIs
 #include "v2Values.h"                                   // v2ValuesOf, v2ValuesRows
 #include "v2Entities.h"                                 // Own interface
@@ -67,10 +69,10 @@ typedef enum V2Shape
 //
 // entityToV2 - one entity of what the NGSI-LD routine answered (storage form), as NGSIv2
 //
-static void entityToV2(CorNode* entityP, V2Shape shape, bool keyValues)
+static void entityToV2(CorNode* entityP, V2Shape shape, bool keyValues, V2Projection* projP)
 {
   ldEntityToApi(entityP, &corRest.kalloc);
-  v2EntityFromLd(entityP, keyValues, corRest.kallocP);
+  v2EntityFromLd(entityP, keyValues, projP, corRest.kallocP);
 
   if (shape == V2ShapeAttrs)
   {
@@ -98,6 +100,9 @@ static void entityToV2(CorNode* entityP, V2Shape shape, bool keyValues)
 // keyValues, values and unique (options) are NGSIv2's three simplified representations; values and unique are built
 // from keyValues (v2Values.c).
 //
+// The system timestamps (createdAt, modifiedAt; the broker gives them when a builtin attribute or metadata is asked
+// for: sysAttrs) are NGSIv2's builtin attributes and metadata, shown only when asked for (v2Builtins.c).
+//
 // The NGSI-LD render hook still runs after this: rawResponse keeps it from making the tree NGSI-LD's API form,
 // and it compacts the names - and the type values - with the request's @context (the broker's default user
 // context, --defaultUserContext, as an NGSIv2 request brings none): the same @context the migration expanded
@@ -119,22 +124,28 @@ static void responseToV2(V2Shape shape)
   if (treeP == NULL)
     return;
 
-  ldStripSysAttrs(treeP);
+  V2Projection projection;
+  char**       attrsV = values ? v2AttrsList(corRest.kallocP) : NULL;
+
+  v2ProjectionGet(&projection, corRest.kallocP);
+
+  if (corNgsild.sysAttrs == false)
+    ldStripSysAttrs(treeP);
 
   if (treeP->type == CorArray)
   {
     for (CorNode* entityP = treeP->value.head; entityP != NULL; entityP = entityP->next)
-      entityToV2(entityP, shape, keyValues);
+      entityToV2(entityP, shape, keyValues, &projection);
 
     if (values)
-      v2ValuesRows(treeP, unique, corRest.kallocP);
+      v2ValuesRows(treeP, attrsV, unique, corRest.kallocP);
   }
   else
   {
-    entityToV2(treeP, shape, keyValues);
+    entityToV2(treeP, shape, keyValues, &projection);
 
     if (values)
-      corRest.out.responseTree = v2ValuesOf(treeP, unique, corRest.kallocP);
+      corRest.out.responseTree = v2ValuesOf(treeP, attrsV, unique, corRest.kallocP);
   }
 }
 
@@ -146,8 +157,8 @@ static void responseToV2(V2Shape shape)
 //
 // NGSI-LD's Query Entities. With the broker's --distributed, a query is forwarded to the Context Sources registered
 // for it (NGSI-LD registrations), as an NGSI-LD query is: an NGSIv2 client gets NGSI-LD's federation. A query with
-// no selector at all (type, attrs, q, a geo-query) is fine in NGSIv2 but too wide to forward (§ 10.4.3.4): it is
-// answered from this broker's own entities.
+// no selector at all (type, q, a geo-query - NGSIv2's attrs only projects) is fine in NGSIv2 but too wide to forward
+// (§ 10.4.3.4): it is answered from this broker's own entities, as is a query with orderBy (v2OrderBy.c).
 //
 // Fiware-Service is the tenant, Fiware-ServicePath the scope selection (scopeQ). A service with no tenant has no
 // entities: an empty array.
@@ -157,7 +168,7 @@ bool v2GetEntities(void)
   if (v2OptionIs("count"))
     corNgsild.count = true;
 
-  if ((v2FeaturesCheck() == false) || (v2QSet() == false) || (v2GeoSet() == false) || (v2TenantSet(false) == false) || (v2ScopeSet() == false))
+  if ((v2FeaturesCheck() == false) || (v2QSet() == false) || (v2GeoSet() == false) || (v2OrderBySet() == false) || (v2TenantSet(false) == false) || (v2ScopeSet() == false))
   {
     if ((corRest.out.problemType == NULL) && (corNgsild.count == true))
     {
@@ -169,7 +180,7 @@ bool v2GetEntities(void)
     return true;
   }
 
-  bool selector = (corNgsild.typeV != NULL) || (corNgsild.typeExpr != NULL) || (corNgsild.attrsV != NULL) || (corNgsild.qExpr != NULL) || (corNgsild.georel != NULL);
+  bool selector = (corNgsild.typeV != NULL) || (corNgsild.typeExpr != NULL) || (corNgsild.qExpr != NULL) || (corNgsild.georel != NULL);
 
   if (selector == false)
     corNgsild.local = true;

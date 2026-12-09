@@ -15,7 +15,6 @@
 #include "corTree/corTreeChildReplace.h"                // corTreeChildReplace
 #include "corTree/corTreeEqual.h"                       // corTreeEqual
 #include "corTree/corTreeLookup.h"                      // corTreeLookup
-#include "corNgsild/corNgsild.h"                        // corNgsild
 #include "corNgsild/CorTerm.h"                          // CorTermId, CorTermType
 #include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
 
@@ -44,20 +43,20 @@ static bool valueRepeated(CorNode* arrayP, CorNode* valueP)
 //
 // v2ValuesOf - an entity in keyValues (v2EntityFromLd) as NGSIv2's values: the array of its attribute values
 //
-// In the order of the URL parameter attrs (corNgsild.attrsV, expanded as the entity's names still are here): an
+// In the order of attrsV (the URL parameter attrs, as the entity's names still are here - v2AttrsList): an
 // attribute of attrs that the entity has not is null in its place, so each position is one attribute. Without attrs,
 // the entity's attributes as they come. id and type are not attributes and are left out.
 // unique: a value equal to one already in the array is left out.
 //
-CorNode* v2ValuesOf(CorNode* entityP, bool unique, CorAlloc* allocP)
+CorNode* v2ValuesOf(CorNode* entityP, char** attrsV, bool unique, CorAlloc* allocP)
 {
   CorNode* arrayP = corTreeArray(allocP, entityP->name);
 
-  if (corNgsild.attrsV != NULL)
+  if (attrsV != NULL)
   {
-    for (int ix = 0; corNgsild.attrsV[ix] != NULL; ix++)
+    for (int ix = 0; attrsV[ix] != NULL; ix++)
     {
-      CorNode* valueP = corTreeLookup(entityP, corNgsild.attrsV[ix]);
+      CorNode* valueP = corTreeLookup(entityP, attrsV[ix]);
 
       if (valueP != NULL)
         corTreeChildRemove(entityP, valueP);
@@ -101,14 +100,14 @@ CorNode* v2ValuesOf(CorNode* entityP, bool unique, CorAlloc* allocP)
 //
 // unique: an entity whose values array is equal to an earlier one's is left out - each row once.
 //
-void v2ValuesRows(CorNode* arrayP, bool unique, CorAlloc* allocP)
+void v2ValuesRows(CorNode* arrayP, char** attrsV, bool unique, CorAlloc* allocP)
 {
   CorNode* entityP = arrayP->value.head;
 
   while (entityP != NULL)
   {
     CorNode* nextP = entityP->next;
-    CorNode* rowP  = v2ValuesOf(entityP, false, allocP);
+    CorNode* rowP  = v2ValuesOf(entityP, attrsV, false, allocP);
     bool     again = false;
 
     if (unique)

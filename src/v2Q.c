@@ -20,6 +20,7 @@
 #include "corNgsild/ldError.h"                          // ldError
 #include "corNgsild/LdProblem.h"                        // LD_ERROR_*
 
+#include "v2Builtins.h"                                 // v2AttrsHook, v2MetadataHook
 #include "v2Headers.h"                                  // v2HeaderValue
 #include "v2Options.h"                                  // v2OptionsSet
 #include "v2Q.h"                                        // Own interface
@@ -106,7 +107,9 @@ bool v2FeaturesCheck(void)
 // q is NGSI-LD's q only when the request asks for it (NGSILD-Features: q). Otherwise it is NGSIv2's Simple Query
 // Language, which NGSI-LD's parser must not see: q and mq are kept as sent, and v2QSet translates them in the
 // routine. georel and geometry are NGSIv2's with coords, NGSI-LD's with coordinates: kept as sent too, for v2GeoSet.
-// options is NGSIv2's (v2Options.c).
+// options is NGSIv2's (v2Options.c). attrs is NGSI-LD's pick, with the builtin attributes (v2Builtins.c); metadata
+// is NGSIv2's only. orderBy is kept as sent: v2OrderBySet builds NGSI-LD's from it in the routine (geo:distance
+// needs the geo-query).
 // Every other parameter means the same in both APIs and goes to the broker's hook.
 //
 void v2ParamHook(const char* name, const char* value)
@@ -121,6 +124,12 @@ void v2ParamHook(const char* name, const char* value)
     corNgsild.geometry = (char*) value;
   else if (strcmp(name, "options") == 0)     // NGSIv2's: keyValues, values, unique, count
     v2OptionsSet(value);
+  else if (strcmp(name, "attrs") == 0)       // a projection: NGSI-LD's pick
+    v2AttrsHook(value);
+  else if (strcmp(name, "metadata") == 0)    // NGSIv2's
+    v2MetadataHook(value);
+  else if (strcmp(name, "orderBy") == 0)     // NGSIv2's: v2OrderBySet
+    corNgsild.orderBy = (char*) value;
   else
     ldParamHook(name, value);
 }
@@ -189,18 +198,39 @@ static int opAt(const char* s, const char** ldOpP)
 
 // -----------------------------------------------------------------------------
 //
+// builtinMember - the NGSI-LD member of an NGSIv2 builtin attribute (q) or builtin metadata (mq); NULL: none
+//
+// q:  dateCreated, dateModified, dateExpires  ->  the entity's createdAt, modifiedAt, expiresAt
+// mq: attr.dateCreated, attr.dateModified     ->  the attribute's createdAt, modifiedAt
+//
+static const char* builtinMember(const char* name, int len, bool mq)
+{
+  if ((len == 11) && (strncmp(name, "dateCreated",  11) == 0))              return "createdAt";
+  if ((len == 12) && (strncmp(name, "dateModified", 12) == 0))              return "modifiedAt";
+  if ((len == 11) && (strncmp(name, "dateExpires",  11) == 0) && (mq == false))  return "expiresAt";
+
+  return NULL;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // pathTranslate - an NGSIv2 attribute path, s up to end, as NGSI-LD's
 //
 // q:  attr.a.b       ->  attr[a][b]           (a path into the attribute's value)
 // mq: attr.md.a.b    ->  attr.md[a][b]        (the metadata is a sub-attribute)
 //
+// A builtin attribute (q) or builtin metadata (mq) is the NGSI-LD member it shows: builtinMember.
+//
 // A token may be single-quoted to hold a dot ('a.b'.c); NGSI-LD's q has no way to name an attribute with a dot, so
 // such a name is a 400 - as is any character NGSI-LD's q has no room for.
 //
-static bool pathTranslate(Out* outP, const char* s, const char* end, bool mq, const char* param)
+static bool pathTranslate(Out* outP, const char* s, const char* end, bool mq, const char* param, bool* timeP)
 {
   const char* path    = s;
   int         tokenNo = 0;
+  bool        time    = false;   // the last name is a time: a builtin attribute or metadata, or observedAt
 
   while (s < end)
   {
@@ -233,6 +263,16 @@ static bool pathTranslate(Out* outP, const char* s, const char* end, bool mq, co
         return qError(param, "a name in the attribute path has a character NGSI-LD's q cannot hold", start);
     }
 
+    const char* member = ((tokenNo == 0) && (mq == false)) || ((tokenNo == 1) && (mq == true)) ? builtinMember(start, stop - start, mq) : NULL;
+
+    if (member != NULL)
+    {
+      start = member;
+      stop  = member + strlen(member);
+    }
+
+    time = (member != NULL) || ((tokenNo == 1) && (mq == true) && (stop - start == 10) && (strncmp(start, "observedAt", 10) == 0));
+
     if (tokenNo == 0)
       outMem(outP, start, stop - start);
     else if ((tokenNo == 1) && (mq == true))
@@ -261,6 +301,9 @@ static bool pathTranslate(Out* outP, const char* s, const char* end, bool mq, co
 
   if ((mq == true) && (tokenNo < 2))
     return qError(param, "a metadata path is attribute.metadata", path);
+
+  if (timeP != NULL)
+    *timeP = time && (tokenNo == ((mq == true) ? 2 : 1));   // the time itself, not a path into it
 
   return true;
 }
@@ -298,14 +341,41 @@ static bool isNumber(const char* s, const char* end)
 
 // -----------------------------------------------------------------------------
 //
+// dateStarts - does s..end start with an ISO 8601 date, YYYY-MM-DD?
+//
+static bool dateStarts(const char* s, const char* end)
+{
+  if (end - s < 10)
+    return false;
+
+  for (int ix = 0; ix < 10; ix++)
+  {
+    if ((ix == 4) || (ix == 7))
+    {
+      if (s[ix] != '-')
+        return false;
+    }
+    else if ((s[ix] < '0') || (s[ix] > '9'))
+      return false;
+  }
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // atomTranslate - one NGSIv2 value (s up to end) as an NGSI-LD one
 //
 // 'text'          a string: "text"
 // a number        a number
 // true, false     a boolean
+// a date          YYYY-MM-DD[Thh:mm:ss...] compared with a time (time: a builtin attribute or metadata, observedAt):
+//                 a date, unquoted as NGSI-LD's q takes it; with anything else a string, as NGSIv2's value is
 // anything else   a string: "anything else" - NGSI-LD's q has strings only double-quoted
 //
-static bool atomTranslate(Out* outP, const char* s, const char* end, const char* param)
+static bool atomTranslate(Out* outP, const char* s, const char* end, bool time, const char* param)
 {
   if (s == end)
     return qError(param, "empty value", s);
@@ -323,6 +393,11 @@ static bool atomTranslate(Out* outP, const char* s, const char* end, const char*
     return true;
   }
   else if (((end - s == 4) && (strncmp(s, "true", 4) == 0)) || ((end - s == 5) && (strncmp(s, "false", 5) == 0)))
+  {
+    outMem(outP, s, end - s);
+    return true;
+  }
+  else if ((time == true) && (dateStarts(s, end) == true))
   {
     outMem(outP, s, end - s);
     return true;
@@ -369,17 +444,17 @@ static const char* valueEnd(const char* s, const char* end)
 //
 // valueTranslate - the right-hand side of a statement: a value, a comma-separated list, or a range a..b
 //
-static bool valueTranslate(Out* outP, const char* s, const char* end, const char* ldOp, const char* param)
+static bool valueTranslate(Out* outP, const char* s, const char* end, const char* ldOp, bool time, const char* param)
 {
   bool list = (strcmp(ldOp, "==") == 0) || (strcmp(ldOp, "!=") == 0);
   bool regex = (strcmp(ldOp, "~=") == 0);
 
   if (regex == true)   // the whole right-hand side is the pattern
-    return atomTranslate(outP, s, end, param);
+    return atomTranslate(outP, s, end, time, param);
 
   const char* e = valueEnd(s, end);
 
-  if (atomTranslate(outP, s, e, param) == false)
+  if (atomTranslate(outP, s, e, time, param) == false)
     return false;
 
   if (e == end)
@@ -395,7 +470,7 @@ static bool valueTranslate(Out* outP, const char* s, const char* end, const char
     e = valueEnd(s, end);
     if (e != end)
       return qError(param, "a range is min..max", e);
-    return atomTranslate(outP, s, e, param);
+    return atomTranslate(outP, s, e, time, param);
   }
 
   while (e < end)   // a list
@@ -405,7 +480,7 @@ static bool valueTranslate(Out* outP, const char* s, const char* end, const char
     e = valueEnd(s, end);
     if ((e < end) && (*e == '.'))
       return qError(param, "a list cannot hold a range", e);
-    if (atomTranslate(outP, s, e, param) == false)
+    if (atomTranslate(outP, s, e, time, param) == false)
       return false;
   }
 
@@ -434,10 +509,12 @@ static bool statementTranslate(Out* outP, const char* s, const char* end, bool m
       quoted = !quoted;
     else if ((quoted == false) && ((opLen = opAt(cP, &ldOp)) != 0))
     {
-      if (pathTranslate(outP, pathStart, cP, mq, param) == false)
+      bool time = false;
+
+      if (pathTranslate(outP, pathStart, cP, mq, param, &time) == false)
         return false;
       outMem(outP, ldOp, strlen(ldOp));
-      return valueTranslate(outP, cP + opLen, end, ldOp, param);
+      return valueTranslate(outP, cP + opLen, end, ldOp, time, param);
     }
   }
 
@@ -448,7 +525,7 @@ static bool statementTranslate(Out* outP, const char* s, const char* end, bool m
     ++s;
   }
 
-  return pathTranslate(outP, s, end, mq, param);
+  return pathTranslate(outP, s, end, mq, param, NULL);
 }
 
 

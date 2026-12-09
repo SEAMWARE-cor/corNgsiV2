@@ -84,20 +84,20 @@ void v2OptionsSet(const char* value)
 
 // -----------------------------------------------------------------------------
 //
-// v2OptionIs - is the option one of the request's options (?options=count,keyValues)?
+// v2ParamListHas - is the token one of the comma-separated list of the URL parameter 'param' (?options=count,keyValues)?
 //
-bool v2OptionIs(const char* option)
+bool v2ParamListHas(const char* param, const char* token)
 {
   for (int ix = 0; ix < corRest.in.uriParamCount; ix++)
   {
-    if (strcmp(corRest.in.uriParamV[ix].key, "options") != 0)
+    if (strcmp(corRest.in.uriParamV[ix].key, param) != 0)
       continue;
 
     const char* tokenP = corRest.in.uriParamV[ix].value;
 
     while ((tokenP != NULL) && (*tokenP != 0))
     {
-      if (tokenIs(tokenP, option))
+      if (tokenIs(tokenP, token))
         return true;
 
       tokenP = strchr(tokenP, ',');
