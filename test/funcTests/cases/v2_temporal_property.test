@@ -1,0 +1,194 @@
+#
+# FILE            v2_temporal_property.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# A time in NGSIv2: an NGSI-LD TemporalProperty is the attribute of the NGSIv2 type its value key names - DateTime
+# (dateTimeValue), Date (dateValue), Time (timeValue) - its value the time; a Property of a typed value
+# ({ "@type": "DateTime" | "Date" | "Time", "@value" }) likewise. v2 q compares a TemporalProperty by time, unquoted
+# or quoted; orderBy sorts by it. A Text that looks like a date stays a string.
+#
+--NAME--
+ngsiv2 - TemporalProperty and typed DateTime/Date/Time values: their NGSIv2 types, q and orderBy by time
+
+--TAGS--
+ngsiv2 temporal
+
+--INIT--
+brokerStart
+
+--RUN--
+#
+# ids <path and query> - the status code and the ids of the answer, in order
+#
+ids()
+{
+  v2Get "$1" > "$V2_TEST_DIR/ids.out"
+  head -1 "$V2_TEST_DIR/ids.out"
+  sed -n '/^\[/,$p' "$V2_TEST_DIR/ids.out" | python3 -c 'import sys, json; print("ids:", [e["id"].split(":")[-1] for e in json.load(sys.stdin)])'
+}
+
+
+echo "01. Meetings M1 (starts 2026-12-01T10:00, day 2026-12-01, at 10:00, typed values, note a date-like Text), M2 (starts 2026-12-15T09:00, at 08:30)"
+echo "=================================================================================================================================================="
+ldCreate '{ "id": "urn:ngsi-ld:Meeting:M1", "type": "Meeting", "starts": { "type": "TemporalProperty", "dateTimeValue": "2026-12-01T10:00:00Z" }, "day": { "type": "TemporalProperty", "dateValue": "2026-12-01" }, "at": { "type": "TemporalProperty", "timeValue": "10:00:00Z" }, "booked": { "type": "Property", "value": { "@type": "DateTime", "@value": "2026-11-20T08:00:00Z" } }, "until": { "type": "Property", "value": { "@type": "Date", "@value": "2026-12-31" } }, "note": { "type": "Property", "value": "2026-12-20" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Meeting:M2", "type": "Meeting", "starts": { "type": "TemporalProperty", "dateTimeValue": "2026-12-15T09:00:00Z" }, "at": { "type": "TemporalProperty", "timeValue": "08:30:00Z" }, "note": { "type": "Property", "value": "2026-11-01" } }'
+echo
+echo
+
+
+echo "02. GET M1 - starts DateTime, day Date, at Time, booked DateTime, until Date, note Text; each value the string"
+echo "=============================================================================================================="
+v2Get 'entities/urn:ngsi-ld:Meeting:M1'
+echo
+echo
+
+
+echo "03. GET M1 keyValues; the value of starts"
+echo "========================================="
+v2Get 'entities/urn:ngsi-ld:Meeting:M1?options=keyValues'
+v2Get 'entities/urn:ngsi-ld:Meeting:M1/attrs/starts'
+echo
+echo
+
+
+echo "04. q on starts by time: >2026-12-10 - M2; <2026-12-10T00:00:00Z - M1; quoted >='2026-12-01T10:00:00Z' - M1, M2"
+echo "=================================================================================================================="
+ids 'entities?type=Meeting&q=starts>2026-12-10'
+ids 'entities?type=Meeting&q=starts<2026-12-10T00:00:00Z'
+ids "entities?type=Meeting&q=starts>='2026-12-01T10:00:00Z'&orderBy=starts"
+echo
+echo
+
+
+echo "05. q on day ==2026-12-01 - M1; on at <09:00:00Z - M2"
+echo "======================================================"
+ids 'entities?type=Meeting&q=day==2026-12-01'
+ids 'entities?type=Meeting&q=at<09:00:00Z'
+echo
+echo
+
+
+echo "06. q on the Text note >2026-12-01 - M1 (a string compared as one)"
+echo "=================================================================="
+ids 'entities?type=Meeting&q=note>2026-12-01'
+echo
+echo
+
+
+echo "07. orderBy=starts - M1, M2; orderBy=!starts - M2, M1; orderBy=at - M2, M1"
+echo "==========================================================================="
+ids 'entities?type=Meeting&orderBy=starts'
+ids 'entities?type=Meeting&orderBy=!starts'
+ids 'entities?type=Meeting&orderBy=at'
+echo
+echo
+
+
+--EXPECT--
+01. Meetings M1 (starts 2026-12-01T10:00, day 2026-12-01, at 10:00, typed values, note a date-like Text), M2 (starts 2026-12-15T09:00, at 08:30)
+==================================================================================================================================================
+201
+201
+
+
+02. GET M1 - starts DateTime, day Date, at Time, booked DateTime, until Date, note Text; each value the string
+==============================================================================================================
+200
+Content-Type: application/json
+{
+  "at": {
+    "metadata": {},
+    "type": "Time",
+    "value": "10:00:00Z"
+  },
+  "booked": {
+    "metadata": {},
+    "type": "DateTime",
+    "value": "2026-11-20T08:00:00Z"
+  },
+  "day": {
+    "metadata": {},
+    "type": "Date",
+    "value": "2026-12-01"
+  },
+  "id": "urn:ngsi-ld:Meeting:M1",
+  "note": {
+    "metadata": {},
+    "type": "Text",
+    "value": "2026-12-20"
+  },
+  "starts": {
+    "metadata": {},
+    "type": "DateTime",
+    "value": "2026-12-01T10:00:00Z"
+  },
+  "type": "Meeting",
+  "until": {
+    "metadata": {},
+    "type": "Date",
+    "value": "2026-12-31"
+  }
+}
+
+
+03. GET M1 keyValues; the value of starts
+=========================================
+200
+Content-Type: application/json
+{
+  "at": "10:00:00Z",
+  "booked": "2026-11-20T08:00:00Z",
+  "day": "2026-12-01",
+  "id": "urn:ngsi-ld:Meeting:M1",
+  "note": "2026-12-20",
+  "starts": "2026-12-01T10:00:00Z",
+  "type": "Meeting",
+  "until": "2026-12-31"
+}
+200
+Content-Type: application/json
+{
+  "metadata": {},
+  "type": "DateTime",
+  "value": "2026-12-01T10:00:00Z"
+}
+
+
+04. q on starts by time: >2026-12-10 - M2; <2026-12-10T00:00:00Z - M1; quoted >='2026-12-01T10:00:00Z' - M1, M2
+==================================================================================================================
+200
+ids: ['M2']
+200
+ids: ['M1']
+200
+ids: ['M1', 'M2']
+
+
+05. q on day ==2026-12-01 - M1; on at <09:00:00Z - M2
+======================================================
+200
+ids: ['M1']
+200
+ids: ['M2']
+
+
+06. q on the Text note >2026-12-01 - M1 (a string compared as one)
+==================================================================
+200
+ids: ['M1']
+
+
+07. orderBy=starts - M1, M2; orderBy=!starts - M2, M1; orderBy=at - M2, M1
+===========================================================================
+200
+ids: ['M1', 'M2']
+200
+ids: ['M2', 'M1']
+200
+ids: ['M2', 'M1']
+
+
+--TEARDOWN--
+brokerStop
