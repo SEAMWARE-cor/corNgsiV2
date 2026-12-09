@@ -56,8 +56,9 @@ static bool valueKeyIs(CorNode* nodeP)
 // A Property is typed by its JSON value as NGSIv2 types it: Number, Text, Boolean, StructuredValue, None - and
 // DateTime, Date or Time for an NGSI-LD typed value ({ "@type": "DateTime", "@value": ... }, dateTimeUnwrap). A
 // GeoProperty is geo:json. A TemporalProperty is the time its value key holds: DateTime (dateTimeValue), Date
-// (dateValue) or Time (timeValue). Every other attribute type keeps its NGSI-LD name (Relationship,
-// LanguageProperty, ListProperty, ...).
+// (dateValue) or Time (timeValue). A JsonProperty is typed by its json as a Property by its value - JSON taken
+// verbatim is how a migrated NGSIv2 value NGSI-LD has no Property for (null, an empty array inside) is kept. Every
+// other attribute type keeps its NGSI-LD name (Relationship, LanguageProperty, ListProperty, ...).
 //
 static const char* v2TypeOf(const char* ldType, CorNode* valueP)
 {
@@ -75,7 +76,7 @@ static const char* v2TypeOf(const char* ldType, CorNode* valueP)
     }
   }
 
-  if (strcmp(ldType, "Property") != 0)
+  if ((strcmp(ldType, "Property") != 0) && (strcmp(ldType, "JsonProperty") != 0))
     return ldType;
 
   if (valueP == NULL)
