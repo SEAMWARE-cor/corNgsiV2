@@ -37,8 +37,9 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
 - **Entity id**: must be a URI, because it is an NGSI-LD entity id. A non-URI id is a 400.
 - **Entity type**: one type; an entity with several shows the first.
 - **Attribute type**: the attribute's `valueType` when it has one. Without one, a Property is typed by
-  its value: `Number`, `Text`, `Boolean`, `StructuredValue`, `None`, and `DateTime` for an NGSI-LD
-  DateTime. A GeoProperty is `geo:json`, and every other attribute type keeps its NGSI-LD name
+  its value: `Number`, `Text`, `Boolean`, `StructuredValue`, `None`, and `DateTime`, `Date` or `Time` for
+  an NGSI-LD typed value. A TemporalProperty is `DateTime`, `Date` or `Time` by its key, its value the time;
+  `q` and `orderBy` compare it as a time. A GeoProperty is `geo:json`, and every other attribute type keeps its NGSI-LD name
   (`Relationship`, `LanguageProperty`, ...).
 - **Attribute value**: whatever member held the value: `value`, `object`, `languageMap`, `valueList`, ...
 - **Metadata**: the sub-attributes, each shown the same way, and `observedAt` (`DateTime`) and

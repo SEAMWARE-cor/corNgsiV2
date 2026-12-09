@@ -67,7 +67,8 @@ an NGSI-LD entity can have several types.
 | NGSI-LD | as NGSIv2 |
 |---|---|
 | a Property's `valueType` | the attribute type (an attribute migrated from NGSIv2 keeps its type this way) |
-| a Property without `valueType` | `Number`, `Text`, `Boolean`, `StructuredValue`, `None`, or `DateTime` from its value |
+| a Property without `valueType` | `Number`, `Text`, `Boolean`, `StructuredValue`, `None`, or `DateTime`, `Date`, `Time` (an NGSI-LD typed value) from its value |
+| TemporalProperty | `DateTime`, `Date` or `Time`, by its key (`dateTimeValue`, `dateValue`, `timeValue`); `q` and `orderBy` compare it as a time |
 | GeoProperty | `geo:json` |
 | Relationship | `Relationship`, the target entity id as value |
 | LanguageProperty | `LanguageProperty`, the language map as value |

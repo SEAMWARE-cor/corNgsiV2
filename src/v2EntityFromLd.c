@@ -38,6 +38,9 @@ static bool valueKeyIs(CorNode* nodeP)
   case CorTermObjectList:
   case CorTermJson:
   case CorTermVocab:
+  case CorTermDateTimeValue:
+  case CorTermDateValue:
+  case CorTermTimeValue:
     return true;
   default:
     return false;
@@ -51,13 +54,26 @@ static bool valueKeyIs(CorNode* nodeP)
 // v2TypeOf - the NGSIv2 attribute type of an NGSI-LD attribute that has no valueType
 //
 // A Property is typed by its JSON value as NGSIv2 types it: Number, Text, Boolean, StructuredValue, None - and
-// DateTime for an NGSI-LD DateTime ({ "@type": "DateTime", "@value": ... }). A GeoProperty is geo:json. Every
-// other attribute type keeps its NGSI-LD name (Relationship, LanguageProperty, ListProperty, ...).
+// DateTime, Date or Time for an NGSI-LD typed value ({ "@type": "DateTime", "@value": ... }, dateTimeUnwrap). A
+// GeoProperty is geo:json. A TemporalProperty is the time its value key holds: DateTime (dateTimeValue), Date
+// (dateValue) or Time (timeValue). Every other attribute type keeps its NGSI-LD name (Relationship,
+// LanguageProperty, ListProperty, ...).
 //
 static const char* v2TypeOf(const char* ldType, CorNode* valueP)
 {
   if (strcmp(ldType, "GeoProperty") == 0)
     return "geo:json";
+
+  if (strcmp(ldType, "TemporalProperty") == 0)
+  {
+    switch ((valueP != NULL) ? ldTermId(valueP) : -1)
+    {
+    case CorTermDateTimeValue:  return "DateTime";
+    case CorTermDateValue:      return "Date";
+    case CorTermTimeValue:      return "Time";
+    default:                    return ldType;
+    }
+  }
 
   if (strcmp(ldType, "Property") != 0)
     return ldType;
@@ -82,9 +98,10 @@ static const char* v2TypeOf(const char* ldType, CorNode* valueP)
 
 // -----------------------------------------------------------------------------
 //
-// dateTimeUnwrap - an NGSI-LD DateTime value { "@type": "DateTime", "@value": "..." } is the string, in NGSIv2
+// dateTimeUnwrap - an NGSI-LD DateTime, Date or Time value { "@type": "DateTime", "@value": "..." } is the string, in
+// NGSIv2, of the type of that name, in *v2TypeP
 //
-static CorNode* dateTimeUnwrap(CorNode* attrP, CorNode* valueP)
+static CorNode* dateTimeUnwrap(CorNode* attrP, CorNode* valueP, const char** v2TypeP)
 {
   if ((valueP == NULL) || (valueP->type != CorObject))
     return NULL;
@@ -92,8 +109,15 @@ static CorNode* dateTimeUnwrap(CorNode* attrP, CorNode* valueP)
   CorNode* atTypeP  = corTreeLookup(valueP, "@type");
   CorNode* atValueP = corTreeLookup(valueP, "@value");
 
-  if ((atTypeP == NULL) || (atValueP == NULL) || (atTypeP->type != CorString) || (strcmp(atTypeP->value.s, "DateTime") != 0))
+  if ((atTypeP == NULL) || (atValueP == NULL) || (atTypeP->type != CorString))
     return NULL;
+
+  const char* t = atTypeP->value.s;
+
+  if ((strcmp(t, "DateTime") != 0) && (strcmp(t, "Date") != 0) && (strcmp(t, "Time") != 0))
+    return NULL;
+
+  *v2TypeP = t;
 
   corTreeChildRemove(valueP, atValueP);
   ldNodeRename(atValueP, valueP->name);
@@ -198,14 +222,11 @@ static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, V2Projection* projP,
   }
 
   const char* ldType  = ((typeP != NULL) && (typeP->type == CorString)) ? typeP->value.s : "Property";
-  CorNode*    dtP     = (strcmp(ldType, "Property") == 0) ? dateTimeUnwrap(attrP, valueP) : NULL;
-  const char* v2Type;
+  const char* v2Type  = NULL;
+  CorNode*    dtP     = (strcmp(ldType, "Property") == 0) ? dateTimeUnwrap(attrP, valueP, &v2Type) : NULL;
 
   if (dtP != NULL)
-  {
     valueP = dtP;
-    v2Type = "DateTime";
-  }
   else
     v2Type = v2TypeOf(ldType, valueP);
 
