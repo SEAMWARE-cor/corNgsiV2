@@ -1,0 +1,110 @@
+//
+// FILE            v2Options.c
+//
+// AUTHOR          Ken Zangelin
+//
+// Copyright 2026 Seamware
+// SPDX-License-Identifier: Apache-2.0
+//
+#include <stdbool.h>                                    // bool
+#include <stddef.h>                                     // NULL
+#include <string.h>                                     // strcmp, strncmp, strchr, strlen
+
+#include "corRest/CorRestState.h"                       // corRest
+#include "corNgsild/corNgsild.h"                        // corNgsild
+#include "corNgsild/ldError.h"                          // ldError
+#include "corNgsild/LdFormat.h"                         // LdFormatSimplified
+#include "corNgsild/LdProblem.h"                        // LD_ERROR_BAD_REQUEST_DATA
+
+#include "v2Options.h"                                  // Own interface
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2OptionV - the NGSIv2 options of the read routes
+//
+// keyValues, values and unique are the three representations (NGSIv2 "Simplified Entity Representation"); count
+// asks for Fiware-Total-Count. NGSI-LD's options are not NGSIv2's: options never reaches NGSI-LD's parser.
+//
+static const char* v2OptionV[] = { "keyValues", "values", "unique", "count", NULL };
+
+
+
+// -----------------------------------------------------------------------------
+//
+// tokenIs - is the token at tokenP (up to a comma or the end) the option?
+//
+static bool tokenIs(const char* tokenP, const char* option)
+{
+  int len = strlen(option);
+
+  return (strncmp(tokenP, option, len) == 0) && ((tokenP[len] == 0) || (tokenP[len] == ','));
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2OptionsSet - the URL parameter options of an NGSIv2 route (from its parameter hook)
+//
+// An option NGSIv2 has not is a 400. keyValues is NGSI-LD's simplified format; values and unique are built from it
+// (v2Values.c) and the routines look them up with v2OptionIs.
+//
+void v2OptionsSet(const char* value)
+{
+  const char* tokenP = value;
+
+  while ((tokenP != NULL) && (*tokenP != 0))
+  {
+    int ix;
+
+    for (ix = 0; v2OptionV[ix] != NULL; ix++)
+    {
+      if (tokenIs(tokenP, v2OptionV[ix]))
+        break;
+    }
+
+    if (v2OptionV[ix] == NULL)
+    {
+      ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Invalid value for URI param /options/", "Invalid value for URI param /options/: %s", value);
+      return;
+    }
+
+    if (ix <= 2)  // keyValues, values, unique: each of them is a simplified entity
+      corNgsild.format = LdFormatSimplified;
+
+    tokenP = strchr(tokenP, ',');
+    if (tokenP != NULL)
+      ++tokenP;
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2OptionIs - is the option one of the request's options (?options=count,keyValues)?
+//
+bool v2OptionIs(const char* option)
+{
+  for (int ix = 0; ix < corRest.in.uriParamCount; ix++)
+  {
+    if (strcmp(corRest.in.uriParamV[ix].key, "options") != 0)
+      continue;
+
+    const char* tokenP = corRest.in.uriParamV[ix].value;
+
+    while ((tokenP != NULL) && (*tokenP != 0))
+    {
+      if (tokenIs(tokenP, option))
+        return true;
+
+      tokenP = strchr(tokenP, ',');
+      if (tokenP != NULL)
+        ++tokenP;
+    }
+  }
+
+  return false;
+}

@@ -154,7 +154,12 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 
 - Errors are `{ "error", "description" }`, with Orion's error names (`BadRequest`, `NotFound`, ...).
   This includes errors raised before the operation runs: an unknown URL parameter, a non-URI id.
-- `options=keyValues`, and `options=count` with the total in `Fiware-Total-Count`.
+- `options=keyValues`, `options=values` and `options=unique`, and `options=count` with the total in
+  `Fiware-Total-Count`. `values` gives the attributes in the order of `attrs`; one the entity has not is
+  `null` in its place, so each position is always the same attribute. `unique` leaves out, in a list, an
+  entity whose values array was already given, and in one entity a value already given.
+- `GET /v2/entities/{entityId}/attrs`, `/attrs/{attrName}` (404 `The entity does not have such an attribute`)
+  and `/attrs/{attrName}/value`, with its `text/plain`.
 - `id`, `idPattern` (a regular expression), `attrs`, `limit`, `offset`.
 - `q` and `mq`, with no `NGSILD-Features` header. `~=` is a regular expression match.
 - A query with no filter returns every entity (with `limit`).
@@ -162,5 +167,5 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 ## Not served yet
 
 Write operations (create, update, delete, batch); subscriptions and notifications (including custom
-notifications); registrations; `GET /v2/types`; `options=values` and `options=unique`; `orderBy`;
-the `metadata` URL parameter.
+notifications); registrations; `GET /v2/types`; `orderBy`; the builtin attributes (`dateCreated`, `dateModified`,
+`dateExpires`); the `metadata` URL parameter.

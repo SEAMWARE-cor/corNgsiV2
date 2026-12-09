@@ -21,6 +21,7 @@
 #include "corNgsild/LdProblem.h"                        // LD_ERROR_*
 
 #include "v2Headers.h"                                  // v2HeaderValue
+#include "v2Options.h"                                  // v2OptionsSet
 #include "v2Q.h"                                        // Own interface
 
 
@@ -105,6 +106,7 @@ bool v2FeaturesCheck(void)
 // q is NGSI-LD's q only when the request asks for it (NGSILD-Features: q). Otherwise it is NGSIv2's Simple Query
 // Language, which NGSI-LD's parser must not see: q and mq are kept as sent, and v2QSet translates them in the
 // routine. georel and geometry are NGSIv2's with coords, NGSI-LD's with coordinates: kept as sent too, for v2GeoSet.
+// options is NGSIv2's (v2Options.c).
 // Every other parameter means the same in both APIs and goes to the broker's hook.
 //
 void v2ParamHook(const char* name, const char* value)
@@ -117,6 +119,8 @@ void v2ParamHook(const char* name, const char* value)
     corNgsild.georel = (char*) value;
   else if (strcmp(name, "geometry") == 0)    // the same
     corNgsild.geometry = (char*) value;
+  else if (strcmp(name, "options") == 0)     // NGSIv2's: keyValues, values, unique, count
+    v2OptionsSet(value);
   else
     ldParamHook(name, value);
 }

@@ -1,0 +1,458 @@
+#
+# FILE            v2_read_routes.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# The rest of NGSIv2's reads of entities:
+#
+#   options=values         an entity as the array of its attribute values, in the order of attrs (one missing: null)
+#   options=unique         values, each one once: in a list, an entity whose values were already given is left out;
+#                          in one entity, a value already given is left out
+#   /attrs                 an entity without id and type
+#   /attrs/{attrName}      one attribute; an entity without it: 404 "The entity does not have such an attribute"
+#   /attrs/{name}/value    the value: an object or array as JSON or text/plain, a string, number, boolean or null as
+#                          text/plain only (406 otherwise); the first media type of Accept that fits, */* is JSON
+#   options, unknown       400 BadRequest
+#
+--NAME--
+ngsiv2 - options values and unique, /attrs, /attrs/{attrName}, /attrs/{attrName}/value
+
+--TAGS--
+ngsiv2 retrieve options
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. Four entities created through NGSI-LD"
+echo "========================================="
+ldCreate '{
+  "id": "urn:ngsi-ld:Room:R1",
+  "type": "Room",
+  "temperature": { "type": "Property", "value": 23.5, "valueType": "Number", "unitCode": "CEL", "accuracy": { "type": "Property", "value": 0.5 } },
+  "name":        { "type": "Property", "value": "Room one" },
+  "address":     { "type": "Property", "value": { "street": "Main 1", "city": "Madrid" } },
+  "tags":        { "type": "Property", "value": [ "a", "b" ] },
+  "isIn":        { "type": "Relationship", "object": "urn:ngsi-ld:Building:B1" }
+}'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "temperature": { "type": "Property", "value": 23.5 }, "name": { "type": "Property", "value": "Room two" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R3", "type": "Room", "temperature": { "type": "Property", "value": 21 }, "name": { "type": "Property", "value": "Room one" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R4", "type": "Room", "a": { "type": "Property", "value": 1 }, "b": { "type": "Property", "value": 1 }, "c": { "type": "Property", "value": 2 } }'
+echo
+echo
+
+
+echo "02. GET /v2/entities?type=Room&attrs=temperature,name&options=values - one array per entity, in the order of attrs"
+echo "==================================================================================================================="
+v2Get 'entities?type=Room&attrs=temperature,name&options=values'
+echo
+echo
+
+
+echo "03. GET /v2/entities?type=Room&attrs=name&options=unique - R3's [\"Room one\"] is R1's: left out"
+echo "==============================================================================================="
+v2Get 'entities?type=Room&attrs=name&options=unique'
+echo
+echo
+
+
+echo "04. GET /v2/entities?id=urn:ngsi-ld:Room:R2&attrs=name,tags,temperature&options=values - tags missing: null"
+echo "=========================================================================================================="
+v2Get 'entities?id=urn:ngsi-ld:Room:R2&attrs=name,tags,temperature&options=values'
+echo
+echo
+
+
+echo "05. GET /v2/entities/urn:ngsi-ld:Room:R1?attrs=isIn,name,temperature,address&options=values"
+echo "=========================================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1?attrs=isIn,name,temperature,address&options=values'
+echo
+echo
+
+
+echo "06. GET /v2/entities/urn:ngsi-ld:Room:R4?attrs=a,b,c&options=unique - b is a's 1: left out"
+echo "==========================================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R4?attrs=a,b,c&options=unique'
+echo
+echo
+
+
+echo "07. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs - the entity without id and type"
+echo "==============================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs'
+echo
+echo
+
+
+echo "08. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs?attrs=name,isIn&options=keyValues"
+echo "================================================================================"
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs?attrs=name,isIn&options=keyValues'
+echo
+echo
+
+
+echo "09. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs?attrs=name,temperature&options=values"
+echo "===================================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs?attrs=name,temperature&options=values'
+echo
+echo
+
+
+echo "10. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/temperature - the attribute, its metadata"
+echo "========================================================================================"
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs/temperature'
+echo
+echo
+
+
+echo "11. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/humidity - the entity has no such attribute: 404"
+echo "==============================================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs/humidity'
+echo
+echo
+
+
+echo "12. GET /v2/entities/urn:ngsi-ld:Room:R9/attrs/temperature - no such entity: 404"
+echo "================================================================================"
+v2Get 'entities/urn:ngsi-ld:Room:R9/attrs/temperature'
+echo
+echo
+
+
+echo "13. GET .../attrs/temperature/value, Accept: text/plain - a number, as text"
+echo "==========================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs/temperature/value' 'Accept: text/plain'
+echo
+echo
+
+
+echo "14. GET .../attrs/name/value, no Accept (*/*) - a string, as text, in quotes"
+echo "============================================================================"
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs/name/value'
+echo
+echo
+
+
+echo "15. GET .../attrs/name/value, Accept: application/json - a string is text/plain only: 406"
+echo "========================================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs/name/value' 'Accept: application/json'
+echo
+echo
+
+
+echo "16. GET .../attrs/address/value, Accept: application/json - an object, as JSON"
+echo "=============================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs/address/value' 'Accept: application/json'
+echo
+echo
+
+
+echo "17. GET .../attrs/tags/value, Accept: text/plain, application/json - an array, the first that fits: text/plain"
+echo "=============================================================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs/tags/value' 'Accept: text/plain, application/json'
+echo
+echo
+
+
+echo "18. GET .../attrs/address/value, Accept: application/xml - neither JSON nor text: 406"
+echo "====================================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs/address/value' 'Accept: application/xml'
+echo
+echo
+
+
+echo "19. GET .../attrs/isIn/value, Accept: text/* - a Relationship's object, as text"
+echo "==============================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs/isIn/value' 'Accept: text/*'
+echo
+echo
+
+
+echo "20. GET /v2/entities?options=sysAttrs - not an NGSIv2 option: 400"
+echo "================================================================="
+v2Get 'entities?options=sysAttrs'
+echo
+echo
+
+
+echo "21. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/name?options=keyValues - no options on this route: 400"
+echo "====================================================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs/name?options=keyValues'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. Four entities created through NGSI-LD
+=========================================
+201
+201
+201
+201
+
+
+02. GET /v2/entities?type=Room&attrs=temperature,name&options=values - one array per entity, in the order of attrs
+===================================================================================================================
+200
+Content-Type: application/json
+[
+  [
+    23.5,
+    "Room one"
+  ],
+  [
+    23.5,
+    "Room two"
+  ],
+  [
+    21,
+    "Room one"
+  ]
+]
+
+
+03. GET /v2/entities?type=Room&attrs=name&options=unique - R3's ["Room one"] is R1's: left out
+===============================================================================================
+200
+Content-Type: application/json
+[
+  [
+    "Room one"
+  ],
+  [
+    "Room two"
+  ]
+]
+
+
+04. GET /v2/entities?id=urn:ngsi-ld:Room:R2&attrs=name,tags,temperature&options=values - tags missing: null
+==========================================================================================================
+200
+Content-Type: application/json
+[
+  [
+    "Room two",
+    null,
+    23.5
+  ]
+]
+
+
+05. GET /v2/entities/urn:ngsi-ld:Room:R1?attrs=isIn,name,temperature,address&options=values
+==========================================================================================
+200
+Content-Type: application/json
+[
+  "urn:ngsi-ld:Building:B1",
+  "Room one",
+  23.5,
+  {
+    "city": "Madrid",
+    "street": "Main 1"
+  }
+]
+
+
+06. GET /v2/entities/urn:ngsi-ld:Room:R4?attrs=a,b,c&options=unique - b is a's 1: left out
+===========================================================================================
+200
+Content-Type: application/json
+[
+  1,
+  2
+]
+
+
+07. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs - the entity without id and type
+===============================================================================
+200
+Content-Type: application/json
+{
+  "address": {
+    "metadata": {},
+    "type": "StructuredValue",
+    "value": {
+      "city": "Madrid",
+      "street": "Main 1"
+    }
+  },
+  "isIn": {
+    "metadata": {},
+    "type": "Relationship",
+    "value": "urn:ngsi-ld:Building:B1"
+  },
+  "name": {
+    "metadata": {},
+    "type": "Text",
+    "value": "Room one"
+  },
+  "tags": {
+    "metadata": {},
+    "type": "StructuredValue",
+    "value": [
+      "a",
+      "b"
+    ]
+  },
+  "temperature": {
+    "metadata": {
+      "accuracy": {
+        "type": "Number",
+        "value": 0.5
+      },
+      "unitCode": {
+        "type": "Text",
+        "value": "CEL"
+      }
+    },
+    "type": "Number",
+    "value": 23.5
+  }
+}
+
+
+08. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs?attrs=name,isIn&options=keyValues
+================================================================================
+200
+Content-Type: application/json
+{
+  "isIn": "urn:ngsi-ld:Building:B1",
+  "name": "Room one"
+}
+
+
+09. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs?attrs=name,temperature&options=values
+====================================================================================
+200
+Content-Type: application/json
+[
+  "Room one",
+  23.5
+]
+
+
+10. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/temperature - the attribute, its metadata
+========================================================================================
+200
+Content-Type: application/json
+{
+  "metadata": {
+    "accuracy": {
+      "type": "Number",
+      "value": 0.5
+    },
+    "unitCode": {
+      "type": "Text",
+      "value": "CEL"
+    }
+  },
+  "type": "Number",
+  "value": 23.5
+}
+
+
+11. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/humidity - the entity has no such attribute: 404
+===============================================================================================
+404
+Content-Type: application/json
+{
+  "description": "The entity does not have such an attribute",
+  "error": "NotFound"
+}
+
+
+12. GET /v2/entities/urn:ngsi-ld:Room:R9/attrs/temperature - no such entity: 404
+================================================================================
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:R9' not found",
+  "error": "NotFound"
+}
+
+
+13. GET .../attrs/temperature/value, Accept: text/plain - a number, as text
+===========================================================================
+200
+Content-Type: text/plain
+23.5
+
+
+14. GET .../attrs/name/value, no Accept (*/*) - a string, as text, in quotes
+============================================================================
+200
+Content-Type: text/plain
+"Room one"
+
+
+15. GET .../attrs/name/value, Accept: application/json - a string is text/plain only: 406
+=========================================================================================
+406
+Content-Type: application/json
+{
+  "description": "accepted MIME types: text/plain",
+  "error": "NotAcceptable"
+}
+
+
+16. GET .../attrs/address/value, Accept: application/json - an object, as JSON
+==============================================================================
+200
+Content-Type: application/json
+{
+  "city": "Madrid",
+  "street": "Main 1"
+}
+
+
+17. GET .../attrs/tags/value, Accept: text/plain, application/json - an array, the first that fits: text/plain
+==============================================================================================================
+200
+Content-Type: text/plain
+[
+  "a",
+  "b"
+]
+
+
+18. GET .../attrs/address/value, Accept: application/xml - neither JSON nor text: 406
+=====================================================================================
+406
+Content-Type: application/json
+{
+  "description": "accepted MIME types: application/json, text/plain",
+  "error": "NotAcceptable"
+}
+
+
+19. GET .../attrs/isIn/value, Accept: text/* - a Relationship's object, as text
+===============================================================================
+200
+Content-Type: text/plain
+"urn:ngsi-ld:Building:B1"
+
+
+20. GET /v2/entities?options=sysAttrs - not an NGSIv2 option: 400
+=================================================================
+400
+Content-Type: application/json
+{
+  "description": "Invalid value for URI param /options/: sysAttrs",
+  "error": "BadRequest"
+}
+
+
+21. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/name?options=keyValues - no options on this route: 400
+=====================================================================================================
+400
+Content-Type: application/json
+{
+  "description": "Unknown/unsupported URL parameter: options",
+  "error": "BadRequest"
+}
+
+

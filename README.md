@@ -10,10 +10,16 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 
 | Route | NGSIv2 parameters |
 |---|---|
-| `GET /v2/entities` | `id`, `type`, `idPattern`, `attrs`, `q`, `mq`, `georel`, `geometry`, `coords`, `coordinates`, `geoproperty`, `scopeQ`, `limit`, `offset`, `options` (`keyValues`, `count`) |
-| `GET /v2/entities/{entityId}` | `type`, `attrs`, `scopeQ`, `options` (`keyValues`) |
+| `GET /v2/entities` | `id`, `type`, `idPattern`, `attrs`, `q`, `mq`, `georel`, `geometry`, `coords`, `coordinates`, `geoproperty`, `scopeQ`, `limit`, `offset`, `options` (`keyValues`, `values`, `unique`, `count`) |
+| `GET /v2/entities/{entityId}` | `type`, `attrs`, `scopeQ`, `options` (`keyValues`, `values`, `unique`) |
+| `GET /v2/entities/{entityId}/attrs` | `type`, `attrs`, `scopeQ`, `options` (`keyValues`, `values`, `unique`) |
+| `GET /v2/entities/{entityId}/attrs/{attrName}` | `type`, `scopeQ` |
+| `GET /v2/entities/{entityId}/attrs/{attrName}/value` | `type`, `scopeQ` |
 
-Request headers on both routes: `Fiware-Service`, `Fiware-ServicePath` and `NGSILD-Features` (below).
+Request headers on every route: `Fiware-Service`, `Fiware-ServicePath` and `NGSILD-Features` (below).
+The attribute value route answers `text/plain` too, as NGSIv2 has it: an object or array as JSON or
+`text/plain`, whichever the `Accept` header names first (`*/*` is JSON); a string, number, boolean or
+null as `text/plain` only (a string in quotes), else 406.
 
 Each route runs the broker's NGSI-LD operation (Query Entities, Retrieve Entity) on the broker's
 own entities and answers in NGSIv2 form.

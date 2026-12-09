@@ -16,7 +16,7 @@
 #include "corTree/corTreeChildReplace.h"                // corTreeChildReplace
 #include "corTree/corTreeLookup.h"                      // corTreeLookup
 #include "corNgsild/CorTerm.h"                          // CorTerm*
-#include "corNgsild/ldTermId.h"                         // ldTermId
+#include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
 
 #include "v2EntityFromLd.h"                             // Own interface
 
@@ -95,7 +95,7 @@ static CorNode* dateTimeUnwrap(CorNode* attrP, CorNode* valueP)
     return NULL;
 
   corTreeChildRemove(valueP, atValueP);
-  atValueP->name = valueP->name;
+  ldNodeRename(atValueP, valueP->name);
   corTreeChildReplace(attrP, valueP, atValueP);
 
   return atValueP;
@@ -111,7 +111,7 @@ static CorNode* metadataItem(CorAlloc* allocP, const char* name, const char* typ
 {
   CorNode* itemP = corTreeObject(allocP, name);
 
-  valueP->name = (char*) "value";
+  ldNodeRename(valueP, (char*) "value");
   corTreeChildAdd(itemP, corTreeString(allocP, "type", type));
   corTreeChildAdd(itemP, valueP);
 
@@ -214,7 +214,7 @@ static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, CorAlloc* allocP)
     corTreeChildAdd(attrP, valueP);
   }
   else
-    valueP->name = (char*) "value";
+    ldNodeRename(valueP, (char*) "value");
 
   if (isMetadata == false)
     corTreeChildAdd(attrP, metadataP);
@@ -303,7 +303,7 @@ void v2EntityFromLd(CorNode* entityP, bool keyValues, CorAlloc* allocP)
       }
 
       corTreeChildRemove(memberP, attrP);
-      attrP->name = memberP->name;
+      ldNodeRename(attrP, memberP->name);
       corTreeChildReplace(entityP, memberP, attrP);
     }
 
@@ -312,7 +312,7 @@ void v2EntityFromLd(CorNode* entityP, bool keyValues, CorAlloc* allocP)
     if (keyValues)
     {
       corTreeChildRemove(attrP, valueP);
-      valueP->name = attrP->name;
+      ldNodeRename(valueP, attrP->name);
       corTreeChildReplace(entityP, attrP, valueP);
     }
 
