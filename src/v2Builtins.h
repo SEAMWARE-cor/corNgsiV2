@@ -1,0 +1,70 @@
+#ifndef V2_BUILTINS_H_
+#define V2_BUILTINS_H_
+
+//
+// FILE            v2Builtins.h
+//
+// AUTHOR          Ken Zangelin
+//
+// Copyright 2026 Seamware
+// SPDX-License-Identifier: Apache-2.0
+//
+#include <stdbool.h>                                    // bool
+
+#include "corAlloc/CorAlloc.h"                          // CorAlloc
+
+
+
+// -----------------------------------------------------------------------------
+//
+// V2Projection - what an NGSIv2 read shows of an entity, beyond its attributes: from the URL parameters attrs and
+// metadata
+//
+// NGSIv2's builtin attributes (dateCreated, dateModified, dateExpires) and builtin metadata (dateCreated,
+// dateModified) are shown only when asked for by name. Without the parameter metadata, or with '*' in it, every
+// metadata of the attribute is shown (mdAll); else only those of mdV.
+//
+typedef struct V2Projection
+{
+  bool   dateCreated;      // the builtin attributes: the entity's createdAt, modifiedAt, expiresAt
+  bool   dateModified;
+  bool   dateExpires;
+  bool   mdDateCreated;    // the builtin metadata: the attribute's createdAt, modifiedAt
+  bool   mdDateModified;
+  bool   mdAll;            // every metadata of an attribute (no metadata parameter, or '*' in it)
+  char** mdV;              // else these, each name as sent and expanded with the request's @context; NULL-terminated
+} V2Projection;
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2AttrsHook - NGSIv2's attrs (from the param hook): a projection, NGSI-LD's pick
+//
+extern void v2AttrsHook(const char* value);
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2MetadataHook - NGSIv2's metadata (from the param hook): a builtin metadata needs the broker's sysAttrs
+//
+extern void v2MetadataHook(const char* value);
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2ProjectionGet - the request's V2Projection
+//
+extern void v2ProjectionGet(V2Projection* projP, CorAlloc* allocP);
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2AttrsList - the attributes of attrs, in its order, as an entity's member names are when v2Values.c reads them
+//
+extern char** v2AttrsList(CorAlloc* allocP);
+
+#endif  // V2_BUILTINS_H_

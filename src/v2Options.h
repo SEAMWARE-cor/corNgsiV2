@@ -14,6 +14,14 @@
 
 
 extern void v2OptionsSet(const char* value);
-extern bool v2OptionIs(const char* option);
+extern bool v2ParamListHas(const char* param, const char* token);
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2OptionIs - is the option one of the request's options (?options=count,keyValues)?
+//
+#define v2OptionIs(option)  v2ParamListHas("options", option)
 
 #endif  // V2_OPTIONS_H_

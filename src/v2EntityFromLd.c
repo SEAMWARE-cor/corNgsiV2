@@ -18,6 +18,7 @@
 #include "corNgsild/CorTerm.h"                          // CorTerm*
 #include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
 
+#include "v2Builtins.h"                                 // V2Projection
 #include "v2EntityFromLd.h"                             // Own interface
 
 
@@ -122,6 +123,53 @@ static CorNode* metadataItem(CorAlloc* allocP, const char* name, const char* typ
 
 // -----------------------------------------------------------------------------
 //
+// metadataAsked - is the metadata (a sub-attribute, observedAt, unitCode) one the request shows?
+//
+static bool metadataAsked(V2Projection* projP, const char* name)
+{
+  if (projP->mdAll == true)
+    return true;
+
+  for (int ix = 0; projP->mdV[ix] != NULL; ix++)
+  {
+    if (strcmp(projP->mdV[ix], name) == 0)
+      return true;
+  }
+
+  return false;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// builtinAttr - an NGSIv2 builtin attribute (DateTime) named 'name', from an entity member (createdAt, ...) already
+// out of the entity; NULL: not asked for
+//
+// keyValues: the attribute is its value.
+//
+static CorNode* builtinAttr(CorNode* memberP, bool asked, const char* name, bool keyValues, CorAlloc* allocP)
+{
+  if (asked == false)
+    return NULL;
+
+  if (keyValues)
+  {
+    ldNodeRename(memberP, (char*) name);
+    return memberP;
+  }
+
+  CorNode* attrP = metadataItem(allocP, name, "DateTime", memberP);
+
+  corTreeChildAdd(attrP, corTreeObject(allocP, "metadata"));
+
+  return attrP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // attrFromLd - one NGSI-LD attribute (an object) made an NGSIv2 attribute (isMetadata: an NGSIv2 metadata), in
 // place: { "type", "value", "metadata" }
 //
@@ -131,9 +179,12 @@ static CorNode* metadataItem(CorAlloc* allocP, const char* name, const char* typ
 // - metadata:  the sub-attributes, each made an NGSIv2 metadata the same way, and observedAt (DateTime) and
 //              unitCode (Text), which NGSIv2 has no place for but metadata. A metadata has no metadata.
 //
+// The metadata are those projP asks for: the builtin ones (dateCreated, dateModified: the attribute's createdAt and
+// modifiedAt) by name only, the others all (mdAll) or by name.
+//
 // Returns the node that stands for the attribute in keyValues - its value.
 //
-static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, CorAlloc* allocP)
+static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, V2Projection* projP, CorAlloc* allocP)
 {
   CorNode* typeP      = NULL;
   CorNode* valueP     = NULL;
@@ -183,14 +234,21 @@ static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, CorAlloc* allocP)
 
     if (isMetadata == false)
     {
-      if (termId == CorTermObservedAt)
-        corTreeChildAdd(metadataP, metadataItem(allocP, memberP->name, "DateTime", memberP));
-      else if (termId == CorTermUnitCode)
-        corTreeChildAdd(metadataP, metadataItem(allocP, memberP->name, "Text", memberP));
-      else if ((memberP->type == CorObject) && (termId != CorTermValueType))
+      if ((termId == CorTermCreatedAt) && (projP->mdDateCreated == true))
+        corTreeChildAdd(metadataP, metadataItem(allocP, "dateCreated", "DateTime", memberP));
+      else if ((termId == CorTermModifiedAt) && (projP->mdDateModified == true))
+        corTreeChildAdd(metadataP, metadataItem(allocP, "dateModified", "DateTime", memberP));
+      else if (metadataAsked(projP, memberP->name) == true)
       {
-        attrFromLd(memberP, true, allocP);
-        corTreeChildAdd(metadataP, memberP);
+        if (termId == CorTermObservedAt)
+          corTreeChildAdd(metadataP, metadataItem(allocP, memberP->name, "DateTime", memberP));
+        else if (termId == CorTermUnitCode)
+          corTreeChildAdd(metadataP, metadataItem(allocP, memberP->name, "Text", memberP));
+        else if ((memberP->type == CorObject) && (termId != CorTermValueType))
+        {
+          attrFromLd(memberP, true, projP, allocP);
+          corTreeChildAdd(metadataP, memberP);
+        }
       }
     }
 
@@ -246,12 +304,13 @@ static CorNode* instancePick(CorNode* arrayP)
 //
 // v2EntityFromLd -
 //
-void v2EntityFromLd(CorNode* entityP, bool keyValues, CorAlloc* allocP)
+void v2EntityFromLd(CorNode* entityP, bool keyValues, V2Projection* projP, CorAlloc* allocP)
 {
   if ((entityP == NULL) || (entityP->type != CorObject))
     return;
 
-  CorNode* memberP = entityP->value.head;
+  CorNode* builtinV[3] = { NULL, NULL, NULL };   // dateCreated, dateModified, dateExpires: after the attributes
+  CorNode* memberP     = entityP->value.head;
 
   while (memberP != NULL)
   {
@@ -280,7 +339,25 @@ void v2EntityFromLd(CorNode* entityP, bool keyValues, CorAlloc* allocP)
     }
 
     //
-    // Not an attribute: scope (Fiware-ServicePath is to come), @context, expiresAt, ...
+    // The builtin attributes: the entity's createdAt, modifiedAt and expiresAt, when attrs names them
+    //
+    if ((termId == CorTermCreatedAt) || (termId == CorTermModifiedAt) || (termId == CorTermExpiresAt))
+    {
+      corTreeChildRemove(entityP, memberP);
+
+      if (termId == CorTermCreatedAt)
+        builtinV[0] = builtinAttr(memberP, projP->dateCreated, "dateCreated", keyValues, allocP);
+      else if (termId == CorTermModifiedAt)
+        builtinV[1] = builtinAttr(memberP, projP->dateModified, "dateModified", keyValues, allocP);
+      else
+        builtinV[2] = builtinAttr(memberP, projP->dateExpires, "dateExpires", keyValues, allocP);
+
+      memberP = nextP;
+      continue;
+    }
+
+    //
+    // Not an attribute: scope (Fiware-ServicePath is to come), @context, ...
     //
     if ((memberP->name[0] == '@') || (termId == CorTermScope) || ((memberP->type != CorObject) && (memberP->type != CorArray)))
     {
@@ -307,7 +384,7 @@ void v2EntityFromLd(CorNode* entityP, bool keyValues, CorAlloc* allocP)
       corTreeChildReplace(entityP, memberP, attrP);
     }
 
-    CorNode* valueP = attrFromLd(attrP, false, allocP);
+    CorNode* valueP = attrFromLd(attrP, false, projP, allocP);
 
     if (keyValues)
     {
@@ -317,5 +394,11 @@ void v2EntityFromLd(CorNode* entityP, bool keyValues, CorAlloc* allocP)
     }
 
     memberP = nextP;
+  }
+
+  for (int ix = 0; ix < 3; ix++)
+  {
+    if (builtinV[ix] != NULL)
+      corTreeChildAdd(entityP, builtinV[ix]);
   }
 }

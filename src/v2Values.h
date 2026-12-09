@@ -16,7 +16,7 @@
 
 
 
-extern CorNode* v2ValuesOf(CorNode* entityP, bool unique, CorAlloc* allocP);
-extern void     v2ValuesRows(CorNode* arrayP, bool unique, CorAlloc* allocP);
+extern CorNode* v2ValuesOf(CorNode* entityP, char** attrsV, bool unique, CorAlloc* allocP);
+extern void     v2ValuesRows(CorNode* arrayP, char** attrsV, bool unique, CorAlloc* allocP);
 
 #endif  // V2_VALUES_H_

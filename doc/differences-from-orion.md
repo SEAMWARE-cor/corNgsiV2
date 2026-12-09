@@ -86,6 +86,9 @@ the entity - the broker's `geoproperty=*` ([coraine's geo-queries](https://githu
 it matches when one of them does, as Orion's matches on the entity's one geo attribute, whatever its name. An
 NGSI-LD geo-query (`coordinates`) without `geoproperty` is on `location`, as NGSI-LD has it.
 
+`orderBy=geo:distance` orders by the distance to the geo-query's GeoProperty the same way: the one `geoproperty`
+names, or, without it, the entity's nearest.
+
 ### Geographical queries: NGSIv2's and NGSI-LD's
 
 An NGSIv2 geo-query (`georel`, `geometry`, `coords`) is translated to NGSI-LD's. NGSI-LD's (`georel`,
@@ -106,7 +109,8 @@ Entities are stored in NGSI-LD's form, GeoJSON (longitude first), which is what 
 With the broker's `--distributed`, the NGSIv2 routes are distributed as NGSI-LD's are. A query or a retrieve is
 also sent to the Context Sources registered for it, and the answer merges their entities. The registrations are
 NGSI-LD's (`/ngsi-ld/v1/csourceRegistrations`), made on a tenant to serve that `Fiware-Service`. An NGSIv2 `q` is
-forwarded as the NGSI-LD `q` it was translated to.
+forwarded as the NGSI-LD `q` it was translated to. A query with `orderBy` is answered from the broker's own
+entities, as NGSI-LD orders only those (TS 104 175 § 10.4.3.4), unless the broker runs with `--orderDistributed`.
 
 Orion's own documentation lists these limits on its NGSIv2 registrations and forwarding, as of 2026-12-08 (Orion's
 `doc/manuals/orion-api.md` and `doc/manuals/user/context_providers.md`). None of them applies to coraine's:
@@ -160,12 +164,21 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
   entity whose values array was already given, and in one entity a value already given.
 - `GET /v2/entities/{entityId}/attrs`, `/attrs/{attrName}` (404 `The entity does not have such an attribute`)
   and `/attrs/{attrName}/value`, with its `text/plain`.
-- `id`, `idPattern` (a regular expression), `attrs`, `limit`, `offset`.
-- `q` and `mq`, with no `NGSILD-Features` header. `~=` is a regular expression match.
+- `id`, `idPattern` (a regular expression), `limit`, `offset`.
+- `attrs` chooses the attributes shown, and only that: an entity with none of them is shown with its id and type.
+  `*` is every attribute.
+- `metadata` chooses the metadata shown, by name, `*` for all.
+- The builtin attributes `dateCreated`, `dateModified`, `dateExpires` (the entity's `createdAt`, `modifiedAt`,
+  `expiresAt`) and builtin metadata `dateCreated`, `dateModified` (the attribute's): shown only when `attrs` or
+  `metadata` names them, usable in `q`, `mq` and `orderBy`.
+- `orderBy`: `temperature,!speed`, with `id`, `type`, the builtin attributes, and `geo:distance` after a
+  `georel=near` geo-query.
+- `q` and `mq`, with no `NGSILD-Features` header. `~=` is a regular expression match. A builtin attribute or
+  metadata compares with a date (`dateModified>2026-12-09T10:00:00Z`).
 - A query with no filter returns every entity (with `limit`).
 
 ## Not served yet
 
 Write operations (create, update, delete, batch); subscriptions and notifications (including custom
-notifications); registrations; `GET /v2/types`; `orderBy`; the builtin attributes (`dateCreated`, `dateModified`,
-`dateExpires`); the `metadata` URL parameter.
+notifications); registrations; `GET /v2/types`; the builtin metadata of notifications (`previousValue`,
+`actionType`).

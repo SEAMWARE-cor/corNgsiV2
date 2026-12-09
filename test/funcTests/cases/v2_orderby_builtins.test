@@ -1,0 +1,502 @@
+#
+# FILE            v2_orderby_builtins.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# NGSIv2's orderBy, builtin attributes and metadata, and attrs as a projection:
+#
+#   attrs                  a projection only (NGSI-LD's pick): an entity without the attributes is given, id and type
+#   builtin attributes     dateCreated, dateModified, dateExpires - the entity's createdAt, modifiedAt, expiresAt -
+#                          shown only when attrs names them; '*' beside them is every attribute
+#   metadata               the metadata shown: by name, '*' for all; builtin dateCreated/dateModified (the
+#                          attribute's createdAt, modifiedAt) only by name
+#   q, mq                  a builtin attribute (q) or metadata (mq) by its NGSIv2 name; compared with a time (a
+#                          builtin, observedAt) a value YYYY-MM-DD... is a date, with anything else a string
+#   orderBy                a,!b - ascending, '!' descending; id, type, a builtin attribute; geo:distance from the
+#                          reference point of georel=near, on any GeoProperty unless geoproperty names one;
+#                          geo:distance without near and an empty field are 400
+#
+--NAME--
+ngsiv2 - orderBy, builtin attributes and metadata, attrs as a projection
+
+--TAGS--
+ngsiv2 query orderBy
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. Four entities created through NGSI-LD, one by one"
+echo "====================================================="
+ldCreate '{
+  "id": "urn:ngsi-ld:Shop:S1",
+  "type": "Shop",
+  "visitors": { "type": "Property", "value": 30, "observedAt": "2026-01-01T10:00:00Z", "source": { "type": "Property", "value": "door" } },
+  "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [ 3, 0 ] } }
+}'
+ldCreate '{ "id": "urn:ngsi-ld:Shop:S2", "type": "Shop", "visitors": { "type": "Property", "value": 10 }, "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [ 1, 0 ] } } }'
+ldCreate '{ "id": "urn:ngsi-ld:Shop:S3", "type": "Shop", "visitors": { "type": "Property", "value": 30 }, "entrance": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [ 2, 0 ] } } }'
+ldCreate '{ "id": "urn:ngsi-ld:Shop:S4", "type": "Shop", "expiresAt": "2030-01-01T00:00:00Z", "name": { "type": "Property", "value": "Pop-up" }, "opened": { "type": "Property", "value": "2026-12-01" } }'
+echo
+echo
+
+
+echo "02. GET /v2/entities?type=Shop&attrs=visitors&options=keyValues - S4, without visitors, is given too"
+echo "===================================================================================================="
+v2Get 'entities?type=Shop&attrs=visitors&options=keyValues'
+echo
+echo
+
+
+echo "03. GET /v2/entities?type=Shop&orderBy=!visitors,id&attrs=visitors&options=keyValues - S4 (no visitors) last"
+echo "============================================================================================================"
+v2Get 'entities?type=Shop&orderBy=!visitors,id&attrs=visitors&options=keyValues'
+echo
+echo
+
+
+echo "04. GET /v2/entities?type=Shop&orderBy=visitors,!id&options=keyValues&attrs=visitors - the tie S3, S1: id descending"
+echo "===================================================================================================================="
+v2Get 'entities?type=Shop&orderBy=visitors,!id&options=keyValues&attrs=visitors'
+echo
+echo
+
+
+echo "05. GET /v2/entities?type=Shop&orderBy=!dateCreated&attrs=dateCreated&options=keyValues - newest first"
+echo "======================================================================================================"
+v2Get 'entities?type=Shop&orderBy=!dateCreated&attrs=dateCreated&options=keyValues'
+echo
+echo
+
+
+echo "06. GET /v2/entities?type=Shop&orderBy=!dateExpires,id&attrs=dateExpires,name&options=keyValues"
+echo "==============================================================================================="
+v2Get 'entities?type=Shop&orderBy=!dateExpires,id&attrs=dateExpires,name&options=keyValues'
+echo
+echo
+
+
+echo "07. GET /v2/entities/urn:ngsi-ld:Shop:S1?attrs=dateModified,* - every attribute and the builtin dateModified"
+echo "============================================================================================================"
+v2Get 'entities/urn:ngsi-ld:Shop:S1?attrs=dateModified,*'
+echo
+echo
+
+
+echo "08. GET /v2/entities/urn:ngsi-ld:Shop:S1?attrs=visitors&metadata=source,dateCreated - observedAt not asked for"
+echo "=============================================================================================================="
+v2Get 'entities/urn:ngsi-ld:Shop:S1?attrs=visitors&metadata=source,dateCreated'
+echo
+echo
+
+
+echo "09. GET /v2/entities/urn:ngsi-ld:Shop:S1/attrs/visitors?metadata=* - every metadata, no builtin"
+echo "==============================================================================================="
+v2Get 'entities/urn:ngsi-ld:Shop:S1/attrs/visitors?metadata=*'
+echo
+echo
+
+
+echo "10. GET /v2/entities?type=Shop&q=dateCreated>2000-01-01;dateExpires<2031-01-01T00:00:00Z&attrs=name&options=keyValues"
+echo "======================================================================================================================"
+v2Get 'entities?type=Shop&q=dateCreated>2000-01-01;dateExpires<2031-01-01T00:00:00Z&attrs=name&options=keyValues'
+echo
+echo
+
+
+echo "10b. GET /v2/entities?type=Shop&q=opened==2026-12-01&attrs=opened&options=keyValues - a Text value: a string compare"
+echo "===================================================================================================================="
+v2Get 'entities?type=Shop&q=opened==2026-12-01&attrs=opened&options=keyValues'
+echo
+echo
+
+
+echo "10c. GET /v2/entities?type=Shop&mq=visitors.observedAt>2025-12-31&attrs=x&options=keyValues - observedAt: a time"
+echo "================================================================================================================"
+v2Get 'entities?type=Shop&mq=visitors.observedAt>2025-12-31&attrs=x&options=keyValues'
+echo
+echo
+
+
+echo "11. GET /v2/entities?type=Shop&mq=visitors.dateModified>2000-01-01&orderBy=id&attrs=x&options=keyValues"
+echo "======================================================================================================"
+v2Get 'entities?type=Shop&mq=visitors.dateModified>2000-01-01&orderBy=id&attrs=x&options=keyValues'
+echo
+echo
+
+
+echo "12. GET /v2/entities?type=Shop&georel=near;maxDistance:1000000&geometry=point&coords=0,0&orderBy=geo:distance - any GeoProperty"
+echo "================================================================================================================================"
+v2Get 'entities?type=Shop&georel=near;maxDistance:1000000&geometry=point&coords=0,0&orderBy=geo:distance&attrs=x&options=keyValues'
+echo
+echo
+
+
+echo "13. The same, !geo:distance and geoproperty=location"
+echo "===================================================="
+v2Get 'entities?type=Shop&georel=near;maxDistance:1000000&geometry=point&coords=0,0&geoproperty=location&orderBy=!geo:distance&attrs=x&options=keyValues'
+echo
+echo
+
+
+echo "14. GET /v2/entities?type=Shop&orderBy=geo:distance - no georel=near: 400"
+echo "========================================================================="
+v2Get 'entities?type=Shop&orderBy=geo:distance'
+echo
+echo
+
+
+echo "15. GET /v2/entities?type=Shop&orderBy=visitors,,id - an empty field: 400"
+echo "=========================================================================="
+v2Get 'entities?type=Shop&orderBy=visitors,,id'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+
+--EXPECT--
+01. Four entities created through NGSI-LD, one by one
+=====================================================
+201
+201
+201
+201
+
+
+02. GET /v2/entities?type=Shop&attrs=visitors&options=keyValues - S4, without visitors, is given too
+====================================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Shop:S1",
+    "type": "Shop",
+    "visitors": 30
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S2",
+    "type": "Shop",
+    "visitors": 10
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S3",
+    "type": "Shop",
+    "visitors": 30
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S4",
+    "type": "Shop"
+  }
+]
+
+
+03. GET /v2/entities?type=Shop&orderBy=!visitors,id&attrs=visitors&options=keyValues - S4 (no visitors) last
+============================================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Shop:S1",
+    "type": "Shop",
+    "visitors": 30
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S3",
+    "type": "Shop",
+    "visitors": 30
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S2",
+    "type": "Shop",
+    "visitors": 10
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S4",
+    "type": "Shop"
+  }
+]
+
+
+04. GET /v2/entities?type=Shop&orderBy=visitors,!id&options=keyValues&attrs=visitors - the tie S3, S1: id descending
+====================================================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Shop:S2",
+    "type": "Shop",
+    "visitors": 10
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S3",
+    "type": "Shop",
+    "visitors": 30
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S1",
+    "type": "Shop",
+    "visitors": 30
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S4",
+    "type": "Shop"
+  }
+]
+
+
+05. GET /v2/entities?type=Shop&orderBy=!dateCreated&attrs=dateCreated&options=keyValues - newest first
+======================================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "dateCreated": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)",
+    "id": "urn:ngsi-ld:Shop:S4",
+    "type": "Shop"
+  },
+  {
+    "dateCreated": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)",
+    "id": "urn:ngsi-ld:Shop:S3",
+    "type": "Shop"
+  },
+  {
+    "dateCreated": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)",
+    "id": "urn:ngsi-ld:Shop:S2",
+    "type": "Shop"
+  },
+  {
+    "dateCreated": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)",
+    "id": "urn:ngsi-ld:Shop:S1",
+    "type": "Shop"
+  }
+]
+
+
+06. GET /v2/entities?type=Shop&orderBy=!dateExpires,id&attrs=dateExpires,name&options=keyValues
+===============================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "dateExpires": "2030-01-01T00:00:00Z",
+    "id": "urn:ngsi-ld:Shop:S4",
+    "name": "Pop-up",
+    "type": "Shop"
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S1",
+    "type": "Shop"
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S2",
+    "type": "Shop"
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S3",
+    "type": "Shop"
+  }
+]
+
+
+07. GET /v2/entities/urn:ngsi-ld:Shop:S1?attrs=dateModified,* - every attribute and the builtin dateModified
+============================================================================================================
+200
+Content-Type: application/json
+{
+  "dateModified": {
+    "metadata": {},
+    "type": "DateTime",
+    "value": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)"
+  },
+  "id": "urn:ngsi-ld:Shop:S1",
+  "location": {
+    "metadata": {},
+    "type": "geo:json",
+    "value": {
+      "coordinates": [
+        3,
+        0
+      ],
+      "type": "Point"
+    }
+  },
+  "type": "Shop",
+  "visitors": {
+    "metadata": {
+      "observedAt": {
+        "type": "DateTime",
+        "value": "2026-01-01T10:00:00Z"
+      },
+      "source": {
+        "type": "Text",
+        "value": "door"
+      }
+    },
+    "type": "Number",
+    "value": 30
+  }
+}
+
+
+08. GET /v2/entities/urn:ngsi-ld:Shop:S1?attrs=visitors&metadata=source,dateCreated - observedAt not asked for
+==============================================================================================================
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Shop:S1",
+  "type": "Shop",
+  "visitors": {
+    "metadata": {
+      "dateCreated": {
+        "type": "DateTime",
+        "value": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)"
+      },
+      "source": {
+        "type": "Text",
+        "value": "door"
+      }
+    },
+    "type": "Number",
+    "value": 30
+  }
+}
+
+
+09. GET /v2/entities/urn:ngsi-ld:Shop:S1/attrs/visitors?metadata=* - every metadata, no builtin
+===============================================================================================
+200
+Content-Type: application/json
+{
+  "metadata": {
+    "observedAt": {
+      "type": "DateTime",
+      "value": "2026-01-01T10:00:00Z"
+    },
+    "source": {
+      "type": "Text",
+      "value": "door"
+    }
+  },
+  "type": "Number",
+  "value": 30
+}
+
+
+10. GET /v2/entities?type=Shop&q=dateCreated>2000-01-01;dateExpires<2031-01-01T00:00:00Z&attrs=name&options=keyValues
+======================================================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Shop:S4",
+    "name": "Pop-up",
+    "type": "Shop"
+  }
+]
+
+
+10b. GET /v2/entities?type=Shop&q=opened==2026-12-01&attrs=opened&options=keyValues - a Text value: a string compare
+====================================================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Shop:S4",
+    "opened": "2026-12-01",
+    "type": "Shop"
+  }
+]
+
+
+10c. GET /v2/entities?type=Shop&mq=visitors.observedAt>2025-12-31&attrs=x&options=keyValues - observedAt: a time
+================================================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Shop:S1",
+    "type": "Shop"
+  }
+]
+
+
+11. GET /v2/entities?type=Shop&mq=visitors.dateModified>2000-01-01&orderBy=id&attrs=x&options=keyValues
+======================================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Shop:S1",
+    "type": "Shop"
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S2",
+    "type": "Shop"
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S3",
+    "type": "Shop"
+  }
+]
+
+
+12. GET /v2/entities?type=Shop&georel=near;maxDistance:1000000&geometry=point&coords=0,0&orderBy=geo:distance - any GeoProperty
+================================================================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Shop:S2",
+    "type": "Shop"
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S3",
+    "type": "Shop"
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S1",
+    "type": "Shop"
+  }
+]
+
+
+13. The same, !geo:distance and geoproperty=location
+====================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Shop:S1",
+    "type": "Shop"
+  },
+  {
+    "id": "urn:ngsi-ld:Shop:S2",
+    "type": "Shop"
+  }
+]
+
+
+14. GET /v2/entities?type=Shop&orderBy=geo:distance - no georel=near: 400
+=========================================================================
+400
+Content-Type: application/json
+{
+  "description": "orderBy: geo:distance needs a geo-query with georel=near: 'geo:distance'",
+  "error": "BadRequest"
+}
+
+
+15. GET /v2/entities?type=Shop&orderBy=visitors,,id - an empty field: 400
+==========================================================================
+400
+Content-Type: application/json
+{
+  "description": "orderBy: empty field: 'visitors,,id'",
+  "error": "BadRequest"
+}
+
+

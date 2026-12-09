@@ -32,9 +32,9 @@ echo
 echo
 
 
-echo "03. GET /v2/entities?metadata=x - a URL parameter the route does not take: 400"
-echo "=============================================================================="
-v2Get 'entities?metadata=x'
+echo "03. GET /v2/entities?pick=id - a URL parameter the route does not take (NGSI-LD's): 400"
+echo "====================================================================================="
+v2Get 'entities?pick=id'
 echo
 echo
 
@@ -73,12 +73,12 @@ Content-Type: application/json
 }
 
 
-03. GET /v2/entities?metadata=x - a URL parameter the route does not take: 400
-==============================================================================
+03. GET /v2/entities?pick=id - a URL parameter the route does not take (NGSI-LD's): 400
+=====================================================================================
 400
 Content-Type: application/json
 {
-  "description": "Unknown/unsupported URL parameter: metadata",
+  "description": "Unknown/unsupported URL parameter: pick",
   "error": "BadRequest"
 }
 

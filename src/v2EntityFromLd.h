@@ -14,6 +14,8 @@
 #include "corAlloc/CorAlloc.h"                          // CorAlloc
 #include "corTree/CorNode.h"                            // CorNode
 
+#include "v2Builtins.h"                                 // V2Projection
+
 
 
 // -----------------------------------------------------------------------------
@@ -21,7 +23,8 @@
 // v2EntityFromLd - an NGSI-LD entity (API form, normalized, names expanded) made an NGSIv2 entity, in place
 //
 // keyValues: each attribute is its value (NGSIv2 options=keyValues).
+// projP:     the builtin attributes and metadata asked for, and which metadata are shown (v2Builtins.h).
 //
-extern void v2EntityFromLd(CorNode* entityP, bool keyValues, CorAlloc* allocP);
+extern void v2EntityFromLd(CorNode* entityP, bool keyValues, V2Projection* projP, CorAlloc* allocP);
 
 #endif  // V2_ENTITY_FROM_LD_H_

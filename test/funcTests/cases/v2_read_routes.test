@@ -43,15 +43,15 @@ echo
 echo
 
 
-echo "02. GET /v2/entities?type=Room&attrs=temperature,name&options=values - one array per entity, in the order of attrs"
-echo "==================================================================================================================="
+echo "02. GET /v2/entities?type=Room&attrs=temperature,name&options=values - one array per entity, in the order of attrs; R4 has neither"
+echo "=================================================================================================================================="
 v2Get 'entities?type=Room&attrs=temperature,name&options=values'
 echo
 echo
 
 
-echo "03. GET /v2/entities?type=Room&attrs=name&options=unique - R3's [\"Room one\"] is R1's: left out"
-echo "==============================================================================================="
+echo "03. GET /v2/entities?type=Room&attrs=name&options=unique - R3's [\"Room one\"] is R1's: left out; R4 has no name"
+echo "=============================================================================================================="
 v2Get 'entities?type=Room&attrs=name&options=unique'
 echo
 echo
@@ -195,8 +195,8 @@ brokerStop
 201
 
 
-02. GET /v2/entities?type=Room&attrs=temperature,name&options=values - one array per entity, in the order of attrs
-===================================================================================================================
+02. GET /v2/entities?type=Room&attrs=temperature,name&options=values - one array per entity, in the order of attrs; R4 has neither
+==================================================================================================================================
 200
 Content-Type: application/json
 [
@@ -211,12 +211,16 @@ Content-Type: application/json
   [
     21,
     "Room one"
+  ],
+  [
+    null,
+    null
   ]
 ]
 
 
-03. GET /v2/entities?type=Room&attrs=name&options=unique - R3's ["Room one"] is R1's: left out
-===============================================================================================
+03. GET /v2/entities?type=Room&attrs=name&options=unique - R3's ["Room one"] is R1's: left out; R4 has no name
+==============================================================================================================
 200
 Content-Type: application/json
 [
@@ -225,6 +229,9 @@ Content-Type: application/json
   ],
   [
     "Room two"
+  ],
+  [
+    null
   ]
 ]
 

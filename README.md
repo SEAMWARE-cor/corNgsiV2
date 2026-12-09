@@ -10,10 +10,10 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 
 | Route | NGSIv2 parameters |
 |---|---|
-| `GET /v2/entities` | `id`, `type`, `idPattern`, `attrs`, `q`, `mq`, `georel`, `geometry`, `coords`, `coordinates`, `geoproperty`, `scopeQ`, `limit`, `offset`, `options` (`keyValues`, `values`, `unique`, `count`) |
-| `GET /v2/entities/{entityId}` | `type`, `attrs`, `scopeQ`, `options` (`keyValues`, `values`, `unique`) |
-| `GET /v2/entities/{entityId}/attrs` | `type`, `attrs`, `scopeQ`, `options` (`keyValues`, `values`, `unique`) |
-| `GET /v2/entities/{entityId}/attrs/{attrName}` | `type`, `scopeQ` |
+| `GET /v2/entities` | `id`, `type`, `idPattern`, `attrs`, `metadata`, `q`, `mq`, `georel`, `geometry`, `coords`, `coordinates`, `geoproperty`, `orderBy`, `scopeQ`, `limit`, `offset`, `options` (`keyValues`, `values`, `unique`, `count`) |
+| `GET /v2/entities/{entityId}` | `type`, `attrs`, `metadata`, `scopeQ`, `options` (`keyValues`, `values`, `unique`) |
+| `GET /v2/entities/{entityId}/attrs` | `type`, `attrs`, `metadata`, `scopeQ`, `options` (`keyValues`, `values`, `unique`) |
+| `GET /v2/entities/{entityId}/attrs/{attrName}` | `type`, `metadata`, `scopeQ` |
 | `GET /v2/entities/{entityId}/attrs/{attrName}/value` | `type`, `scopeQ` |
 
 Request headers on every route: `Fiware-Service`, `Fiware-ServicePath` and `NGSILD-Features` (below).
@@ -41,6 +41,18 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
 - **Metadata**: the sub-attributes, each shown the same way, and `observedAt` (`DateTime`) and
   `unitCode` (`Text`).
 - **Several instances** of an attribute: the default instance (no `datasetId`), else the first.
+- **`attrs`** only chooses the attributes shown (NGSI-LD's `pick`): an entity with none of them is shown with
+  its id and type. `*` is every attribute.
+- **Builtin attributes**: `dateCreated`, `dateModified` and `dateExpires` are the entity's `createdAt`,
+  `modifiedAt` and `expiresAt`, shown (type `DateTime`) when `attrs` names them, and usable in `q` and `orderBy`.
+- **`metadata`** chooses the metadata shown: by name, `*` for all; without it, all. The builtin metadata
+  `dateCreated` and `dateModified` (the attribute's `createdAt`, `modifiedAt`) are shown when named, and usable in
+  `mq`.
+- **`orderBy`**: `temperature,!speed` - ascending, `!` descending - on attributes, `id`, `type` and the builtin
+  attributes; `geo:distance` orders by the distance from the point of a `georel=near` geo-query, on the
+  geo-query's GeoProperty (any, without `geoproperty`: the nearest). An entity without the attribute comes last,
+  in either direction. NGSI-LD's `orderBy` (TS 104 175 § 7.6.2), which orders the broker's own entities: a query
+  with `orderBy` is not distributed, unless the broker runs with `--orderDistributed`.
 - **`options=count`**: the total is in the `Fiware-Total-Count` header.
 - **`Fiware-Service`** is the tenant, NGSI-LD's `NGSILD-Tenant`. A service that has no tenant has no
   entities: a query answers an empty array, a retrieve 404. With both headers naming different
@@ -55,6 +67,9 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
 - **`q`** and **`mq`** are NGSIv2's, as in Orion, translated to NGSI-LD's `q`. With the request header
   **`NGSILD-Features: q`**, `q` is NGSI-LD's instead (OR, grouping, sub-attributes, Relationships), and `mq` is a
   400. `NGSILD-Features` lists the features for which the request takes NGSI-LD's version; `q` is the only one.
+  In NGSIv2's `q` and `mq`, a value compared with a time - a builtin attribute or metadata, or `observedAt` - that
+  starts with a date (`2026-12-09`, `2026-12-09T10:00:00Z`) is a date, a date alone its first instant (midnight
+  UTC). Compared with anything else it is a string, as every NGSIv2 value is.
 - **Errors**: NGSIv2's `{ "error", "description" }`, also for errors raised before the operation runs
   (an unknown URL parameter, a non-URI id).
 - **Geo-queries**: NGSIv2's (`georel`, `geometry`, `coords` - latitude first) are translated to NGSI-LD's;
@@ -63,8 +78,9 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
   GeoProperty of the entity (the broker's `geoproperty=*`), as NGSIv2's one geo attribute, whatever its name;
   NGSI-LD's is on `location`.
 - **Distributed operations**: with the broker's `--distributed`, NGSI-LD's. A query and a retrieve also ask the
-  Context Sources registered (through NGSI-LD) for them. A query with no selector (`type`, `attrs`, `q`, a
-  geo-query) is too wide to forward and is answered from the broker's own entities.
+  Context Sources registered (through NGSI-LD) for them. A query with no selector (`type`, `q`, a geo-query;
+  `attrs` only chooses what is shown) is too wide to forward and is answered from the broker's own entities, as is
+  a query with `orderBy`.
 
 ## Build, install, test
 

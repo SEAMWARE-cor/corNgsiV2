@@ -29,7 +29,7 @@
 // request asks for NGSI-LD's with the header NGSILD-Features: q (v2Q.c), so the query route has its own param hook. scopeQ is NGSI-LD's scope selection, beside NGSIv2's
 // Fiware-ServicePath (strict NGSIv2) - see v2Headers.c.
 //
-#define V2_QUERY_PARAMS     (LD_PARAM_ID | LD_PARAM_TYPE | LD_PARAM_ID_PATTERN | LD_PARAM_ATTRS | LD_PARAM_Q | LD_PARAM_GEOREL | LD_PARAM_GEOMETRY | LD_PARAM_COORDINATES | LD_PARAM_GEOPROPERTY | LD_PARAM_SCOPE_Q | LD_PARAM_LIMIT | LD_PARAM_OFFSET | LD_PARAM_OPTIONS)
+#define V2_QUERY_PARAMS     (LD_PARAM_ID | LD_PARAM_TYPE | LD_PARAM_ID_PATTERN | LD_PARAM_ATTRS | LD_PARAM_Q | LD_PARAM_GEOREL | LD_PARAM_GEOMETRY | LD_PARAM_COORDINATES | LD_PARAM_GEOPROPERTY | LD_PARAM_SCOPE_Q | LD_PARAM_LIMIT | LD_PARAM_OFFSET | LD_PARAM_OPTIONS | LD_PARAM_ORDER_BY)
 #define V2_RETRIEVE_PARAMS  (LD_PARAM_TYPE | LD_PARAM_ATTRS | LD_PARAM_SCOPE_Q | LD_PARAM_OPTIONS)
 #define V2_ATTR_PARAMS      (LD_PARAM_TYPE | LD_PARAM_SCOPE_Q)
 
@@ -37,20 +37,23 @@
 
 // -----------------------------------------------------------------------------
 //
-// v2Params - NGSIv2's own URL parameters, the ones NGSI-LD has not: mq and coords
+// v2Params - NGSIv2's own URL parameters, the ones NGSI-LD has not: mq, coords and metadata
 //
 // The broker registers a plugin's parameters in corRest's extension field, 64 bits apart from NGSI-LD's: a plugin's
 // are taken from bit 0, the broker's own from the top (a bit two tables claim stops the broker at start-up).
-// The query route's hook stores them in corNgsild (mq, coords) and v2Q.c / v2Geo.c translate them.
+// The query route's hook stores them in corNgsild (mq, coords) and v2Q.c / v2Geo.c translate them; metadata chooses
+// the metadata shown, in v2EntityFromLd.c.
 //
 #define V2_PARAM_MQ         (1ULL << 0)
 #define V2_PARAM_COORDS     (1ULL << 1)
+#define V2_PARAM_METADATA   (1ULL << 2)
 
 static CorRestParam v2Params[] =
 {
-  { "mq",     V2_PARAM_MQ     },
-  { "coords", V2_PARAM_COORDS },
-  { NULL,     0               }
+  { "mq",       V2_PARAM_MQ       },
+  { "coords",   V2_PARAM_COORDS   },
+  { "metadata", V2_PARAM_METADATA },
+  { NULL,       0                 }
 };
 
 
@@ -66,10 +69,10 @@ static CorRestParam v2Params[] =
 //
 static CorRestServiceSimplified v2Services[] =
 {
-  { CorVerbGet, "/v2/entities",                 v2GetEntities,        V2_QUERY_PARAMS,    0, NULL, { .features = { 0 } },                                                v2ProblemRender, v2ParamHook, V2_PARAM_MQ | V2_PARAM_COORDS },
-  { CorVerbGet, "/v2/entities/*",               v2GetEntity,          V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 } },                                    v2ProblemRender, v2ParamHook },
-  { CorVerbGet, "/v2/entities/*/attrs",         v2GetEntityAttrs,     V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 } },                                    v2ProblemRender, v2ParamHook },
-  { CorVerbGet, "/v2/entities/*/attrs/*",       v2GetEntityAttr,      V2_ATTR_PARAMS,     0, NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 } },                      v2ProblemRender, v2ParamHook },
+  { CorVerbGet, "/v2/entities",                 v2GetEntities,        V2_QUERY_PARAMS,    0, NULL, { .features = { 0 } },                                                v2ProblemRender, v2ParamHook, V2_PARAM_MQ | V2_PARAM_COORDS | V2_PARAM_METADATA },
+  { CorVerbGet, "/v2/entities/*",               v2GetEntity,          V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 } },                                    v2ProblemRender, v2ParamHook, V2_PARAM_METADATA },
+  { CorVerbGet, "/v2/entities/*/attrs",         v2GetEntityAttrs,     V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 } },                                    v2ProblemRender, v2ParamHook, V2_PARAM_METADATA },
+  { CorVerbGet, "/v2/entities/*/attrs/*",       v2GetEntityAttr,      V2_ATTR_PARAMS,     0, NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 } },                      v2ProblemRender, v2ParamHook, V2_PARAM_METADATA },
   { CorVerbGet, "/v2/entities/*/attrs/*/value", v2GetEntityAttrValue, V2_ATTR_PARAMS,     0, NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 }, .features = { .ownAccept = 1 } }, v2ProblemRender, v2ParamHook }
 };
 
