@@ -27,6 +27,33 @@ null as `text/plain` only (a string in quotes), else 406.
 Each route runs the broker's NGSI-LD operation (Query Entities, Retrieve Entity) on the broker's
 own entities and answers in NGSIv2 form.
 
+## Notifications in NGSIv2's formats
+
+An NGSIv2 subscription is an NGSI-LD Subscription whose `notification.format` is one of NGSIv2's attrsFormats,
+prefixed `x-ngsiv2-`. The broker matches it as any other; the plugin renders what it sends:
+
+| `notification.format` | Body |
+|---|---|
+| `x-ngsiv2-normalized` | `{ "subscriptionId", "data": [ ... ] }`, each entity as `GET /v2/entities` gives it |
+| `x-ngsiv2-keyValues` | the same, each entity as with `options=keyValues` |
+| `x-ngsiv2-values` | the same, each entity the array of its attribute values (`options=values`), in the order of `notification.attributes` |
+| `x-ngsiv2-simplifiedNormalized` | the entity alone, one notification per entity |
+| `x-ngsiv2-simplifiedKeyValues` | the entity alone, keyValues, one notification per entity |
+
+    POST /ngsi-ld/v1/subscriptions
+    { "type": "Subscription", "entities": [ { "type": "Room" } ],
+      "notification": { "format": "x-ngsiv2-normalized", "endpoint": { "uri": "http://receiver:8080/notify" } } }
+
+The names are compacted with the broker's default user @context (`--defaultUserContext`), as `GET /v2` compacts
+them, whatever `jsonldContext` the subscription has. A notification is `application/json` and carries
+`Ngsiv2-AttrsFormat` (the attrsFormat), `Fiware-Service` (the tenant; none on the default tenant) and
+`Fiware-ServicePath` (the entities' Scope, `/` for an entity with none; several comma-separated), none of NGSI-LD's
+headers (`Link`, `NGSILD-Tenant`, `Ngsild-Attribute-Format`).
+
+Refused (400): another `x-ngsiv2-` name, `showChanges` true, an `endpoint.accept` other than `application/json` -
+and any of the formats on a broker without the plugin. A subscription stored with one, on a broker started without
+the plugin, notifies nothing: each notification counts as failed.
+
 ## How NGSI-LD is shown as NGSIv2
 
 How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-orion.md](doc/differences-from-orion.md).

@@ -11,8 +11,11 @@
 #include "corRest/corRest.h"                            // CorRestServiceSimplified, CorVerbGet
 #include "corNgsild/ldParams.h"                         // LD_PARAM_*
 
+#include "corNgsild/ldNotifyV2.h"                       // ldNotifyV2Hook
+
 #include "plugin/ApiPlugin.h"                           // ApiPlugin
 
+#include "v2Notify.h"                                   // v2NotifyRender
 #include "v2Entities.h"                                 // v2GetEntities, v2GetEntity, v2GetEntityAttrs, v2GetEntityAttr, v2GetEntityAttrValue
 #include "v2Problem.h"                                  // v2ProblemRender
 #include "v2Q.h"                                        // v2ParamHook
@@ -97,4 +100,9 @@ __attribute__((visibility("default"))) void apiRegister(ApiPlugin* pluginP)
   pluginP->params       = v2Params;
   pluginP->services     = v2Services;
   pluginP->serviceCount = sizeof(v2Services) / sizeof(v2Services[0]);
+
+  //
+  // A subscription's notifications in NGSIv2's formats (notification.format x-ngsiv2-*): rendered here (v2Notify.c)
+  //
+  ldNotifyV2Hook = v2NotifyRender;
 }

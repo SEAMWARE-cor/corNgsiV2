@@ -12,6 +12,8 @@
 #   V2_PLUGIN     the plugin under test (default: ngsiv2.so in this repo)
 #   V2_TEST_DIR   scratch directory: the pid and the broker's log
 #   V2_CP_PORT    the port of a second broker, a Context Source for the first (default V2_PORT + 1)
+#   V2_RCV_PORT   the port of the notification receiver, corTestClient (default V2_PORT + 2)
+#   V2_RECEIVER   the receiver binary (default: corTestClient on PATH, else the cor libs' bin)
 #
 V2_REPO="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 V2_BROKER="${V2_BROKER:-coraine}"
@@ -20,6 +22,8 @@ V2_PLUGIN="${V2_PLUGIN:-$V2_REPO/ngsiv2.so}"
 V2_TEST_DIR="${V2_TEST_DIR:-/tmp/ngsiv2-plugin-test}"
 V2_CONTEXT="$V2_REPO/test/funcTests/fixtures/context.jsonld"
 V2_CP_PORT="${V2_CP_PORT:-$((V2_PORT + 1))}"
+V2_RCV_PORT="${V2_RCV_PORT:-$((V2_PORT + 2))}"
+V2_RECEIVER="${V2_RECEIVER:-$(command -v corTestClient || echo "$V2_REPO/../corLibs/bin/corTestClient")}"
 
 
 # -----------------------------------------------------------------------------
@@ -187,4 +191,70 @@ v2Get() {
   tr -d '\r' < "$hdr" | command grep -i '^Content-Type:\|^Fiware-Total-Count:\|^NGSILD-Results-Count:' | sort
   python3 -c 'import sys, json
 print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' "$body" 2>/dev/null || cat "$body"
+}
+
+
+# -----------------------------------------------------------------------------
+#
+# receiverStart - the notification receiver (corTestClient) on V2_RCV_PORT: it keeps every request it is sent
+#
+receiverStart() {
+  receiverStop
+  mkdir -p "$V2_TEST_DIR"
+
+  "$V2_RECEIVER" --port "$V2_RCV_PORT" > "$V2_TEST_DIR/receiver.log" 2>&1 &
+  echo $! > "$V2_TEST_DIR/receiver.pid"
+
+  local i
+  for ((i = 0; i < 50; i++)); do
+    curl -s -o /dev/null "localhost:$V2_RCV_PORT/count" && return 0
+    sleep 0.1
+  done
+
+  echo "no notification receiver on port $V2_RCV_PORT - $V2_TEST_DIR/receiver.log:" >&2
+  head -5 "$V2_TEST_DIR/receiver.log" >&2
+  return 1
+}
+
+
+# -----------------------------------------------------------------------------
+#
+# receiverStop - stop the receiver receiverStart started
+#
+receiverStop() {
+  pidStop "$V2_TEST_DIR/receiver.pid"
+}
+
+
+# -----------------------------------------------------------------------------
+#
+# receiverWait <n> - returns once the receiver has n requests (5 seconds at most)
+#
+receiverWait() {
+  local i
+  for ((i = 0; i < 50; i++)); do
+    [ "$(curl -s "localhost:$V2_RCV_PORT/count")" -ge "$1" ] 2>/dev/null && return 0
+    sleep 0.1
+  done
+  return 0
+}
+
+
+# -----------------------------------------------------------------------------
+#
+# receiverDump - the requests the receiver has (a dump empties it): for each, its verb and path, the headers a
+#                notification is told by (Content-Type, NGSIv2's and NGSI-LD's), and the body as JSON with sorted
+#                members
+#
+receiverDump() {
+  curl -s "localhost:$V2_RCV_PORT/dump" > "$V2_TEST_DIR/receiver.dump"
+
+  python3 -c 'import sys, json
+shown = ("content-type", "ngsiv2-attrsformat", "fiware-service", "fiware-servicepath", "link", "ngsild-tenant", "ngsild-attribute-format")
+for request in json.load(open(sys.argv[1])):
+  print(request["verb"], request["url"])
+  for name in sorted(request["headers"], key=str.lower):
+    if name.lower() in shown:
+      print(name + ": " + request["headers"][name])
+  print(json.dumps(request["body"], indent=2, sort_keys=True))' "$V2_TEST_DIR/receiver.dump"
 }
