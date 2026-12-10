@@ -1,0 +1,339 @@
+#
+# FILE            v2_notification_formats.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# NGSI-LD Subscriptions notifying as NGSIv2 notifies: notification.format x-ngsiv2-normalized, -keyValues, -values
+# (subscriptionId + data), -simplifiedNormalized and -simplifiedKeyValues (one notification per entity, the entity
+# alone). The entities as GET /v2 gives them, the names compacted with the default user @context; the headers
+# Ngsiv2-AttrsFormat, Fiware-Service (a tenant's) and Fiware-ServicePath (the entity's Scope, "/" with none), none of
+# NGSI-LD's. Refused: an unknown x-ngsiv2 format, showChanges, an accept other than application/json, and the
+# formats on a broker without the plugin.
+#
+--NAME--
+ngsiv2 - notification formats x-ngsiv2-*: bodies and headers as NGSIv2 notifies
+
+--TAGS--
+ngsiv2 subscriptions notifications
+
+--INIT--
+brokerStart
+cpStart
+receiverStart
+
+--RUN--
+SUB='{ "id": "urn:ngsi-ld:Subscription:SID", "type": "Subscription", "entities": [ { "id": "ID", "type": "Room" } ], "notification": { "format": "FORMAT", "endpoint": { "uri": "http://localhost:'$V2_RCV_PORT'/notify" } } }'
+
+sub() {
+  local s="${SUB/SID/$1}"
+  s="${s/\"ID\"/\"urn:ngsi-ld:Room:$1\"}"
+  ldPost subscriptions "${s/FORMAT/$2}" $3
+}
+
+subShow() {
+  curl -s -w '\n%{http_code}\n' -X POST "localhost:${2:-$V2_PORT}/ngsi-ld/v1/subscriptions" -H 'Content-Type: application/json' -d "$1"
+}
+
+echo "01. A subscription per format, each on an entity of its own; x-ngsiv2-values with notification.attributes"
+echo "========================================================================================================"
+sub N  x-ngsiv2-normalized
+sub K  x-ngsiv2-keyValues
+sub SN x-ngsiv2-simplifiedNormalized
+sub SK x-ngsiv2-simplifiedKeyValues
+ldPost subscriptions '{ "id": "urn:ngsi-ld:Subscription:V", "type": "Subscription", "entities": [ { "id": "urn:ngsi-ld:Room:V", "type": "Room" } ], "notification": { "format": "x-ngsiv2-values", "attributes": [ "name", "temperature" ], "endpoint": { "uri": "http://localhost:'$V2_RCV_PORT'/notify" } } }'
+sub T  x-ngsiv2-normalized t1
+echo
+echo
+
+
+ROOM='{ "id": "ID", "type": "Room", "temperature": { "type": "Property", "value": 21.5, "unitCode": "CEL" }, "name": { "type": "Property", "value": "room ID" }, "isIn": { "type": "Relationship", "object": "urn:ngsi-ld:Building:B1" } }'
+room() {
+  local r="${ROOM//ID/$1}"
+  ldCreate "$r" $2 > /dev/null
+  receiverWait 1
+  receiverDump
+}
+
+echo "02. Room N - x-ngsiv2-normalized: subscriptionId + data, the entity as GET /v2 gives it; Fiware-ServicePath /"
+echo "=============================================================================================================="
+room urn:ngsi-ld:Room:N
+echo
+echo
+
+
+echo "03. Room K - x-ngsiv2-keyValues"
+echo "==============================="
+room urn:ngsi-ld:Room:K
+echo
+echo
+
+
+echo "04. Room SN - x-ngsiv2-simplifiedNormalized: the entity alone"
+echo "============================================================="
+room urn:ngsi-ld:Room:SN
+echo
+echo
+
+
+echo "05. Room SK - x-ngsiv2-simplifiedKeyValues: the entity alone, keyValues"
+echo "========================================================================"
+room urn:ngsi-ld:Room:SK
+echo
+echo
+
+
+echo "06. Room V - x-ngsiv2-values: name and temperature, in that order"
+echo "=================================================================="
+room urn:ngsi-ld:Room:V
+echo
+echo
+
+
+echo "07. Room T on tenant t1 - Fiware-Service t1"
+echo "==========================================="
+room urn:ngsi-ld:Room:T t1
+echo
+echo
+
+
+echo "08. Room N again, with a Scope - Fiware-ServicePath /north/floor2"
+echo "================================================================="
+curl -s -o /dev/null -X DELETE "localhost:$V2_PORT/ngsi-ld/v1/entities/urn:ngsi-ld:Room:N"
+receiverWait 1
+receiverDump > /dev/null
+ldCreate '{ "id": "urn:ngsi-ld:Room:N", "type": "Room", "scope": "/north/floor2", "temperature": { "type": "Property", "value": 19 } }' > /dev/null
+receiverWait 1
+receiverDump
+echo
+echo
+
+
+echo "09. Refused: x-ngsiv2-legacy, showChanges with an NGSIv2 format, accept application/ld+json with one"
+echo "===================================================================================================="
+subShow '{ "type": "Subscription", "entities": [ { "type": "Room" } ], "notification": { "format": "x-ngsiv2-legacy", "endpoint": { "uri": "http://localhost:9999/n" } } }'
+subShow '{ "type": "Subscription", "entities": [ { "type": "Room" } ], "notification": { "format": "x-ngsiv2-normalized", "showChanges": true, "endpoint": { "uri": "http://localhost:9999/n" } } }'
+subShow '{ "type": "Subscription", "entities": [ { "type": "Room" } ], "notification": { "format": "x-ngsiv2-keyValues", "endpoint": { "uri": "http://localhost:9999/n", "accept": "application/ld+json" } } }'
+echo
+echo
+
+
+echo "10. Refused: an NGSIv2 format on a broker without the NGSIv2 plugin"
+echo "==================================================================="
+subShow '{ "type": "Subscription", "entities": [ { "type": "Room" } ], "notification": { "format": "x-ngsiv2-normalized", "endpoint": { "uri": "http://localhost:9999/n" } } }' $V2_CP_PORT
+echo
+echo
+
+
+--EXPECT--
+01. A subscription per format, each on an entity of its own; x-ngsiv2-values with notification.attributes
+========================================================================================================
+201
+201
+201
+201
+201
+201
+
+
+02. Room N - x-ngsiv2-normalized: subscriptionId + data, the entity as GET /v2 gives it; Fiware-ServicePath /
+==============================================================================================================
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:N",
+      "isIn": {
+        "metadata": {},
+        "type": "Relationship",
+        "value": "urn:ngsi-ld:Building:B1"
+      },
+      "name": {
+        "metadata": {},
+        "type": "Text",
+        "value": "room urn:ngsi-ld:Room:N"
+      },
+      "temperature": {
+        "metadata": {
+          "unitCode": {
+            "type": "Text",
+            "value": "CEL"
+          }
+        },
+        "type": "Number",
+        "value": 21.5
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "urn:ngsi-ld:Subscription:N"
+}
+
+
+03. Room K - x-ngsiv2-keyValues
+===============================
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: keyValues
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:K",
+      "isIn": "urn:ngsi-ld:Building:B1",
+      "name": "room urn:ngsi-ld:Room:K",
+      "temperature": 21.5,
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "urn:ngsi-ld:Subscription:K"
+}
+
+
+04. Room SN - x-ngsiv2-simplifiedNormalized: the entity alone
+=============================================================
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: simplifiedNormalized
+{
+  "id": "urn:ngsi-ld:Room:SN",
+  "isIn": {
+    "metadata": {},
+    "type": "Relationship",
+    "value": "urn:ngsi-ld:Building:B1"
+  },
+  "name": {
+    "metadata": {},
+    "type": "Text",
+    "value": "room urn:ngsi-ld:Room:SN"
+  },
+  "temperature": {
+    "metadata": {
+      "unitCode": {
+        "type": "Text",
+        "value": "CEL"
+      }
+    },
+    "type": "Number",
+    "value": 21.5
+  },
+  "type": "Room"
+}
+
+
+05. Room SK - x-ngsiv2-simplifiedKeyValues: the entity alone, keyValues
+========================================================================
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: simplifiedKeyValues
+{
+  "id": "urn:ngsi-ld:Room:SK",
+  "isIn": "urn:ngsi-ld:Building:B1",
+  "name": "room urn:ngsi-ld:Room:SK",
+  "temperature": 21.5,
+  "type": "Room"
+}
+
+
+06. Room V - x-ngsiv2-values: name and temperature, in that order
+==================================================================
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: values
+{
+  "data": [
+    [
+      "room urn:ngsi-ld:Room:V",
+      21.5
+    ]
+  ],
+  "subscriptionId": "urn:ngsi-ld:Subscription:V"
+}
+
+
+07. Room T on tenant t1 - Fiware-Service t1
+===========================================
+POST /notify
+Content-Type: application/json
+Fiware-Service: t1
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:T",
+      "isIn": {
+        "metadata": {},
+        "type": "Relationship",
+        "value": "urn:ngsi-ld:Building:B1"
+      },
+      "name": {
+        "metadata": {},
+        "type": "Text",
+        "value": "room urn:ngsi-ld:Room:T"
+      },
+      "temperature": {
+        "metadata": {
+          "unitCode": {
+            "type": "Text",
+            "value": "CEL"
+          }
+        },
+        "type": "Number",
+        "value": 21.5
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "urn:ngsi-ld:Subscription:T"
+}
+
+
+08. Room N again, with a Scope - Fiware-ServicePath /north/floor2
+=================================================================
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /north/floor2
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:N",
+      "temperature": {
+        "metadata": {},
+        "type": "Number",
+        "value": 19
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "urn:ngsi-ld:Subscription:N"
+}
+
+
+09. Refused: x-ngsiv2-legacy, showChanges with an NGSIv2 format, accept application/ld+json with one
+====================================================================================================
+{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.format' must be one of normalized, concise, simplified, keyValues, x-ngsiv2-normalized, x-ngsiv2-simplifiedNormalized, x-ngsiv2-keyValues, x-ngsiv2-simplifiedKeyValues, x-ngsiv2-values"}
+400
+{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.showChanges' cannot be true with an NGSIv2 format (x-ngsiv2-normalized)"}
+400
+{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.endpoint.accept' must be application/json with an NGSIv2 format (x-ngsiv2-keyValues)"}
+400
+
+
+10. Refused: an NGSIv2 format on a broker without the NGSIv2 plugin
+===================================================================
+{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.format' x-ngsiv2-normalized needs the NGSIv2 API plugin (--apiPlugins ngsiv2)"}
+400
+
+
+--TEARDOWN--
+receiverStop
+cpStop
+brokerStop
