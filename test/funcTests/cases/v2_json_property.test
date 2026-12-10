@@ -1,0 +1,128 @@
+#
+# FILE            v2_json_property.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# A JsonProperty in NGSIv2: typed by its json as a Property is by its value - None (null), StructuredValue (an object
+# or array, empty arrays inside kept), Number, Text, Boolean - its value the json. A valueType names the type as for
+# any attribute (a migrated NGSIv2 Text whose value was null).
+#
+--NAME--
+ngsiv2 - JsonProperty: its NGSIv2 type by its json, valueType over it
+
+--TAGS--
+ngsiv2 json
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. J1 with a JsonProperty of each JSON kind, and one of json null with valueType Text"
+echo "======================================================================================"
+ldCreate '{ "id": "urn:ngsi-ld:Thing:J1", "type": "Thing", "n": { "type": "JsonProperty", "json": null }, "a": { "type": "JsonProperty", "json": [ 1, [] ] }, "o": { "type": "JsonProperty", "json": { "x": [] } }, "num": { "type": "JsonProperty", "json": 5 }, "s": { "type": "JsonProperty", "json": "five" }, "b": { "type": "JsonProperty", "json": true }, "t": { "type": "JsonProperty", "json": null, "valueType": "Text" } }'
+echo
+echo
+
+
+echo "02. GET J1 - n None, a and o StructuredValue, num Number, s Text, b Boolean, t Text; each value the json"
+echo "========================================================================================================"
+v2Get 'entities/urn:ngsi-ld:Thing:J1'
+echo
+echo
+
+
+echo "03. GET J1 keyValues, and the value of a"
+echo "========================================"
+v2Get 'entities/urn:ngsi-ld:Thing:J1?options=keyValues'
+v2Get 'entities/urn:ngsi-ld:Thing:J1/attrs/a/value'
+echo
+echo
+
+
+--EXPECT--
+01. J1 with a JsonProperty of each JSON kind, and one of json null with valueType Text
+======================================================================================
+201
+
+
+02. GET J1 - n None, a and o StructuredValue, num Number, s Text, b Boolean, t Text; each value the json
+========================================================================================================
+200
+Content-Type: application/json
+{
+  "a": {
+    "metadata": {},
+    "type": "StructuredValue",
+    "value": [
+      1,
+      []
+    ]
+  },
+  "b": {
+    "metadata": {},
+    "type": "Boolean",
+    "value": true
+  },
+  "id": "urn:ngsi-ld:Thing:J1",
+  "n": {
+    "metadata": {},
+    "type": "None",
+    "value": null
+  },
+  "num": {
+    "metadata": {},
+    "type": "Number",
+    "value": 5
+  },
+  "o": {
+    "metadata": {},
+    "type": "StructuredValue",
+    "value": {
+      "x": []
+    }
+  },
+  "s": {
+    "metadata": {},
+    "type": "Text",
+    "value": "five"
+  },
+  "t": {
+    "metadata": {},
+    "type": "Text",
+    "value": null
+  },
+  "type": "Thing"
+}
+
+
+03. GET J1 keyValues, and the value of a
+========================================
+200
+Content-Type: application/json
+{
+  "a": [
+    1,
+    []
+  ],
+  "b": true,
+  "id": "urn:ngsi-ld:Thing:J1",
+  "n": null,
+  "num": 5,
+  "o": {
+    "x": []
+  },
+  "s": "five",
+  "t": null,
+  "type": "Thing"
+}
+200
+Content-Type: application/json
+[
+  1,
+  []
+]
+
+
+--TEARDOWN--
+brokerStop

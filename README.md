@@ -39,7 +39,8 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
 - **Attribute type**: the attribute's `valueType` when it has one. Without one, a Property is typed by
   its value: `Number`, `Text`, `Boolean`, `StructuredValue`, `None`, and `DateTime`, `Date` or `Time` for
   an NGSI-LD typed value. A TemporalProperty is `DateTime`, `Date` or `Time` by its key, its value the time;
-  `q` and `orderBy` compare it as a time. A GeoProperty is `geo:json`, and every other attribute type keeps its NGSI-LD name
+  `q` and `orderBy` compare it as a time. A JsonProperty is typed by its `json` as a Property by its value
+  (`None` for null, `StructuredValue` for an array or object, ...), its value the `json`. A GeoProperty is `geo:json`, and every other attribute type keeps its NGSI-LD name
   (`Relationship`, `LanguageProperty`, ...).
 - **Attribute value**: whatever member held the value: `value`, `object`, `languageMap`, `valueList`, ...
 - **Metadata**: the sub-attributes, each shown the same way, and `observedAt` (`DateTime`) and
