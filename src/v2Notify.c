@@ -20,6 +20,9 @@
 //   x-ngsiv2-simplifiedNormalized  one notification per entity: the entity alone (normalized)
 //   x-ngsiv2-simplifiedKeyValues   one notification per entity: the entity alone (keyValues)
 //
+// With notification.x-ngsiv2-covered (NGSIv2's covered), each attribute of notification.attributes the entity has not
+// is there, null (coveredAdd).
+//
 // The names are those GET /v2 gives: compacted with the broker's default user @context (--defaultUserContext),
 // whatever jsonldContext the subscription has. Each notification carries the headers NGSIv2 notifies with:
 // Ngsiv2-AttrsFormat, Fiware-Service (the tenant; none for the default tenant) and Fiware-ServicePath (the scope of
@@ -571,6 +574,35 @@ static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* en
 
 // -----------------------------------------------------------------------------
 //
+// coveredAdd - x-ngsiv2-covered (NGSIv2's covered): each attribute of notification.attributes the entity has not, null -
+//              keyValues: null; normalized: {"type": "None", "value": null, "metadata": {}}. The names are expanded here,
+//              as attrsV's are
+//
+static void coveredAdd(CorNode* entityP, char** attrsV, bool keyValues, CorAlloc* allocP)
+{
+  for (int ix = 0; (attrsV != NULL) && (attrsV[ix] != NULL); ix++)
+  {
+    if (corTreeLookup(entityP, attrsV[ix]) != NULL)
+      continue;
+
+    if (keyValues)
+      corTreeChildAdd(entityP, corTreeNull(allocP, attrsV[ix]));
+    else
+    {
+      CorNode* attrP = corTreeObject(allocP, attrsV[ix]);
+
+      corTreeChildAdd(attrP, corTreeString(allocP, "type", "None"));
+      corTreeChildAdd(attrP, corTreeNull(allocP, "value"));
+      corTreeChildAdd(attrP, corTreeObject(allocP, "metadata"));
+      corTreeChildAdd(entityP, attrP);
+    }
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2NotifyRender -
 //
 int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, LdNotifyBody** bodyVP, CorAlloc* allocP)
@@ -600,6 +632,8 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
     servicePaths     = servicePathAdd(servicePaths, servicePathV[ix], allocP);
 
     v2EntityFromLd(entityP, keyValues, &projection, allocP);
+    if (itemP->v2Covered && (format != LdFormatV2Values))   // values: an attribute of attrs it has not is null already
+      coveredAdd(entityP, itemP->notifAttrsV, keyValues, allocP);
     ++ix;
   }
 
