@@ -96,6 +96,29 @@ names NGSIv2 shows when that is the default user @context. Like `idPattern`, it 
 Refused (400): `type` beside it, an empty string or not a string, an expression that does not compile. A selector
 with it is not forwarded to Context Sources (registrations name types, not patterns).
 
+### Which updates notify
+
+NGSI-LD notifies every update of a watched attribute, a value written again included. NGSIv2's `alterationTypes`
+`entityChange` notifies only the updates that changed something: the Subscription member `x-ngsiv2-notifyOn`.
+
+| `x-ngsiv2-notifyOn` | An update notifies when it changed an attribute's | NGSIv2 |
+|---|---|---|
+| absent | - (every update notifies) | `entityUpdate` |
+| `"change"` | value, type or a sub-attribute | `entityChange`, `notifyOnMetadataChange` true |
+| `"valueChange"` | value | `entityChange`, `notifyOnMetadataChange` false |
+
+    "notificationTrigger": [ "entityCreated", "entityUpdated" ],
+    "x-ngsiv2-notifyOn": "change"
+
+The times the broker keeps (`createdAt`, `modifiedAt`) are no change. An attribute created or deleted, or a dataset
+instance added or removed, is a value change. With `watchedAttributes`, the change must be one of a watched attribute.
+Only updates are filtered: creates and deletes notify as `notificationTrigger` says. PATCH it to `urn:ngsi-ld:null` to
+remove it. Refused (400): anything but `"change"` or `"valueChange"`. It needs no plugin and any notification format.
+
+NGSIv2's `alterationTypes` in NGSI-LD: `entityCreate` is `entityCreated`, `entityDelete` `entityDeleted`, `entityUpdate`
+`entityUpdated` (it wins over `entityChange`: every update), `entityChange` `entityUpdated` with `x-ngsiv2-notifyOn`;
+none (NGSIv2's default: create and change) `entityCreated` and `entityUpdated` with `x-ngsiv2-notifyOn` `"change"`.
+
 ## How NGSI-LD is shown as NGSIv2
 
 How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-orion.md](doc/differences-from-orion.md).
