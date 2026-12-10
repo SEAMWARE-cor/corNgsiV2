@@ -83,6 +83,13 @@ echo
 echo
 
 
+echo "06d. Fiware-Service: ACME - NGSIv2 reads a service name in lowercase: acme's four entities"
+echo "========================================================================================="
+v2Get 'entities?options=keyValues,count' 'Fiware-Service: ACME'
+echo
+echo
+
+
 echo "07. Fiware-Service: nope - a service with no entities: an empty array, count 0"
 echo "=============================================================================="
 v2Get 'entities?options=keyValues,count' 'Fiware-Service: nope'
@@ -297,6 +304,35 @@ Fiware-Total-Count: 0
 Content-Type: application/json
 Fiware-Total-Count: 1
 [
+  {
+    "id": "urn:ngsi-ld:Room:R4",
+    "name": "R4",
+    "type": "Room"
+  }
+]
+
+
+06d. Fiware-Service: ACME - NGSIv2 reads a service name in lowercase: acme's four entities
+=========================================================================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 4
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "name": "R1",
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R2",
+    "name": "R2",
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R3",
+    "name": "R3",
+    "type": "Room"
+  },
   {
     "id": "urn:ngsi-ld:Room:R4",
     "name": "R4",
