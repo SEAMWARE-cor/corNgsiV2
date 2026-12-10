@@ -78,9 +78,21 @@ CORTEST      ?= $(shell command -v corTest || echo $(COR_LIBS)/corTest/corTest)
 test: all
 	COR_TEST_NO_REAP=on $(CORTEST) --noColor
 
+#
+# The translations of q/mq and of the geo-query (src/v2Q.c, src/v2Geo.c) against the test vectors coraine's migration
+# shares with them (its tools/migrate/v2Q.py is the same translation, in Python): both must give what each vector says
+#
+HARNESS       = test/vectors/v2QHarness
+
+$(HARNESS): test/vectors/v2QHarness.c src/v2Q.c src/v2Geo.c
+	$(CC) -std=gnu11 -Wall -Werror -g $(INCLUDE) $< -o $@ -Wl,--unresolved-symbols=ignore-all
+
+vectors: $(HARNESS)
+	python3 $(CORAINE)/tools/migrate/test/v2QTest.py --c $(HARNESS)
+
 clean:
-	rm -f src/*.o src/*.d *.so *~ .flags
+	rm -f src/*.o src/*.d *.so *~ .flags $(HARNESS)
 
 -include $(DEPS)
 
-.PHONY: all install di ci clean test FORCE
+.PHONY: all install di ci clean test vectors FORCE

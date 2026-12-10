@@ -64,6 +64,13 @@ jobs:
           mkdir -p /opt/seamware/plugins /opt/seamware/etc
           make di
 
+      - name: q and geo-query translation vectors
+        working-directory: stack/corNgsiV2
+        #
+        # src/v2Q.c and src/v2Geo.c against the vectors coraine's migration (tools/migrate/v2Q.py) shares with them
+        #
+        run: make vectors
+
       - name: Functional tests
         working-directory: stack/corNgsiV2
         #
