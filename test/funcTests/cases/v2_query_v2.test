@@ -27,8 +27,8 @@ names() {
 
 echo "01. Four entities"
 echo "================="
-ldCreate '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "name": { "type": "Property", "value": "R1" }, "temperature": { "type": "Property", "value": 31, "accuracy": { "type": "Property", "value": 0.2 } }, "humidity": { "type": "Property", "value": 40 }, "address": { "type": "Property", "value": { "city": "Madrid" } }, "label": { "type": "Property", "value": "black" } }'
-ldCreate '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "name": { "type": "Property", "value": "Room two" }, "temperature": { "type": "Property", "value": 20, "accuracy": { "type": "Property", "value": 0.8 } }, "humidity": { "type": "Property", "value": 85 }, "address": { "type": "Property", "value": { "city": "Paris" } }, "label": { "type": "Property", "value": "light,green" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "name": { "type": "Property", "value": "R1" }, "temperature": { "type": "Property", "value": 31, "accuracy": { "type": "Property", "value": 0.2 } }, "humidity": { "type": "Property", "value": 40 }, "address": { "type": "Property", "value": { "city": "Madrid", "zone": { "name": "north" }, "post.code": "28001" } }, "label": { "type": "Property", "value": "black" } }'
+ldCreate '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "name": { "type": "Property", "value": "Room two" }, "temperature": { "type": "Property", "value": 20, "accuracy": { "type": "Property", "value": 0.8 }, "calibration": { "type": "Property", "value": { "lab": { "city": "Bonn" } } } }, "humidity": { "type": "Property", "value": 85 }, "address": { "type": "Property", "value": { "city": "Paris" } }, "label": { "type": "Property", "value": "light,green" } }'
 ldCreate '{ "id": "urn:ngsi-ld:Room:R3", "type": "Room", "name": { "type": "Property", "value": "R3" }, "temperature": { "type": "Property", "value": 22 }, "label": { "type": "Property", "value": "20" } }'
 ldCreate '{ "id": "urn:ngsi-ld:Sensor:S1", "type": "Sensor", "name": { "type": "Property", "value": "S1" }, "temperature": { "type": "Property", "value": 35 }, "label": { "type": "Property", "value": 20 } }'
 echo
@@ -65,9 +65,12 @@ echo
 echo
 
 
-echo "05. A dot is a path into the value: q=address.city==Madrid - R1"
-echo "================================================================"
-names 'q=address.city==Madrid'                                       'q=address.city==Madrid'
+echo "05. A dot is a path into the value - NGSI-LD's one bracket, members dotted inside it: R1 each time"
+echo "======================================================================================================"
+names 'q=address.city==Madrid - address[city]'                      'q=address.city==Madrid'
+names 'q=address.zone.name==north - address[zone.name]'             'q=address.zone.name==north'
+names "q=address.'post.code'==28001 - a member with a dot travels %2E-encoded" "q=address.'post.code'=='28001'"
+names "q=address.zone.name==south - none"                           "q=address.zone.name==south"
 echo
 echo
 
@@ -92,6 +95,7 @@ echo "==========================================================================
 names 'mq=temperature.accuracy<0.5'                                  'mq=temperature.accuracy<0.5'
 names 'q=temperature<25&mq=temperature.accuracy<0.5'                 'q=temperature<25&mq=temperature.accuracy<0.5'
 names 'q=temperature<25'                                             'q=temperature<25'
+names 'mq=temperature.calibration.lab.city==Bonn - temperature.calibration[lab.city]: R2' 'mq=temperature.calibration.lab.city==Bonn'
 echo
 echo
 
@@ -100,7 +104,7 @@ echo "09. Errors: 400"
 echo "==============="
 echo "mq=temperature - a metadata path is attribute.metadata"
 v2Get 'entities?mq=temperature'
-echo "q='a.b'==1 - NGSI-LD's q has no attribute name with a dot"
+echo "q='a.b'==1 - an NGSI-LD attribute name has no dot"
 v2Get "entities?q='a.b'==1"
 echo "q=name=='R1 - an unterminated quote"
 v2Get "entities?q=name=='R1"
@@ -189,12 +193,23 @@ Fiware-Total-Count: 1
     "name": "S1",
 
 
-05. A dot is a path into the value: q=address.city==Madrid - R1
-================================================================
-q=address.city==Madrid
+05. A dot is a path into the value - NGSI-LD's one bracket, members dotted inside it: R1 each time
+======================================================================================================
+q=address.city==Madrid - address[city]
 200
 Fiware-Total-Count: 1
     "name": "R1",
+q=address.zone.name==north - address[zone.name]
+200
+Fiware-Total-Count: 1
+    "name": "R1",
+q=address.'post.code'==28001 - a member with a dot travels %2E-encoded
+200
+Fiware-Total-Count: 1
+    "name": "R1",
+q=address.zone.name==south - none
+200
+Fiware-Total-Count: 0
 
 
 06. Unary: q=humidity - R1, R2; q=!humidity - R3, S1
@@ -234,6 +249,10 @@ q=temperature<25
 Fiware-Total-Count: 2
     "name": "Room two",
     "name": "R3",
+mq=temperature.calibration.lab.city==Bonn - temperature.calibration[lab.city]: R2
+200
+Fiware-Total-Count: 1
+    "name": "Room two",
 
 
 09. Errors: 400
@@ -245,11 +264,11 @@ Content-Type: application/json
   "description": "mq: a metadata path is attribute.metadata, at 'temperature'",
   "error": "BadRequest"
 }
-q='a.b'==1 - NGSI-LD's q has no attribute name with a dot
+q='a.b'==1 - an NGSI-LD attribute name has no dot
 400
 Content-Type: application/json
 {
-  "description": "q: a name in the attribute path has a character NGSI-LD's q cannot hold, at 'a.b'==1'",
+  "description": "q: an attribute or metadata name has a character an NGSI-LD name cannot hold, at 'a.b'==1'",
   "error": "BadRequest"
 }
 q=name=='R1 - an unterminated quote

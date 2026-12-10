@@ -46,7 +46,7 @@ header `NGSILD-Features: q` gets NGSI-LD's `q` (TS 104 175 § 7.2.3) instead:
 | Grouping | none | `(temperature>30\|humidity>80);type=="Room"` |
 | Strings | unquoted or single-quoted: `name==R1`, `name=='Room one'` | double-quoted: `name=="Room one"` |
 | `:` | the same as `==` | not accepted |
-| A dot | a path into the value: `address.city==Madrid` | a sub-attribute: `temperature.accuracy<0.5`; a path into the value is `address[city]=="Madrid"` |
+| A dot | a path into the value: `address.zone.name==north` | a sub-attribute: `temperature.accuracy<0.5`; a path into the value is one bracket, the members dotted inside it: `address[zone.name]=="north"` |
 | Metadata | `mq=temperature.accuracy<0.5`, AND'ed with `q` | in `q` itself, as sub-attributes; `mq` is a 400 |
 | Attribute kinds | Properties | also Relationships (`isIn=="urn:ngsi-ld:Building:B1"`), LanguageProperties, temporal values |
 
@@ -54,8 +54,12 @@ The NGSIv2 form is translated to NGSI-LD's `q`, so both are matched by the same 
 for Orion runs unchanged. `NGSILD-Features` is a comma-separated list of the features for which a request takes
 NGSI-LD's version. `q` is the only one today, and an unknown name is a 400.
 
-An NGSIv2 `q` that NGSI-LD's `q` has no way to express is a 400: an attribute name with a dot (`'a.b'==1`), and a
-value holding a double quote.
+A quoted member name inside the value may hold a dot (`address.'post.code'=='28001'`): it travels `%2E`-encoded,
+as NGSI-LD's `q` writes it (`address[post%2Ecode]`).
+
+An NGSIv2 `q` that NGSI-LD's `q` has no way to express is a 400: an attribute or metadata name with a character an
+NGSI-LD name cannot hold (`'a.b'==1`; TS 104 175 § 5.2.2.3: letters, digits and `_`), and a value holding a double
+quote.
 
 ### `type` takes expressions
 

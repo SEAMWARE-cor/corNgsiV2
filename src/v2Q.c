@@ -169,9 +169,39 @@ static bool qError(const char* param, const char* detail, const char* at)
 //
 // nameCharOk - a character an attribute or metadata name may have in the translated q
 //
+// A byte of a multi-byte UTF-8 character is let through: NGSI-LD's names are Unicode letters, digits and '_'.
+//
 static bool nameCharOk(char c)
 {
-  return ((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')) || (c == '_') || (c == '-');
+  return ((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')) || (c == '_') || (c == '-') || ((unsigned char) c >= 0x80);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// memberOut - a member name of the path into the value, as NGSI-LD's q carries it
+//
+// A compound value's member names are free text: any character q would read as syntax ('.', '[', an operator, ...)
+// travels %XX-encoded - NGSI-LD's q decodes each member of the value path.
+//
+static void memberOut(Out* outP, const char* start, const char* stop)
+{
+  static const char hex[] = "0123456789ABCDEF";
+
+  for (const char* cP = start; cP < stop; ++cP)
+  {
+    if (nameCharOk(*cP) == true)
+      outChar(outP, *cP);
+    else
+    {
+      unsigned char c = (unsigned char) *cP;
+
+      outChar(outP, '%');
+      outChar(outP, hex[c >> 4]);
+      outChar(outP, hex[c & 0xF]);
+    }
+  }
 }
 
 
@@ -218,18 +248,21 @@ static const char* builtinMember(const char* name, int len, bool mq)
 //
 // pathTranslate - an NGSIv2 attribute path, s up to end, as NGSI-LD's
 //
-// q:  attr.a.b       ->  attr[a][b]           (a path into the attribute's value)
-// mq: attr.md.a.b    ->  attr.md[a][b]        (the metadata is a sub-attribute)
+// q:  attr.a.b       ->  attr[a.b]            (a path into the attribute's value)
+// mq: attr.md.a.b    ->  attr.md[a.b]         (the metadata is a sub-attribute)
 //
+// NGSI-LD's q has ONE bracket, the members inside it dotted (TS 104 175 clause 7, ValuePath).
 // A builtin attribute (q) or builtin metadata (mq) is the NGSI-LD member it shows: builtinMember.
 //
-// A token may be single-quoted to hold a dot ('a.b'.c); NGSI-LD's q has no way to name an attribute with a dot, so
-// such a name is a 400 - as is any character NGSI-LD's q has no room for.
+// A token may be single-quoted to hold a dot ('a.b'.c). Inside the value it is a member name, and any character
+// travels: memberOut. As an attribute or metadata name it is a 400: an NGSI-LD name is letters, digits and '_'
+// (TS 104 175 5.2.2.3) - such an attribute is renamed when the database is migrated.
 //
 static bool pathTranslate(Out* outP, const char* s, const char* end, bool mq, const char* param, bool* timeP)
 {
   const char* path    = s;
   int         tokenNo = 0;
+  int         names   = (mq == true)? 2 : 1;   // the tokens that are names: attr (q), attr.md (mq); then the value path
   bool        time    = false;   // the last name is a time: a builtin attribute or metadata, or observedAt
 
   while (s < end)
@@ -257,10 +290,10 @@ static bool pathTranslate(Out* outP, const char* s, const char* end, bool mq, co
     if (stop == start)
       return qError(param, "empty name in attribute path", start);
 
-    for (const char* cP = start; cP < stop; ++cP)
+    for (const char* cP = start; (tokenNo < names) && (cP < stop); ++cP)
     {
       if (nameCharOk(*cP) == false)
-        return qError(param, "a name in the attribute path has a character NGSI-LD's q cannot hold", start);
+        return qError(param, "an attribute or metadata name has a character an NGSI-LD name cannot hold", start);
     }
 
     const char* member = ((tokenNo == 0) && (mq == false)) || ((tokenNo == 1) && (mq == true)) ? builtinMember(start, stop - start, mq) : NULL;
@@ -282,9 +315,8 @@ static bool pathTranslate(Out* outP, const char* s, const char* end, bool mq, co
     }
     else
     {
-      outChar(outP, '[');
-      outMem(outP, start, stop - start);
-      outChar(outP, ']');
+      outChar(outP, (tokenNo == names)? '[' : '.');
+      memberOut(outP, start, stop);
     }
 
     ++tokenNo;
@@ -301,6 +333,9 @@ static bool pathTranslate(Out* outP, const char* s, const char* end, bool mq, co
 
   if ((mq == true) && (tokenNo < 2))
     return qError(param, "a metadata path is attribute.metadata", path);
+
+  if (tokenNo > names)
+    outChar(outP, ']');
 
   if (timeP != NULL)
     *timeP = time && (tokenNo == ((mq == true) ? 2 : 1));   // the time itself, not a path into it
