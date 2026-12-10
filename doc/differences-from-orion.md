@@ -139,7 +139,7 @@ Each restriction is what lets one entity be the same entity through both APIs.
 | Entity key | id + type + service path: one id can be several entities | the id: one id is one entity | NGSI-LD's key is the id. The migration builds a unique id from the three, e.g. the type in a URN |
 | Names (types, attributes, metadata) | plain strings | expanded and compacted: see [Names](#names) | NGSI-LD names are IRIs |
 | A query with no selector | forwarded to the Context Providers | answered from the broker's own entities | NGSI-LD does not forward a query that selects nothing (too wide, TS 104 175 § 10.4.3.4) |
-| `typePattern` in `POST /v2/op/query` | a regular expression on the type | a 400 | an entity type is an NGSI-LD type (an IRI): NGSI-LD selects types by name, not by pattern |
+| `typePattern` in `POST /v2/op/query` | a regular expression on the type | a 400 | an entity type is an NGSI-LD type (an IRI): NGSI-LD queries select types by name, no store takes a pattern. A subscription has one: `x-ngsiv2-typePattern` ([type patterns](../README.md#type-patterns)) |
 | An item of `entities` with no `type` in `POST /v2/op/query` | any type, forwarded | any type, answered from the broker's own entities | an NGSI-LD EntitySelector of any type (`"*"`) implies local scope (TS 104 175 § 5.2.6.6.3) |
 
 ## Names
