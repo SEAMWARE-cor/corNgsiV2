@@ -119,6 +119,24 @@ NGSIv2's `alterationTypes` in NGSI-LD: `entityCreate` is `entityCreated`, `entit
 `entityUpdated` (it wins over `entityChange`: every update), `entityChange` `entityUpdated` with `x-ngsiv2-notifyOn`;
 none (NGSIv2's default: create and change) `entityCreated` and `entityUpdated` with `x-ngsiv2-notifyOn` `"change"`.
 
+### Only the changed attributes
+
+NGSI-LD's notification of an update carries the whole entity (within `notification.attributes`). NGSIv2's
+`onlyChangedAttrs` is the notification member `x-ngsiv2-onlyChangedAttrs`: `true` - only the attributes the update
+wrote.
+
+    "notification": {
+      "format": "x-ngsiv2-normalized",
+      "x-ngsiv2-onlyChangedAttrs": true,
+      "endpoint": { "uri": "http://receiver:8080/notify" }
+    }
+
+Within `notification.attributes`, an update that wrote nothing of them still notifies, with `id` and `type` alone. With
+`x-ngsiv2-notifyOn`, only the attributes whose change reached its level ([Which updates notify](#which-updates-notify)):
+with `"valueChange"`, an attribute written again with the same value is left out. A create, a delete and a throttled
+notification carry the whole entity. Refused (400): anything but a boolean. It needs no plugin and any notification
+format.
+
 ## How NGSI-LD is shown as NGSIv2
 
 How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-orion.md](doc/differences-from-orion.md).
