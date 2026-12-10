@@ -54,6 +54,36 @@ Refused (400): another `x-ngsiv2-` name, `showChanges` true, an `endpoint.accept
 and any of the formats on a broker without the plugin. A subscription stored with one, on a broker started without
 the plugin, notifies nothing: each notification counts as failed.
 
+### Custom notifications
+
+NGSIv2's `httpCustom` is the endpoint member `x-ngsiv2-httpCustom`, with one of the formats above. Its template is
+kept as it was sent - a core term typed `@json`, its names never expanded - and filled in for each entity notified
+(one notification per entity):
+
+| Member | |
+|---|---|
+| `url` | where to send (`http://` or `https://`); else the endpoint's `uri` |
+| `qs` | URL parameters, added to the URL; one that comes out empty is not sent |
+| `headers` | request headers, over NGSIv2's own; one that comes out empty is not sent; a `Content-Type` is the body's |
+| `method` | `GET`, `PUT`, `POST` (the default), `DELETE`, `PATCH`, `HEAD`, `OPTIONS` |
+| `payload` | the body, a text: `text/plain`, `Ngsiv2-AttrsFormat: custom`; `null`: no body (and no `Content-Type`) |
+| `json` | the body, JSON: `application/json`, `Ngsiv2-AttrsFormat: custom`; a string that is one macro and nothing else becomes its value as it is (a number stays a number, `null` for an attribute the entity has not) |
+| `ngsi` | `id`, `type` and attributes (`value`, `type`, `metadata`) put over the entity; the notification is then the format's |
+| `timeout` | milliseconds, over the endpoint's `timeout` |
+
+`payload`, `json` and `ngsi` are one of them; none of them: the format's notification. The macros, in `url`, `qs`
+and `headers` values, `payload`, and the strings of `json` and `ngsi`: `${id}`, `${type}`, `${service}`,
+`${servicePath}`, `${authToken}` (none: empty) and `${<attribute>}` - the attribute's value, a string as it is,
+any other value as JSON, nothing for an attribute the entity has not.
+
+    "endpoint": { "uri": "http://receiver:8080/notify",
+                  "x-ngsiv2-httpCustom": { "url": "http://receiver:8080/rooms/${id}", "method": "PUT",
+                                           "headers": { "X-Room": "${name}" },
+                                           "json": { "room": "${id}", "t": "${temperature}" } } }
+
+Refused (400): an unknown member, a wrong type, two of `payload` / `json` / `ngsi`, a format that is not NGSIv2's,
+a broker without the plugin. Not done: JEXL expressions in `${...}` (Orion 3.10+), `mqttCustom`.
+
 ## How NGSI-LD is shown as NGSIv2
 
 How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-orion.md](doc/differences-from-orion.md).

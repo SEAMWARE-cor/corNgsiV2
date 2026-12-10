@@ -15,7 +15,7 @@
 
 #include "plugin/ApiPlugin.h"                           // ApiPlugin
 
-#include "v2Notify.h"                                   // v2NotifyRender
+#include "v2Notify.h"                                   // v2NotifyRender, v2NotifyCustomCheck
 #include "v2Entities.h"                                 // v2GetEntities, v2GetEntity, v2GetEntityAttrs, v2GetEntityAttr, v2GetEntityAttrValue
 #include "v2Problem.h"                                  // v2ProblemRender
 #include "v2Q.h"                                        // v2ParamHook
@@ -104,5 +104,6 @@ __attribute__((visibility("default"))) void apiRegister(ApiPlugin* pluginP)
   //
   // A subscription's notifications in NGSIv2's formats (notification.format x-ngsiv2-*): rendered here (v2Notify.c)
   //
-  ldNotifyV2Hook = v2NotifyRender;
+  ldNotifyV2Hook        = v2NotifyRender;
+  ldNotifyV2CustomCheck = v2NotifyCustomCheck;   // and custom notifications (notification.endpoint member x-ngsiv2-httpCustom)
 }

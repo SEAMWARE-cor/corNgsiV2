@@ -22,4 +22,13 @@
 //
 extern int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, LdNotifyBody** bodyVP, CorAlloc* allocP);
 
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2NotifyCustomCheck - an x-ngsiv2-httpCustom as sent: NULL when right, else what is wrong (corNgsild's LdNotifyV2CustomCheck)
+//
+extern const char* v2NotifyCustomCheck(CorNode* httpCustomP);
+
 #endif  // V2_NOTIFY_H_
