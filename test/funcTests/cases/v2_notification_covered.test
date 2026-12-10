@@ -1,0 +1,142 @@
+#
+# FILE            v2_notification_covered.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# notification.x-ngsiv2-covered (NGSIv2's covered): each attribute of notification.attributes the entity has not is in
+# the notification, null - normalized {"type": "None", "value": null, "metadata": {}}, keyValues null. Refused: not a
+# boolean, an NGSI-LD format, no notification.attributes, x-ngsiv2-onlyChangedAttrs.
+#
+--NAME--
+ngsiv2 - x-ngsiv2-covered: the attributes of notification.attributes the entity has not, null
+
+--TAGS--
+ngsiv2 subscriptions notifications
+
+--INIT--
+brokerStart
+receiverStart
+
+--RUN--
+SUB='{ "id": "urn:ngsi-ld:Subscription:SID", "type": "Subscription", "entities": [ { "id": "urn:ngsi-ld:Room:SID", "type": "Room" } ], "notification": { NOTIF "endpoint": { "uri": "http://localhost:'$V2_RCV_PORT'/notify" } } }'
+
+sub() {
+  local s="${SUB//SID/$1}"
+  curl -s -w '%{http_code}\n' -X POST "localhost:$V2_PORT/ngsi-ld/v1/subscriptions" -H 'Content-Type: application/json' -d "${s/NOTIF/$2}" | \
+    python3 -c 'import sys, json
+text = sys.stdin.read()
+body, code = text[:-4], text[-4:]
+print(code.strip())
+if body:
+  print("  " + json.loads(body)["detail"])'
+}
+
+room() {
+  ldCreate '{ "id": "urn:ngsi-ld:Room:'$1'", "type": "Room", "temperature": { "type": "Property", "value": 21.5 } }'
+  receiverWait 1
+  receiverDump
+}
+
+echo "01. Refused: \"yes\"; true with an NGSI-LD format; without attributes; with x-ngsiv2-onlyChangedAttrs"
+echo "===================================================================================================="
+sub X1 '"format": "x-ngsiv2-normalized", "attributes": [ "temperature" ], "x-ngsiv2-covered": "yes",'
+sub X2 '"format": "normalized", "attributes": [ "temperature" ], "x-ngsiv2-covered": true,'
+sub X3 '"format": "x-ngsiv2-normalized", "x-ngsiv2-covered": true,'
+sub X4 '"format": "x-ngsiv2-normalized", "attributes": [ "temperature" ], "x-ngsiv2-covered": true, "x-ngsiv2-onlyChangedAttrs": true,'
+echo
+echo
+
+
+echo "02. N (x-ngsiv2-normalized) and K (x-ngsiv2-keyValues), attributes temperature + humidity, covered"
+echo "=================================================================================================="
+sub N '"format": "x-ngsiv2-normalized", "attributes": [ "temperature", "humidity" ], "x-ngsiv2-covered": true,'
+sub K '"format": "x-ngsiv2-keyValues", "attributes": [ "temperature", "humidity" ], "x-ngsiv2-covered": true,'
+echo
+echo
+
+
+echo "03. Room N created (temperature) - humidity None/null"
+echo "====================================================="
+room N
+echo
+echo
+
+
+echo "04. Room K created (temperature) - humidity null"
+echo "================================================"
+room K
+echo
+echo
+
+
+--EXPECT--
+01. Refused: "yes"; true with an NGSI-LD format; without attributes; with x-ngsiv2-onlyChangedAttrs
+====================================================================================================
+400
+  'notification.x-ngsiv2-covered' must be a boolean
+400
+  'notification.x-ngsiv2-covered' needs an NGSIv2 format (x-ngsiv2-*)
+400
+  'notification.x-ngsiv2-covered' needs 'notification.attributes'
+400
+  'notification.x-ngsiv2-covered' cannot be true with 'notification.x-ngsiv2-onlyChangedAttrs'
+
+
+02. N (x-ngsiv2-normalized) and K (x-ngsiv2-keyValues), attributes temperature + humidity, covered
+==================================================================================================
+201
+201
+
+
+03. Room N created (temperature) - humidity None/null
+=====================================================
+201
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "humidity": {
+        "metadata": {},
+        "type": "None",
+        "value": null
+      },
+      "id": "urn:ngsi-ld:Room:N",
+      "temperature": {
+        "metadata": {},
+        "type": "Number",
+        "value": 21.5
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "urn:ngsi-ld:Subscription:N"
+}
+
+
+04. Room K created (temperature) - humidity null
+================================================
+201
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: keyValues
+{
+  "data": [
+    {
+      "humidity": null,
+      "id": "urn:ngsi-ld:Room:K",
+      "temperature": 21.5,
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "urn:ngsi-ld:Subscription:K"
+}
+
+
+--TEARDOWN--
+receiverStop
+brokerStop

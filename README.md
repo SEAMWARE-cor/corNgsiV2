@@ -137,6 +137,23 @@ with `"valueChange"`, an attribute written again with the same value is left out
 notification carry the whole entity. Refused (400): anything but a boolean. It needs no plugin and any notification
 format.
 
+### Covered attributes
+
+NGSIv2's `covered` is the notification member `x-ngsiv2-covered`: `true` - each attribute of `notification.attributes`
+the entity has not is in the notification all the same, null: `{"type": "None", "value": null, "metadata": {}}`, in
+keyValues `null`. `x-ngsiv2-values` has it null in its place without it.
+
+    "notification": {
+      "format": "x-ngsiv2-normalized",
+      "attributes": [ "temperature", "humidity" ],
+      "x-ngsiv2-covered": true,
+      "endpoint": { "uri": "http://receiver:8080/notify" }
+    }
+
+Refused (400): anything but a boolean; and `true` with an NGSI-LD format (NGSI-LD has no null attribute), without
+`notification.attributes`, or with `x-ngsiv2-onlyChangedAttrs` (that leaves out attributes the entity has: null would say
+it has not).
+
 ## How NGSI-LD is shown as NGSIv2
 
 How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-orion.md](doc/differences-from-orion.md).
