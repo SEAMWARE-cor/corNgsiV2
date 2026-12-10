@@ -239,7 +239,7 @@ static CorNode* macroValue(Macros* macrosP, const char* name, int len)
 static char* macroText(Macros* macrosP, const char* text)
 {
   int   size = strlen(text) + 1;
-  char* outP;
+  char* outP   = NULL;
   int   outLen = 0;
 
   //
