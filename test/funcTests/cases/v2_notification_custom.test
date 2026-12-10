@@ -1,0 +1,230 @@
+#
+# FILE            v2_notification_custom.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# NGSIv2's custom notifications in NGSI-LD: notification.endpoint member x-ngsiv2-httpCustom, with an NGSIv2 format.
+# Its template is kept verbatim (GET), and filled in for each entity notified: url, qs, headers, method, timeout,
+# and the body - payload (text/plain; null: none), json (a value where a string is one ${...}) or ngsi (patched over
+# the entity, then the format); none of them: the format's notification. Macros: ${id}, ${type}, ${service},
+# ${servicePath}, an attribute's value; an attribute the entity has not: nothing (null in json). A header or a qs
+# parameter that comes out empty is not sent. Refused: no NGSIv2 format, a wrong template, no plugin.
+#
+--NAME--
+ngsiv2 - custom notifications: x-ngsiv2-httpCustom, its macros filled in per entity
+
+--TAGS--
+ngsiv2 subscriptions notifications
+
+--INIT--
+brokerStart
+cpStart
+receiverStart
+
+--RUN--
+RCV="http://localhost:$V2_RCV_PORT"
+
+customSub() {   # <subscription id> <entity id> <format> <httpCustom>
+  ldPost subscriptions '{ "id": "urn:ngsi-ld:Subscription:'$1'", "type": "Subscription", "entities": [ { "id": "urn:ngsi-ld:Room:'$2'", "type": "Room" } ], "notification": { "format": "'$3'", "endpoint": { "uri": "'$RCV'/notify", "x-ngsiv2-httpCustom": '"$4"' } } }'
+}
+
+subShow() {
+  curl -s -w '\n%{http_code}\n' -X POST "localhost:${2:-$V2_PORT}/ngsi-ld/v1/subscriptions" -H 'Content-Type: application/json' -d "$1"
+}
+
+room() {
+  ldCreate '{ "id": "urn:ngsi-ld:Room:'$1'", "type": "Room", "temperature": { "type": "Property", "value": 21.5 }, "name": { "type": "Property", "value": "room '$1'" } }' > /dev/null
+  receiverWait 1
+  receiverDump
+}
+
+echo "01. Five custom subscriptions, one per entity"
+echo "============================================="
+customSub C1 R1 x-ngsiv2-normalized '{ "url": "'$RCV'/c1/${id}", "method": "PUT", "qs": { "t": "${temperature}", "none": "${nothing}" }, "headers": { "X-Room": "${name}", "X-Empty": "${nothing}", "Fiware-ServicePath": "" }, "timeout": 2000 }'
+customSub C2 R2 x-ngsiv2-normalized '{ "payload": "Room ${id} (${type}) is at ${temperature} - service [${service}] path ${servicePath}" }'
+customSub C3 R3 x-ngsiv2-normalized '{ "json": { "room": "${id}", "t": "${temperature}", "label": "T=${temperature}", "missing": "${nothing}", "list": [ "${name}", 1 ] }, "headers": { "Content-Type": "application/x-room+json" } }'
+customSub C4 R4 x-ngsiv2-keyValues '{ "ngsi": { "id": "${id}-copy", "type": "Copy", "label": { "value": "${name}", "type": "Text" } } }'
+customSub C5 R5 x-ngsiv2-normalized '{ "url": "'$RCV'/c5", "method": "DELETE", "payload": null }'
+echo
+echo
+
+
+echo "02. GET C1 - the template as it was sent, names and macros verbatim"
+echo "==================================================================="
+curl -s "localhost:$V2_PORT/ngsi-ld/v1/subscriptions/urn:ngsi-ld:Subscription:C1" | python3 -c 'import sys, json; print(json.dumps(json.load(sys.stdin)["notification"], indent=2, sort_keys=True))'
+echo
+echo
+
+
+echo "03. R1 - PUT to /c1/<id>, qs t (none left out), X-Room, X-Empty and Fiware-ServicePath not sent"
+echo "================================================================================================"
+room R1
+echo
+echo
+
+
+echo "04. R2 - payload: text/plain, Ngsiv2-AttrsFormat custom"
+echo "======================================================="
+room R2
+echo
+echo
+
+
+echo "05. R3 - json: a value where a string is one macro, its Content-Type from headers"
+echo "================================================================================="
+room R3
+echo
+echo
+
+
+echo "06. R4 - ngsi: id, type and an attribute over the entity, then keyValues"
+echo "========================================================================"
+room R4
+echo
+echo
+
+
+echo "07. R5 - payload null: DELETE with no body, and no Content-Type"
+echo "================================================================"
+room R5
+echo
+echo
+
+
+echo "08. Refused: with an NGSI-LD format, an unknown member, payload and json, a bad method, on a broker without the plugin"
+echo "======================================================================================================================"
+subShow '{ "type": "Subscription", "entities": [ { "type": "Room" } ], "notification": { "endpoint": { "uri": "http://localhost:9999/n", "x-ngsiv2-httpCustom": { "payload": "x" } } } }'
+subShow '{ "type": "Subscription", "entities": [ { "type": "Room" } ], "notification": { "format": "x-ngsiv2-normalized", "endpoint": { "uri": "http://localhost:9999/n", "x-ngsiv2-httpCustom": { "body": "x" } } } }'
+subShow '{ "type": "Subscription", "entities": [ { "type": "Room" } ], "notification": { "format": "x-ngsiv2-normalized", "endpoint": { "uri": "http://localhost:9999/n", "x-ngsiv2-httpCustom": { "payload": "x", "json": {} } } } }'
+subShow '{ "type": "Subscription", "entities": [ { "type": "Room" } ], "notification": { "format": "x-ngsiv2-normalized", "endpoint": { "uri": "http://localhost:9999/n", "x-ngsiv2-httpCustom": { "method": "SEND" } } } }'
+subShow '{ "type": "Subscription", "entities": [ { "type": "Room" } ], "notification": { "endpoint": { "uri": "http://localhost:9999/n", "x-ngsiv2-httpCustom": { "payload": "x" } } } }' $V2_CP_PORT
+echo
+echo
+
+
+--EXPECT--
+01. Five custom subscriptions, one per entity
+=============================================
+201
+201
+201
+201
+201
+
+
+02. GET C1 - the template as it was sent, names and macros verbatim
+===================================================================
+{
+  "endpoint": {
+    "uri": "http://localhost:19128/notify",
+    "x-ngsiv2-httpCustom": {
+      "headers": {
+        "Fiware-ServicePath": "",
+        "X-Empty": "${nothing}",
+        "X-Room": "${name}"
+      },
+      "method": "PUT",
+      "qs": {
+        "none": "${nothing}",
+        "t": "${temperature}"
+      },
+      "timeout": 2000,
+      "url": "http://localhost:19128/c1/${id}"
+    }
+  },
+  "format": "x-ngsiv2-normalized"
+}
+
+
+03. R1 - PUT to /c1/<id>, qs t (none left out), X-Room, X-Empty and Fiware-ServicePath not sent
+================================================================================================
+PUT /c1/urn:ngsi-ld:Room:R1?t=21.5
+Content-Type: application/json
+Ngsiv2-AttrsFormat: normalized
+X-Room: room R1
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:R1",
+      "name": {
+        "metadata": {},
+        "type": "Text",
+        "value": "room R1"
+      },
+      "temperature": {
+        "metadata": {},
+        "type": "Number",
+        "value": 21.5
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "urn:ngsi-ld:Subscription:C1"
+}
+
+
+04. R2 - payload: text/plain, Ngsiv2-AttrsFormat custom
+=======================================================
+POST /notify
+Content-Type: text/plain
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: custom
+Room urn:ngsi-ld:Room:R2 (Room) is at 21.5 - service [] path /
+
+
+05. R3 - json: a value where a string is one macro, its Content-Type from headers
+=================================================================================
+POST /notify
+Content-Type: application/x-room+json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: custom
+{"room":"urn:ngsi-ld:Room:R3","t":21.5,"label":"T=21.5","missing":null,"list":["room R3",1]}
+
+
+06. R4 - ngsi: id, type and an attribute over the entity, then keyValues
+========================================================================
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: keyValues
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:R4-copy",
+      "label": "room R4",
+      "name": "room R4",
+      "temperature": 21.5,
+      "type": "Copy"
+    }
+  ],
+  "subscriptionId": "urn:ngsi-ld:Subscription:C4"
+}
+
+
+07. R5 - payload null: DELETE with no body, and no Content-Type
+================================================================
+DELETE /c5
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: custom
+(no body)
+
+
+08. Refused: with an NGSI-LD format, an unknown member, payload and json, a bad method, on a broker without the plugin
+======================================================================================================================
+{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.endpoint.x-ngsiv2-httpCustom' needs an NGSIv2 'notification.format' (x-ngsiv2-normalized, ...)"}
+400
+{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.endpoint.x-ngsiv2-httpCustom': unknown member - url, headers, qs, method, payload, json, ngsi, timeout"}
+400
+{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.endpoint.x-ngsiv2-httpCustom': payload, json and ngsi: one of them"}
+400
+{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.endpoint.x-ngsiv2-httpCustom': method must be one of GET, PUT, POST, DELETE, PATCH, HEAD, OPTIONS"}
+400
+{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.endpoint.x-ngsiv2-httpCustom' needs the NGSIv2 API plugin (--apiPlugins ngsiv2)"}
+400
+
+
+--TEARDOWN--
+receiverStop
+cpStop
+brokerStop

@@ -27,15 +27,22 @@
 //
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
-#include <string.h>                                     // strcmp, strlen, memcpy
+#include <string.h>                                     // strcmp, strlen, memcpy, memset, strchr, strstr
+#include <strings.h>                                    // strcasecmp
 
 #include "corAlloc/CorAlloc.h"                          // CorAlloc
 #include "corAlloc/corAlloc.h"                          // corAlloc
 #include "corTree/CorNode.h"                            // CorNode, CorArray, CorString
 #include "corTree/corTreeBuilder.h"                     // corTreeObject, corTreeString, corTreeChildAdd, corTreeChildRemove
 #include "corTree/corTreeLookup.h"                      // corTreeLookup
+#include "corTree/corTreeClone.h"                       // corTreeClone
+#include "corTree/corTreeChildReplace.h"                // corTreeChildReplace
+#include "corJson/corJsonRender.h"                      // corJsonFastRender
+#include "corJson/corJsonRenderSize.h"                  // corJsonFastRenderSize
 #include "corJsonld/corLdCompactTree.h"                 // corLdCompactTree, corLdCompactTreeWith
 #include "corJsonld/corLdDownload.h"                    // corLdContextFromUrl
+#include "corJsonld/corLdCompact.h"                     // corLdCompact
+#include "corJsonld/corLdInit.h"                        // corLdCoreContext
 #include "corNgsild/CorNgsild.h"                        // ldDefaultContextUrl
 #include "corNgsild/LdFormat.h"                         // LdFormat*
 #include "corNgsild/LdSubCache.h"                       // LdSubCacheItem
@@ -44,7 +51,7 @@
 #include "corNgsild/ldNotifyV2.h"                       // LdNotifyBody
 
 #include "v2EntityFromLd.h"                             // v2EntityFromLd, V2Projection
-#include "v2Values.h"                                   // v2ValuesRows
+#include "v2Values.h"                                   // v2ValuesRows, v2ValuesOf
 #include "v2Notify.h"                                   // Own interface
 
 
@@ -111,11 +118,15 @@ static const char* servicePathAdd(const char* list, const char* servicePath, Cor
 
 // -----------------------------------------------------------------------------
 //
-// headersSet - the headers of one NGSIv2 notification
+// bodyInit - a body with room for n headers, NGSIv2's own put first: Ngsiv2-AttrsFormat, Fiware-Service (not on the
+//            default tenant), Fiware-ServicePath
 //
-static void headersSet(LdNotifyBody* bodyP, const char* attrsFormat, const char* tenant, const char* servicePath)
+static void bodyInit(LdNotifyBody* bodyP, int n, const char* attrsFormat, const char* tenant, const char* servicePath, CorAlloc* allocP)
 {
-  bodyP->headerN = 0;
+  memset(bodyP, 0, sizeof(LdNotifyBody));
+
+  bodyP->headerNameV  = (const char**) corAlloc(allocP, (n + 3) * sizeof(char*));
+  bodyP->headerValueV = (const char**) corAlloc(allocP, (n + 3) * sizeof(char*));
 
   bodyP->headerNameV[bodyP->headerN]  = "Ngsiv2-AttrsFormat";
   bodyP->headerValueV[bodyP->headerN] = attrsFormat;
@@ -137,25 +148,450 @@ static void headersSet(LdNotifyBody* bodyP, const char* attrsFormat, const char*
 
 // -----------------------------------------------------------------------------
 //
+// headerSet - a header of a custom notification, over one of the same name (any case); an empty value: not sent
+//
+static void headerSet(LdNotifyBody* bodyP, const char* name, const char* value)
+{
+  for (int ix = 0; ix < bodyP->headerN; ix++)
+  {
+    if (strcasecmp(bodyP->headerNameV[ix], name) != 0)
+      continue;
+
+    if (value[0] != 0)
+      bodyP->headerValueV[ix] = value;
+    else
+    {
+      for (int jx = ix + 1; jx < bodyP->headerN; jx++)
+      {
+        bodyP->headerNameV[jx - 1]  = bodyP->headerNameV[jx];
+        bodyP->headerValueV[jx - 1] = bodyP->headerValueV[jx];
+      }
+      bodyP->headerN--;
+    }
+
+    return;
+  }
+
+  if (value[0] == 0)
+    return;
+
+  bodyP->headerNameV[bodyP->headerN]  = name;
+  bodyP->headerValueV[bodyP->headerN] = value;
+  bodyP->headerN++;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// Macros - what a ${...} of a custom notification is replaced with, for one entity
+//
+typedef struct Macros
+{
+  CorNode*     entityP;       // the entity, NGSIv2 normalized, its names compacted
+  const char*  service;       // the tenant ("" on the default one)
+  const char*  servicePath;
+  CorAlloc*    allocP;
+} Macros;
+
+
+
+// -----------------------------------------------------------------------------
+//
+// macroValue - the value of ${name}: id, type, service, servicePath, authToken (none: ""), else the attribute's value;
+//              NULL for an attribute the entity has not
+//
+static CorNode* macroValue(Macros* macrosP, const char* name, int len)
+{
+  char nameBuf[256];
+
+  if (len >= (int) sizeof(nameBuf))
+    return NULL;
+
+  memcpy(nameBuf, name, len);
+  nameBuf[len] = 0;
+
+  if (strcmp(nameBuf, "service") == 0)
+    return corTreeString(macrosP->allocP, NULL, macrosP->service);
+  if (strcmp(nameBuf, "servicePath") == 0)
+    return corTreeString(macrosP->allocP, NULL, macrosP->servicePath);
+  if (strcmp(nameBuf, "authToken") == 0)
+    return corTreeString(macrosP->allocP, NULL, "");
+
+  CorNode* memberP = corTreeLookup(macrosP->entityP, nameBuf);
+
+  if (memberP == NULL)
+    return NULL;
+
+  if ((strcmp(nameBuf, "id") == 0) || (strcmp(nameBuf, "type") == 0))
+    return memberP;
+
+  return (memberP->type == CorObject) ? corTreeLookup(memberP, "value") : NULL;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// macroText - a text with each ${name} replaced: a string as it is, any other value as JSON, nothing for an attribute
+//             the entity has not
+//
+static char* macroText(Macros* macrosP, const char* text)
+{
+  int   size = strlen(text) + 1;
+  char* outP;
+  int   outLen = 0;
+
+  //
+  // The size first: each value rendered once more is cheap, and texts are short
+  //
+  for (int pass = 0; pass < 2; pass++)
+  {
+    const char* p = text;
+
+    if (pass == 1)
+      outP = corAlloc(macrosP->allocP, size);
+
+    outLen = 0;
+    while (*p != 0)
+    {
+      const char* end = ((p[0] == '$') && (p[1] == '{')) ? strchr(p, '}') : NULL;
+
+      if (end == NULL)
+      {
+        if (pass == 1)
+          outP[outLen] = *p;
+        ++outLen;
+        ++p;
+        continue;
+      }
+
+      CorNode*    valueP = macroValue(macrosP, &p[2], (int) (end - &p[2]));
+      const char* str    = "";
+
+      if ((valueP != NULL) && (valueP->type == CorString))
+        str = valueP->value.s;
+      else if (valueP != NULL)
+      {
+        char* json = corAlloc(macrosP->allocP, corJsonFastRenderSize(valueP) + 1);
+
+        corJsonFastRender(valueP, json);
+        str = json;
+      }
+
+      int len = strlen(str);
+
+      if (pass == 0)
+        size += len;
+      else
+        memcpy(&outP[outLen], str, len);
+
+      outLen += len;
+      p       = end + 1;
+    }
+  }
+
+  outP[outLen] = 0;
+  return outP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// macroTree - a JSON template with its macros replaced, in place: a string that is one ${name} and nothing else
+//             becomes the value, as it is (a number stays a number; null for an attribute the entity has not); in any
+//             other string each ${name} is replaced as in a text
+//
+static void macroTree(Macros* macrosP, CorNode* containerP)
+{
+  CorNode* nodeP = containerP->value.head;
+
+  while (nodeP != NULL)
+  {
+    CorNode* nextP = nodeP->next;
+
+    if ((nodeP->type == CorObject) || (nodeP->type == CorArray))
+      macroTree(macrosP, nodeP);
+    else if (nodeP->type == CorString)
+    {
+      const char* s   = nodeP->value.s;
+      int         len = strlen(s);
+
+      if ((len > 3) && (s[0] == '$') && (s[1] == '{') && (s[len - 1] == '}') && (strchr(&s[2], '}') == &s[len - 1]))
+      {
+        CorNode* valueP = macroValue(macrosP, &s[2], len - 3);
+        CorNode* newP   = (valueP != NULL) ? corTreeClone(macrosP->allocP, valueP) : corTreeNull(macrosP->allocP, NULL);
+
+        ldNodeRename(newP, nodeP->name);
+        corTreeChildReplace(containerP, nodeP, newP);
+      }
+      else if (strstr(s, "${") != NULL)
+        nodeP->value.s = macroText(macrosP, s);
+    }
+
+    nodeP = nextP;
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// urlEncodeAdd - a URL query component, percent-encoded, at the end of buf
+//
+static int urlEncodeAdd(char* buf, int at, const char* s)
+{
+  static const char hex[] = "0123456789ABCDEF";
+
+  for (const unsigned char* p = (const unsigned char*) s; *p != 0; p++)
+  {
+    if (((*p >= 'a') && (*p <= 'z')) || ((*p >= 'A') && (*p <= 'Z')) || ((*p >= '0') && (*p <= '9')) || (strchr("-._~", *p) != NULL))
+      buf[at++] = *p;
+    else
+    {
+      buf[at++] = '%';
+      buf[at++] = hex[*p >> 4];
+      buf[at++] = hex[*p & 0xF];
+    }
+  }
+
+  return at;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// urlWithQs - a custom notification's URL, its qs added (a parameter whose value is empty is left out)
+//
+static const char* urlWithQs(Macros* macrosP, const char* url, CorNode* qsP)
+{
+  int size = strlen(url) + 1;
+
+  for (CorNode* paramP = qsP->value.head; paramP != NULL; paramP = paramP->next)
+    size += 3 * (strlen(paramP->name) + strlen(macroText(macrosP, paramP->value.s))) + 2;
+
+  char* buf = corAlloc(macrosP->allocP, size);
+  int   at  = strlen(url);
+  char  sep = (strchr(url, '?') != NULL) ? '&' : '?';
+
+  memcpy(buf, url, at);
+
+  for (CorNode* paramP = qsP->value.head; paramP != NULL; paramP = paramP->next)
+  {
+    const char* value = macroText(macrosP, paramP->value.s);
+
+    if (value[0] == 0)
+      continue;
+
+    buf[at++] = sep;
+    at        = urlEncodeAdd(buf, at, paramP->name);
+    buf[at++] = '=';
+    at        = urlEncodeAdd(buf, at, value);
+    sep       = '&';
+  }
+
+  buf[at] = 0;
+  return buf;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// keyValuesOf - an NGSIv2 normalized entity made keyValues, in place: each attribute its value
+//
+static void keyValuesOf(CorNode* entityP)
+{
+  CorNode* memberP = entityP->value.head;
+
+  while (memberP != NULL)
+  {
+    CorNode* nextP  = memberP->next;
+    CorNode* valueP = (memberP->type == CorObject) ? corTreeLookup(memberP, "value") : NULL;
+
+    if (valueP != NULL)
+    {
+      corTreeChildRemove(memberP, valueP);
+      ldNodeRename(valueP, memberP->name);
+      corTreeChildReplace(entityP, memberP, valueP);
+    }
+
+    memberP = nextP;
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// ngsiPatch - a custom notification's ngsi (its macros replaced) over the entity: id and type replaced, its
+//             attributes added or replaced
+//
+static void ngsiPatch(CorNode* entityP, CorNode* ngsiP)
+{
+  CorNode* memberP = ngsiP->value.head;
+
+  while (memberP != NULL)
+  {
+    CorNode* nextP = memberP->next;
+    CorNode* oldP  = corTreeLookup(entityP, memberP->name);
+
+    corTreeChildRemove(ngsiP, memberP);
+
+    if (oldP != NULL)
+      corTreeChildReplace(entityP, oldP, memberP);
+    else
+      corTreeChildAdd(entityP, memberP);
+
+    memberP = nextP;
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// customRender - one custom notification (x-ngsiv2-httpCustom), of one entity (NGSIv2 normalized, compacted)
+//
+// payload: the text, text/plain (null: no body); json: the JSON, application/json - the Ngsiv2-AttrsFormat of both
+// "custom". Else the notification of the format (subscriptionId + data, the entity alone for a simplified one), the
+// entity patched by ngsi when there is one. The headers of the template over NGSIv2's own (a Content-Type in them is
+// the body's); qs added to the URL - the template's url, else the endpoint's uri; method and timeout.
+//
+static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* entityP, const char* tenant, const char* servicePath, char** attrsV, CorAlloc* allocP)
+{
+  CorNode*    hcP         = itemP->v2HttpCustom;
+  CorNode*    urlP        = corTreeLookup(hcP, "url");
+  CorNode*    headersP    = corTreeLookup(hcP, "headers");
+  CorNode*    qsP         = corTreeLookup(hcP, "qs");
+  CorNode*    methodP     = corTreeLookup(hcP, "method");
+  CorNode*    payloadP    = corTreeLookup(hcP, "payload");
+  CorNode*    jsonP       = corTreeLookup(hcP, "json");
+  CorNode*    ngsiP       = corTreeLookup(hcP, "ngsi");
+  CorNode*    timeoutP    = corTreeLookup(hcP, "timeout");
+  LdFormat    format      = itemP->format;
+  const char* attrsFormat = ((payloadP != NULL) || (jsonP != NULL)) ? "custom" : &ldFormatToString(format)[sizeof("x-ngsiv2-") - 1];
+  int         headers     = 0;
+  Macros      macros      = { entityP, (tenant != NULL) ? tenant : "", servicePath, allocP };
+
+  if (headersP != NULL)
+  {
+    for (CorNode* hP = headersP->value.head; hP != NULL; hP = hP->next)
+      ++headers;
+  }
+
+  bodyInit(bodyP, headers, attrsFormat, tenant, servicePath, allocP);
+
+  //
+  // The body
+  //
+  if (payloadP != NULL)
+  {
+    bodyP->contentType = "text/plain";
+
+    if (payloadP->type == CorNull)
+      bodyP->noBody = true;
+    else
+      bodyP->text = macroText(&macros, payloadP->value.s);
+  }
+  else if (jsonP != NULL)
+  {
+    CorNode* treeP = corTreeClone(allocP, jsonP);
+
+    ldNodeRename(treeP, NULL);
+    macroTree(&macros, treeP);
+    bodyP->treeP = treeP;
+  }
+  else
+  {
+    if (ngsiP != NULL)
+    {
+      CorNode* patchP = corTreeClone(allocP, ngsiP);
+
+      macroTree(&macros, patchP);
+      ngsiPatch(entityP, patchP);
+    }
+
+    bool     simplified = (format == LdFormatV2SimplifiedNormalized) || (format == LdFormatV2SimplifiedKeyValues);
+    CorNode* itemTreeP  = entityP;
+
+    if ((format == LdFormatV2KeyValues) || (format == LdFormatV2SimplifiedKeyValues) || (format == LdFormatV2Values))
+      keyValuesOf(entityP);
+
+    if (format == LdFormatV2Values)
+      itemTreeP = v2ValuesOf(entityP, attrsV, false, allocP);
+
+    if (simplified == true)
+      bodyP->treeP = itemTreeP;
+    else
+    {
+      CorNode* notificationP = corTreeObject(allocP, NULL);
+      CorNode* dataP         = corTreeArray(allocP, "data");
+
+      ldNodeRename(itemTreeP, NULL);
+      corTreeChildAdd(dataP, itemTreeP);
+      corTreeChildAdd(notificationP, corTreeString(allocP, "subscriptionId", itemP->subId));
+      corTreeChildAdd(notificationP, dataP);
+      bodyP->treeP = notificationP;
+    }
+  }
+
+  //
+  // The headers - a Content-Type is the body's
+  //
+  if (headersP != NULL)
+  {
+    for (CorNode* hP = headersP->value.head; hP != NULL; hP = hP->next)
+    {
+      const char* value = macroText(&macros, hP->value.s);
+
+      if (strcasecmp(hP->name, "Content-Type") == 0)
+      {
+        if (value[0] != 0)
+          bodyP->contentType = value;
+      }
+      else
+        headerSet(bodyP, hP->name, value);
+    }
+  }
+
+  //
+  // Where and how
+  //
+  const char* url = (urlP != NULL) ? macroText(&macros, urlP->value.s) : itemP->endpointUri;
+
+  bodyP->url       = (qsP != NULL) ? urlWithQs(&macros, url, qsP) : ((urlP != NULL) ? url : NULL);
+  bodyP->method    = (methodP != NULL) ? methodP->value.s : NULL;
+  bodyP->timeoutMs = (timeoutP != NULL) ? (int) timeoutP->value.i : 0;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2NotifyRender -
 //
 int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, LdNotifyBody** bodyVP, CorAlloc* allocP)
 {
   LdFormat     format      = itemP->format;
+  bool         custom      = (itemP->v2HttpCustom != NULL);
   bool         simplified  = (format == LdFormatV2SimplifiedNormalized) || (format == LdFormatV2SimplifiedKeyValues);
-  bool         keyValues   = (format == LdFormatV2KeyValues) || (format == LdFormatV2SimplifiedKeyValues) || (format == LdFormatV2Values);
+  bool         keyValues   = (custom == false) && ((format == LdFormatV2KeyValues) || (format == LdFormatV2SimplifiedKeyValues) || (format == LdFormatV2Values));
   const char*  attrsFormat = &ldFormatToString(format)[sizeof("x-ngsiv2-") - 1];
   V2Projection projection  = { .mdAll = true };
   int          entities    = 0;
 
   //
-  // The entities as GET /v2 gives them - the service path of each taken first: v2EntityFromLd drops the Scope
+  // The entities as GET /v2 gives them - the service path of each taken first: v2EntityFromLd drops the Scope.
+  // A custom notification's are normalized: its macros take the values from them.
   //
   for (CorNode* entityP = dataP->value.head; entityP != NULL; entityP = entityP->next)
     ++entities;
 
   const char** servicePathV = (const char**) corAlloc(allocP, entities * sizeof(char*));   // one notification per entity
-  const char*  servicePaths = NULL;                                          // one notification of them all
+  const char*  servicePaths = NULL;                                                         // one notification of them all
   int          ix           = 0;
 
   for (CorNode* entityP = dataP->value.head; entityP != NULL; entityP = entityP->next)
@@ -167,7 +603,7 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
     ++ix;
   }
 
-  if (format == LdFormatV2Values)
+  if ((format == LdFormatV2Values) && (custom == false))
     v2ValuesRows(dataP, itemP->notifAttrsV, false, allocP);
 
   //
@@ -183,7 +619,7 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
   //
   // One notification of them all: subscriptionId and data
   //
-  if (simplified == false)
+  if ((simplified == false) && (custom == false))
   {
     LdNotifyBody* bodyP          = (LdNotifyBody*) corAlloc(allocP, sizeof(LdNotifyBody));
     CorNode*      notificationP  = corTreeObject(allocP, NULL);
@@ -191,16 +627,31 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
     corTreeChildAdd(notificationP, corTreeString(allocP, "subscriptionId", itemP->subId));
     corTreeChildAdd(notificationP, dataP);   // the broker's "data", taken out of its Notification
 
+    bodyInit(bodyP, 0, attrsFormat, tenant, servicePaths, allocP);
     bodyP->treeP = notificationP;
-    headersSet(bodyP, attrsFormat, tenant, servicePaths);
 
     *bodyVP = bodyP;
     return 1;
   }
 
   //
-  // One notification per entity: the entity alone
+  // One notification per entity: the entity alone, or a custom notification
   //
+  char** attrsV = NULL;
+
+  if (custom && (format == LdFormatV2Values) && (itemP->notifAttrsV != NULL))
+  {
+    int n = 0;
+
+    while (itemP->notifAttrsV[n] != NULL)
+      ++n;
+
+    attrsV = (char**) corAlloc(allocP, (n + 1) * sizeof(char*));
+    for (int jx = 0; jx < n; jx++)
+      attrsV[jx] = (char*) corLdCompact((contextP != NULL) ? contextP : corLdCoreContext(), itemP->notifAttrsV[jx], allocP);
+    attrsV[n] = NULL;
+  }
+
   LdNotifyBody* bodyV   = (LdNotifyBody*) corAlloc(allocP, entities * sizeof(LdNotifyBody));
   CorNode*      entityP = dataP->value.head;
 
@@ -211,8 +662,13 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
 
     corTreeChildRemove(dataP, entityP);
 
-    bodyV[ix].treeP = entityP;
-    headersSet(&bodyV[ix], attrsFormat, tenant, servicePathV[ix]);
+    if (custom == true)
+      customRender(&bodyV[ix], itemP, entityP, tenant, servicePathV[ix], attrsV, allocP);
+    else
+    {
+      bodyInit(&bodyV[ix], 0, attrsFormat, tenant, servicePathV[ix], allocP);
+      bodyV[ix].treeP = entityP;
+    }
 
     ++ix;
     entityP = nextP;
@@ -220,4 +676,110 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
 
   *bodyVP = bodyV;
   return ix;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// stringMembers - every member of an object a string
+//
+static bool stringMembers(CorNode* objectP)
+{
+  for (CorNode* memberP = objectP->value.head; memberP != NULL; memberP = memberP->next)
+  {
+    if (memberP->type != CorString)
+      return false;
+  }
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2NotifyCustomCheck -
+//
+const char* v2NotifyCustomCheck(CorNode* hcP)
+{
+  if (hcP->type != CorObject)
+    return "must be a JSON object";
+
+  int bodies = 0;
+
+  for (CorNode* memberP = hcP->value.head; memberP != NULL; memberP = memberP->next)
+  {
+    const char* name = memberP->name;
+
+    if (strcmp(name, "url") == 0)
+    {
+      if ((memberP->type != CorString) || ((strncmp(memberP->value.s, "http://", 7) != 0) && (strncmp(memberP->value.s, "https://", 8) != 0)))
+        return "url must be an http:// or https:// URL";
+    }
+    else if (strcmp(name, "headers") == 0)
+    {
+      if ((memberP->type != CorObject) || (stringMembers(memberP) == false))
+        return "headers must be an object of strings";
+    }
+    else if (strcmp(name, "qs") == 0)
+    {
+      if ((memberP->type != CorObject) || (stringMembers(memberP) == false))
+        return "qs must be an object of strings";
+    }
+    else if (strcmp(name, "method") == 0)
+    {
+      static const char* methodV[] = { "GET", "PUT", "POST", "DELETE", "PATCH", "HEAD", "OPTIONS", NULL };
+      bool               known     = false;
+
+      if (memberP->type == CorString)
+      {
+        for (int ix = 0; (methodV[ix] != NULL) && (known == false); ix++)
+          known = (strcmp(memberP->value.s, methodV[ix]) == 0);
+      }
+
+      if (known == false)
+        return "method must be one of GET, PUT, POST, DELETE, PATCH, HEAD, OPTIONS";
+    }
+    else if (strcmp(name, "payload") == 0)
+    {
+      if ((memberP->type != CorString) && (memberP->type != CorNull))
+        return "payload must be a string or null";
+      ++bodies;
+    }
+    else if (strcmp(name, "json") == 0)
+    {
+      if ((memberP->type != CorObject) && (memberP->type != CorArray))
+        return "json must be a JSON object or array";
+      ++bodies;
+    }
+    else if (strcmp(name, "ngsi") == 0)
+    {
+      if (memberP->type != CorObject)
+        return "ngsi must be a JSON object";
+
+      for (CorNode* attrP = memberP->value.head; attrP != NULL; attrP = attrP->next)
+      {
+        bool idOrType = (strcmp(attrP->name, "id") == 0) || (strcmp(attrP->name, "type") == 0);
+
+        if (idOrType && (attrP->type != CorString))
+          return "ngsi: id and type must be strings";
+        if (!idOrType && (attrP->type != CorObject))
+          return "ngsi: an attribute must be a JSON object (value, type, metadata)";
+      }
+      ++bodies;
+    }
+    else if (strcmp(name, "timeout") == 0)
+    {
+      if ((memberP->type != CorInt) || (memberP->value.i <= 0))
+        return "timeout must be a positive integer (milliseconds)";
+    }
+    else
+      return "unknown member - url, headers, qs, method, payload, json, ngsi, timeout";
+  }
+
+  if (bodies > 1)
+    return "payload, json and ngsi: one of them";
+
+  return NULL;
 }

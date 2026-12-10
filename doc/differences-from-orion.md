@@ -192,8 +192,9 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 ## Not served yet
 
 Write operations (create, update, delete, batch); the `/v2/subscriptions` routes (an NGSI-LD Subscription notifies
-in NGSIv2's formats - README, "Notifications in NGSIv2's formats"); custom notifications (`httpCustom`,
-`mqttCustom`); registrations; the builtin metadata of notifications (`previousValue`, `actionType`).
+in NGSIv2's formats, custom notifications included - README, "Notifications in NGSIv2's formats"); JEXL expressions
+in custom notifications; `mqttCustom`; registrations; the builtin metadata of notifications (`previousValue`,
+`actionType`).
 
 `GET /v2/types` and `GET /v2/types/{entityType}` answer 501 `NotImplemented`:
 

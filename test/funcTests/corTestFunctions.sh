@@ -242,9 +242,9 @@ receiverWait() {
 
 # -----------------------------------------------------------------------------
 #
-# receiverDump - the requests the receiver has (a dump empties it): for each, its verb and path, the headers a
-#                notification is told by (Content-Type, NGSIv2's and NGSI-LD's), and the body as JSON with sorted
-#                members
+# receiverDump - the requests the receiver has (a dump empties it): for each, its verb, path and query, the headers a
+#                notification is told by (Content-Type, NGSIv2's and NGSI-LD's, any X-...), and the body: JSON with sorted
+#                members, a text as it is
 #
 receiverDump() {
   curl -s "localhost:$V2_RCV_PORT/dump" > "$V2_TEST_DIR/receiver.dump"
@@ -252,9 +252,15 @@ receiverDump() {
   python3 -c 'import sys, json
 shown = ("content-type", "ngsiv2-attrsformat", "fiware-service", "fiware-servicepath", "link", "ngsild-tenant", "ngsild-attribute-format")
 for request in json.load(open(sys.argv[1])):
-  print(request["verb"], request["url"])
+  params = request.get("params", {})
+  print(request["verb"], request["url"] + (("?" + "&".join(k + "=" + v for k, v in params.items())) if params else ""))
   for name in sorted(request["headers"], key=str.lower):
-    if name.lower() in shown:
+    if (name.lower() in shown) or name.lower().startswith("x-"):
       print(name + ": " + request["headers"][name])
-  print(json.dumps(request["body"], indent=2, sort_keys=True))' "$V2_TEST_DIR/receiver.dump"
+  if "body" not in request:
+    print("(no body)")
+  elif isinstance(request["body"], str):
+    print(request["body"])
+  else:
+    print(json.dumps(request["body"], indent=2, sort_keys=True))' "$V2_TEST_DIR/receiver.dump"
 }
