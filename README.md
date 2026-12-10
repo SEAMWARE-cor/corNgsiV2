@@ -154,6 +154,19 @@ Refused (400): anything but a boolean; and `true` with an NGSI-LD format (NGSI-L
 `notification.attributes`, or with `x-ngsiv2-onlyChangedAttrs` (that leaves out attributes the entity has: null would say
 it has not).
 
+### Stopped after failed notifications
+
+NGSIv2's `maxFailsLimit` is the Subscription member `x-ngsiv2-maxFailsLimit`: so many failed notifications in a row
+stop the subscription. It is then `isActive` false and `status` `"stopped"` - not `"paused"`: the broker stopped it,
+not its owner - and stays so, stored, until a PATCH sets `isActive` true. A notification delivered starts the count
+again; the count is the broker's run's (a restart starts it at 0). `endpoint.cooldown` decides how soon after a failure
+the next notification is tried (30 s by default): the updates in between are not notified, and not counted.
+
+    "x-ngsiv2-maxFailsLimit": 5
+
+Refused (400): anything but an integer greater than 0; with `timeInterval`; on a Context Source subscription. It needs
+no plugin and any notification format.
+
 ## How NGSI-LD is shown as NGSIv2
 
 How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-orion.md](doc/differences-from-orion.md).
