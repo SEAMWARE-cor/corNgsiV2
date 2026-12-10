@@ -84,6 +84,18 @@ any other value as JSON, nothing for an attribute the entity has not.
 Refused (400): an unknown member, a wrong type, two of `payload` / `json` / `ngsi`, a format that is not NGSIv2's,
 a broker without the plugin. Not done: JEXL expressions in `${...}` (Orion 3.10+), `mqttCustom`.
 
+### Type patterns
+
+NGSIv2's `typePattern` is the `entities[]` member `x-ngsiv2-typePattern`, in place of `type`: a regular expression
+(POSIX extended) on the entity type, matched against the type as the subscription's `jsonldContext` names it - the
+names NGSIv2 shows when that is the default user @context. Like `idPattern`, it is not anchored (`^Room$` for
+`Room` alone). It needs no plugin and any notification format; on-change and periodic subscriptions both honour it.
+
+    "entities": [ { "idPattern": ".*", "x-ngsiv2-typePattern": "^Room" } ]
+
+Refused (400): `type` beside it, an empty string or not a string, an expression that does not compile. A selector
+with it is not forwarded to Context Sources (registrations name types, not patterns).
+
 ## How NGSI-LD is shown as NGSIv2
 
 How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-orion.md](doc/differences-from-orion.md).

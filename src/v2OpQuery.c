@@ -22,7 +22,7 @@
 // type.
 //
 // An element of entities has an id or an idPattern, one of them (the NGSIv2 specification); typePattern is a 400, as
-// NGSI-LD has no regular expression for types.
+// an NGSI-LD query has no regular expression for types (a subscription has: x-ngsiv2-typePattern).
 //
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
