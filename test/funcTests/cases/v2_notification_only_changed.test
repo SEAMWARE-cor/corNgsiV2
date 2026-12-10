@@ -1,0 +1,94 @@
+#
+# FILE            v2_notification_only_changed.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# notification.x-ngsiv2-onlyChangedAttrs (NGSIv2's onlyChangedAttrs) in an NGSIv2 format: an update's notification
+# carries only the attributes the update wrote; a create carries the whole entity.
+#
+--NAME--
+ngsiv2 - x-ngsiv2-onlyChangedAttrs in an NGSIv2 notification format
+
+--TAGS--
+ngsiv2 subscriptions notifications
+
+--INIT--
+brokerStart
+receiverStart
+
+--RUN--
+echo "01. A subscription on Room R1, x-ngsiv2-keyValues, x-ngsiv2-onlyChangedAttrs true"
+echo "================================================================================"
+ldPost subscriptions '{ "id": "urn:ngsi-ld:Subscription:S1", "type": "Subscription", "entities": [ { "id": "urn:ngsi-ld:Room:R1", "type": "Room" } ], "notification": { "format": "x-ngsiv2-keyValues", "x-ngsiv2-onlyChangedAttrs": true, "endpoint": { "uri": "http://localhost:'$V2_RCV_PORT'/notify" } } }'
+echo
+echo
+
+
+echo "02. R1 created (name, temperature) - the whole entity"
+echo "====================================================="
+ldCreate '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "type": "Property", "value": 21.5 }, "name": { "type": "Property", "value": "room R1" } }'
+receiverWait 1
+receiverDump
+echo
+echo
+
+
+echo "03. PATCH temperature 22 - temperature only"
+echo "==========================================="
+curl -s -o /dev/null -w '%{http_code}\n' -X PATCH "localhost:$V2_PORT/ngsi-ld/v1/entities/urn:ngsi-ld:Room:R1/attrs" -H 'Content-Type: application/json' \
+     -d '{ "temperature": { "type": "Property", "value": 22 } }'
+receiverWait 1
+receiverDump
+echo
+echo
+
+
+--EXPECT--
+01. A subscription on Room R1, x-ngsiv2-keyValues, x-ngsiv2-onlyChangedAttrs true
+================================================================================
+201
+
+
+02. R1 created (name, temperature) - the whole entity
+=====================================================
+201
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: keyValues
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:R1",
+      "name": "room R1",
+      "temperature": 21.5,
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "urn:ngsi-ld:Subscription:S1"
+}
+
+
+03. PATCH temperature 22 - temperature only
+===========================================
+204
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: keyValues
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:R1",
+      "temperature": 22,
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "urn:ngsi-ld:Subscription:S1"
+}
+
+
+--TEARDOWN--
+receiverStop
+brokerStop
