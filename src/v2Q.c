@@ -603,6 +603,35 @@ static bool v2QTranslate(Out* outP, const char* v2q, bool mq)
 
 // -----------------------------------------------------------------------------
 //
+// v2QDefaultInstance - every attribute term of the q looks at the attribute's default instance only: NGSIv2 has no
+// datasetId, an attribute is its default instance (LdQTerm::defaultInstance). Not the Scope - an entity member, no
+// attribute (the service path's !scope).
+//
+void v2QDefaultInstance(LdQNode* nodeP)
+{
+  if (nodeP == NULL)
+    return;
+
+  if (nodeP->type == LdQTermNode)
+  {
+    const char* attr = nodeP->term.attr;
+
+    if ((attr != NULL) && (strcmp(attr, "scope") != 0) && (strcmp(attr, "https://uri.etsi.org/ngsi-ld/scope") != 0))
+      nodeP->term.defaultInstance = true;
+  }
+  else if (nodeP->type == LdQLinkedNode)
+    v2QDefaultInstance(nodeP->linked.subQ);
+  else
+  {
+    for (int ix = 0; ix < nodeP->group.count; ix++)
+      v2QDefaultInstance(nodeP->group.childV[ix]);
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2QSet - the query's q from NGSIv2's q and mq, or NGSI-LD's q as is
 //
 // NGSILD-Features: q - the param hook gave q to the broker (parsed, and expanded by the pre-service hook); mq is
@@ -619,6 +648,7 @@ bool v2QSet(void)
       return false;
     }
 
+    v2QDefaultInstance(corNgsild.qExpr);
     return true;
   }
 
@@ -654,6 +684,8 @@ bool v2QSet(void)
 
   corNgsild.q     = out.buf;
   corNgsild.qExpr = ldQParse(corNgsild.q, corRest.kallocP);
+
+  v2QDefaultInstance(corNgsild.qExpr);
 
   return (corNgsild.qExpr != NULL) && ldExpandParamsQ(corRest.kallocP);
 }

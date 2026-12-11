@@ -224,7 +224,9 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
 - **Metadata**: the sub-attributes, each shown the same way, and `observedAt` (`DateTime`) and
   `unitCode` (`Text`).
 - **Instances** of an attribute: NGSIv2 has no `datasetId` - only the default instance (none) is shown. An attribute
-  with no default instance, only instances with a `datasetId`, is not shown (`/attrs/{attrName}`: 404).
+  with no default instance, only instances with a `datasetId`, is not shown (`/attrs/{attrName}`: 404). `q` and `mq`
+  see the default instance only, too: such an attribute is not there (`q=humidity` does not match, `q=!humidity`
+  does), and a value on a `datasetId` instance matches nothing. NGSI-LD's own routes see every instance.
 - **`attrs`** only chooses the attributes shown (NGSI-LD's `pick`): an entity with none of them is shown with
   its id and type. `*` is every attribute.
 - **Builtin attributes**: `dateCreated`, `dateModified` and `dateExpires` are the entity's `createdAt`,

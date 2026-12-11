@@ -2,9 +2,9 @@
 #
 # corTestFunctions.sh - the verbs this repo's tests use; corTest sources it into every section
 #
-# A test starts a broker that loads THIS build of the plugin (by path - nothing is installed), on a port of
-# its own, with ramDB as its store (no database server needed) and fixtures/context.jsonld as its default
-# user @context - the one @context an NGSIv2 request is expanded and compacted with. Entities are created
+# A test starts a broker that loads THIS build of the plugin (by path - nothing is installed), on a port of its own, with
+# ramDB as its store unless V2_DATABASE says otherwise (no database server needed) and fixtures/context.jsonld as its
+# default user @context - the one @context an NGSIv2 request is expanded and compacted with. Entities are created
 # through NGSI-LD (with that @context) and read through NGSIv2.
 #
 #   V2_BROKER     the broker binary (default: coraine on PATH)
@@ -14,6 +14,8 @@
 #   V2_CP_PORT    the port of a second broker, a Context Source for the first (default V2_PORT + 1)
 #   V2_RCV_PORT   the port of the notification receiver, corTestClient (default V2_PORT + 2)
 #   V2_RECEIVER   the receiver binary (default: corTestClient on PATH, else the cor libs' bin)
+#   V2_DATABASE   the broker's store: ramDB (default), corDB (in V2_TEST_DIR/db, emptied at each start) or mongoc
+#                 (database v2test on V2_MONGO_HOST:V2_MONGO_PORT, default localhost:27017; v2test* dropped at each start)
 #
 V2_REPO="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 V2_BROKER="${V2_BROKER:-coraine}"
@@ -24,6 +26,31 @@ V2_CONTEXT="$V2_REPO/test/funcTests/fixtures/context.jsonld"
 V2_CP_PORT="${V2_CP_PORT:-$((V2_PORT + 1))}"
 V2_RCV_PORT="${V2_RCV_PORT:-$((V2_PORT + 2))}"
 V2_RECEIVER="${V2_RECEIVER:-$(command -v corTestClient || echo "$V2_REPO/../corLibs/bin/corTestClient")}"
+V2_DATABASE="${V2_DATABASE:-ramDB}"
+V2_MONGO_HOST="${V2_MONGO_HOST:-localhost}"
+V2_MONGO_PORT="${V2_MONGO_PORT:-27017}"
+V2_MONGO_DROP="${V2_MONGO_DROP:-$(command -v corMongoDrop || echo "$V2_REPO/../corLibs/bin/corMongoDrop")}"
+
+
+# -----------------------------------------------------------------------------
+#
+# v2StoreArgs - the broker's store options (V2_DATABASE), the store emptied
+#
+v2StoreArgs() {
+  case "$V2_DATABASE" in
+    corDB)
+      \rm -rf "$V2_TEST_DIR/db"
+      echo "--database corDB --dbDir $V2_TEST_DIR/db"
+      ;;
+    mongoc)
+      "$V2_MONGO_DROP" --host "$V2_MONGO_HOST" --port "$V2_MONGO_PORT" --prefix v2test > /dev/null 2>&1   # the tenants' too
+      echo "--database mongoc --dbName v2test --dbHost $V2_MONGO_HOST --dbPort $V2_MONGO_PORT"
+      ;;
+    *)
+      echo "--database ramDB"
+      ;;
+  esac
+}
 
 
 # -----------------------------------------------------------------------------
@@ -92,7 +119,8 @@ brokerStart() {
   brokerStop
   mkdir -p "$V2_TEST_DIR"
 
-  "$V2_BROKER" --port "$V2_PORT" --database ramDB --apiPlugins "$V2_PLUGIN" --defaultUserContext "$V2_CONTEXT" "$@" \
+  # shellcheck disable=SC2046
+  "$V2_BROKER" --port "$V2_PORT" $(v2StoreArgs) --apiPlugins "$V2_PLUGIN" --defaultUserContext "$V2_CONTEXT" "$@" \
                > "$V2_TEST_DIR/broker.log" 2>&1 &
   echo $! > "$V2_TEST_DIR/broker.pid"
 
