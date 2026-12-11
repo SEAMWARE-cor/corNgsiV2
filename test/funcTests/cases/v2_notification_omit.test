@@ -1,0 +1,113 @@
+#
+# FILE            v2_notification_omit.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# NGSIv2's exceptAttrs is NGSI-LD's notification.omit (coraine-import migrates it so): the attributes it names are not
+# in an x-ngsiv2-* notification, every other one is - normalized and keyValues.
+#
+--NAME--
+ngsiv2 - notification.omit (NGSIv2's exceptAttrs): the attributes it names left out of the NGSIv2 notification
+
+--TAGS--
+ngsiv2 subscriptions notifications
+
+--INIT--
+brokerStart
+receiverStart
+
+--RUN--
+SUB='{ "id": "urn:ngsi-ld:Subscription:SID", "type": "Subscription", "entities": [ { "id": "urn:ngsi-ld:Room:SID", "type": "Room" } ], "notification": { NOTIF "endpoint": { "uri": "http://localhost:'$V2_RCV_PORT'/notify" } } }'
+
+sub() {
+  local s="${SUB//SID/$1}"
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST "localhost:$V2_PORT/ngsi-ld/v1/subscriptions" -H 'Content-Type: application/json' -d "${s/NOTIF/$2}"
+}
+
+room() {
+  ldCreate '{ "id": "urn:ngsi-ld:Room:'$1'", "type": "Room", "temperature": { "type": "Property", "value": 21.5 }, "humidity": { "type": "Property", "value": 40 }, "pressure": { "type": "Property", "value": 1013 } }'
+  receiverWait 1
+  receiverDump
+}
+
+echo "01. N (x-ngsiv2-normalized) and K (x-ngsiv2-keyValues), omit humidity"
+echo "======================================================================"
+sub N '"format": "x-ngsiv2-normalized", "omit": [ "humidity" ],'
+sub K '"format": "x-ngsiv2-keyValues", "omit": [ "humidity" ],'
+echo
+echo
+
+
+echo "02. Room N created (temperature, humidity, pressure) - no humidity"
+echo "=================================================================="
+room N
+echo
+echo
+
+
+echo "03. Room K created (temperature, humidity, pressure) - no humidity"
+echo "=================================================================="
+room K
+echo
+echo
+
+
+--EXPECT--
+01. N (x-ngsiv2-normalized) and K (x-ngsiv2-keyValues), omit humidity
+======================================================================
+201
+201
+
+
+02. Room N created (temperature, humidity, pressure) - no humidity
+==================================================================
+201
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:N",
+      "pressure": {
+        "metadata": {},
+        "type": "Number",
+        "value": 1013
+      },
+      "temperature": {
+        "metadata": {},
+        "type": "Number",
+        "value": 21.5
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "N"
+}
+
+
+03. Room K created (temperature, humidity, pressure) - no humidity
+==================================================================
+201
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: keyValues
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:K",
+      "pressure": 1013,
+      "temperature": 21.5,
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "K"
+}
+
+
+--TEARDOWN--
+brokerStop
+receiverStop

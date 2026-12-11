@@ -1,0 +1,138 @@
+#
+# FILE            v2_notification_mqtt.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# An NGSIv2 notification over MQTT (an x-ngsiv2-* format, a mqtt:// endpoint) is published as NGSIv2 publishes it:
+# the notification alone - { subscriptionId, data } - with no TS 104 243 envelope ({ metadata, body }); the QoS of
+# notifierInfo's MQTT-QoS. An NGSI-LD format on the same topic keeps the envelope.
+#
+# Rig: a private mosquitto on port 11891; the receiver (corTestClient) subscribed to v2/rooms keeps each message.
+#
+--NAME--
+ngsiv2 - an NGSIv2 notification over MQTT: the body alone, no TS 104 243 envelope
+
+--TAGS--
+ngsiv2 subscriptions notifications mqtt
+
+--INIT--
+mkdir -p "$V2_TEST_DIR"
+printf 'listener 11891\nallow_anonymous true\n' > "$V2_TEST_DIR/mosquitto.conf"
+mosquitto -c "$V2_TEST_DIR/mosquitto.conf" > "$V2_TEST_DIR/mosquitto.log" 2>&1 &
+echo $! > "$V2_TEST_DIR/mosquitto.pid"
+for i in $(seq 1 50); do (echo > /dev/tcp/127.0.0.1/11891) 2>/dev/null && break; sleep 0.1; done
+receiverStart --mqttPort 11891 --mqttTopic v2/rooms
+brokerStart --bridges mqtt
+
+--RUN--
+#
+# mqttWait <n> - until the receiver has n messages published to v2/rooms; then each, its JSON sorted (a dump empties it)
+#
+mqttWait() {
+  receiverWait "$1"
+  sleep 0.3
+  curl -s "localhost:$V2_RCV_PORT/dump" > "$V2_TEST_DIR/receiver.dump"
+  python3 -c 'import sys, json
+for request in json.load(open(sys.argv[1])):
+  body = request.get("body", request.get("payload"))
+  if isinstance(body, str):
+    body = json.loads(body)
+  print(json.dumps(body, indent=2, sort_keys=True))' "$V2_TEST_DIR/receiver.dump"
+}
+
+sub() {
+  ldPost subscriptions '{ "id": "urn:ngsi-ld:Subscription:'$1'", "type": "Subscription", "entities": [ { "id": "urn:ngsi-ld:Room:'$1'", "type": "Room" } ], "notification": { "format": "'$2'", "endpoint": { "uri": "mqtt://localhost:11891/v2/rooms", "notifierInfo": [ { "key": "MQTT-QoS", "value": "1" } ] } } }'
+}
+
+room() {
+  ldCreate '{ "id": "urn:ngsi-ld:Room:'$1'", "type": "Room", "temperature": { "type": "Property", "value": 21.5 } }'
+}
+
+echo "01. N (x-ngsiv2-normalized), K (x-ngsiv2-keyValues), L (NGSI-LD normalized) - all on mqtt://.../v2/rooms"
+echo "========================================================================================================="
+sub N x-ngsiv2-normalized
+sub K x-ngsiv2-keyValues
+sub L normalized
+echo
+echo
+
+
+echo "02. Room N created - the NGSIv2 notification alone, normalized"
+echo "=============================================================="
+room N
+mqttWait 1
+echo
+echo
+
+
+echo "03. Room K created - the NGSIv2 notification alone, keyValues"
+echo "============================================================="
+room K
+mqttWait 1
+echo
+echo
+
+
+echo "04. Room L created - NGSI-LD: the TS 104 243 envelope, metadata + body"
+echo "======================================================================"
+room L
+mqttWait 1 | grep -E '^  "(body|metadata)"|"subscriptionId"'
+echo
+echo
+
+
+--EXPECT--
+01. N (x-ngsiv2-normalized), K (x-ngsiv2-keyValues), L (NGSI-LD normalized) - all on mqtt://.../v2/rooms
+=========================================================================================================
+201
+201
+201
+
+
+02. Room N created - the NGSIv2 notification alone, normalized
+==============================================================
+201
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:N",
+      "temperature": {
+        "metadata": {},
+        "type": "Number",
+        "value": 21.5
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "N"
+}
+
+
+03. Room K created - the NGSIv2 notification alone, keyValues
+=============================================================
+201
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:K",
+      "temperature": 21.5,
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "K"
+}
+
+
+04. Room L created - NGSI-LD: the TS 104 243 envelope, metadata + body
+======================================================================
+201
+  "body": {
+    "subscriptionId": "urn:ngsi-ld:Subscription:L",
+  "metadata": {
+
+
+--TEARDOWN--
+brokerStop
+receiverStop
+pidStop "$V2_TEST_DIR/mosquitto.pid"
