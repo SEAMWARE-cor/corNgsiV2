@@ -34,6 +34,7 @@
 #include <string.h>                                     // strcmp, strncmp, strlen, memcpy, memset, strchr, strstr
 #include <strings.h>                                    // strcasecmp
 
+#include "corBase/corUriHasUserinfo.h"                  // corUriHasUserinfo
 #include "corAlloc/CorAlloc.h"                          // CorAlloc
 #include "corAlloc/corAlloc.h"                          // corAlloc
 #include "corTree/CorNode.h"                            // CorNode, CorArray, CorString
@@ -767,6 +768,9 @@ const char* v2NotifyCustomCheck(CorNode* hcP)
     {
       if ((memberP->type != CorString) || ((strncmp(memberP->value.s, "http://", 7) != 0) && (strncmp(memberP->value.s, "https://", 8) != 0)))
         return "url must be an http:// or https:// URL";
+
+      if (corUriHasUserinfo(memberP->value.s) == true)   // nothing would send it: every notification would fail
+        return "url: an http(s) URL has no user information (RFC 9110 4.2.4) - credentials go in headers (Authorization)";
     }
     else if (strcmp(name, "headers") == 0)
     {
