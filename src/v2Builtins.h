@@ -21,7 +21,7 @@
 // metadata
 //
 // NGSIv2's builtin attributes (dateCreated, dateModified, dateExpires) and builtin metadata (dateCreated,
-// dateModified) are shown only when asked for by name. Without the parameter metadata, or with '*' in it, every
+// dateModified; in a notification also previousValue and actionType) are shown only when asked for by name. Without the parameter metadata, or with '*' in it, every
 // metadata of the attribute is shown (mdAll); else only those of mdV.
 //
 typedef struct V2Projection
@@ -31,6 +31,8 @@ typedef struct V2Projection
   bool   dateExpires;
   bool   mdDateCreated;    // the builtin metadata: the attribute's createdAt, modifiedAt
   bool   mdDateModified;
+  bool   mdPreviousValue;  // notifications only: the attribute's value before the change (showChanges' previous<X>)
+  bool   mdActionType;     // notifications only: how the change wrote the attribute (x-ngsiv2-actionType, from the broker)
   bool   mdAll;            // every metadata of an attribute (no metadata parameter, or '*' in it)
   char** mdV;              // else these, each name as sent and expanded with the request's @context; NULL-terminated
 } V2Projection;

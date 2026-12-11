@@ -1,0 +1,425 @@
+#
+# FILE            v2_notification_metadata.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# notification.x-ngsiv2-metadata (NGSIv2's notification.metadata): the metadata a notification shows, as the URL
+# parameter metadata of GET /v2 - by name, '*' every one, without it every one but the builtin ones. The builtin ones
+# by name only: dateCreated, dateModified (the attribute's createdAt, modifiedAt), previousValue (the value before the
+# change) and actionType (how the change wrote the attribute: append, update, delete). Refused: not an array of
+# non-empty strings, an NGSI-LD format.
+#
+--NAME--
+ngsiv2 - x-ngsiv2-metadata: the metadata of a notification, builtin previousValue, actionType, dateCreated, dateModified
+
+--TAGS--
+ngsiv2 subscriptions notifications
+
+--INIT--
+brokerStart
+receiverStart
+
+--RUN--
+SUB='{ "id": "urn:ngsi-ld:Subscription:SID", "type": "Subscription", "entities": [ { "id": "urn:ngsi-ld:Room:EID", "type": "Room" } ], NOTIF "endpoint": { "uri": "http://localhost:'$V2_RCV_PORT'/notify" } } }'
+
+sub() {
+  local s="${SUB//SID/$1}"
+  s="${s//EID/$2}"
+  curl -s -w '%{http_code}\n' -X POST "localhost:$V2_PORT/ngsi-ld/v1/subscriptions" -H 'Content-Type: application/json' -d "${s/NOTIF/$3}" | \
+    python3 -c 'import sys, json
+text = sys.stdin.read()
+body, code = text[:-4], text[-4:]
+print(code.strip())
+if body:
+  print("  " + json.loads(body)["detail"])'
+}
+
+ROOM='"type": "Room", "temperature": { "type": "Property", "value": 21.5, "accuracy": { "type": "Property", "value": 0.5 }, "TimeInstant": { "type": "Property", "value": "now" } }, "humidity": { "type": "Property", "value": 40 } }'
+
+echo "01. Refused: not an array; an empty name; a number; an NGSI-LD format"
+echo "======================================================================"
+sub X1 X '"notification": { "format": "x-ngsiv2-normalized", "x-ngsiv2-metadata": "actionType",'
+sub X2 X '"notification": { "format": "x-ngsiv2-normalized", "x-ngsiv2-metadata": [ "" ],'
+sub X3 X '"notification": { "format": "x-ngsiv2-normalized", "x-ngsiv2-metadata": [ 3 ],'
+sub X4 X '"notification": { "format": "normalized", "x-ngsiv2-metadata": [ "actionType" ],'
+echo
+echo
+
+
+echo "02. M: accuracy, previousValue, actionType - every trigger; A: *, dateCreated, dateModified; D: no list"
+echo "======================================================================================================"
+sub M M '"notificationTrigger": [ "entityCreated", "attributeCreated", "attributeUpdated", "attributeDeleted", "entityDeleted" ], "notification": { "format": "x-ngsiv2-normalized", "x-ngsiv2-metadata": [ "accuracy", "previousValue", "actionType" ],'
+sub A A '"notification": { "format": "x-ngsiv2-normalized", "x-ngsiv2-metadata": [ "*", "dateCreated", "dateModified" ],'
+sub D D '"notification": { "format": "x-ngsiv2-normalized",'
+echo
+echo
+
+
+echo "03. GET the subscription M - x-ngsiv2-metadata as given"
+echo "======================================================="
+curl -s "localhost:$V2_PORT/ngsi-ld/v1/subscriptions/urn:ngsi-ld:Subscription:M" | python3 -c 'import sys, json
+print(json.dumps(json.load(sys.stdin)["notification"]["x-ngsiv2-metadata"]))'
+echo
+echo
+
+
+echo "04. Room M created - accuracy, actionType append; no TimeInstant, no previousValue"
+echo "=================================================================================="
+ldCreate '{ "id": "urn:ngsi-ld:Room:M", '"$ROOM"
+receiverWait 1
+receiverDump
+echo
+echo
+
+
+echo "05. Room M: temperature 22 (accuracy 0.6) written, pressure appended - update + previousValue 21.5, append"
+echo "=========================================================================================================="
+ldPost entities/urn:ngsi-ld:Room:M/attrs '{ "temperature": { "type": "Property", "value": 22, "accuracy": { "type": "Property", "value": 0.6 } }, "pressure": { "type": "Property", "value": 1013 } }'
+receiverWait 1
+receiverDump
+echo
+echo
+
+
+echo "06. Room M: humidity deleted - delete + previousValue 40"
+echo "========================================================"
+curl -s -o /dev/null -w '%{http_code}\n' -X DELETE "localhost:$V2_PORT/ngsi-ld/v1/entities/urn:ngsi-ld:Room:M/attrs/humidity"
+receiverWait 1
+receiverDump
+echo
+echo
+
+
+echo "07. Room M deleted - every attribute delete + previousValue"
+echo "==========================================================="
+curl -s -o /dev/null -w '%{http_code}\n' -X DELETE "localhost:$V2_PORT/ngsi-ld/v1/entities/urn:ngsi-ld:Room:M"
+receiverWait 1
+receiverDump
+echo
+echo
+
+
+echo "08. Room A created - every user metadata, dateCreated, dateModified; no actionType"
+echo "=================================================================================="
+ldCreate '{ "id": "urn:ngsi-ld:Room:A", '"$ROOM"
+receiverWait 1
+receiverDump
+echo
+echo
+
+
+echo "09. Room D created - every user metadata, no builtin one"
+echo "========================================================"
+ldCreate '{ "id": "urn:ngsi-ld:Room:D", '"$ROOM"
+receiverWait 1
+receiverDump
+echo
+echo
+
+
+--EXPECT--
+01. Refused: not an array; an empty name; a number; an NGSI-LD format
+======================================================================
+400
+  'notification.x-ngsiv2-metadata' must be an array of metadata names
+400
+  'notification.x-ngsiv2-metadata' must be an array of metadata names - non-empty strings
+400
+  'notification.x-ngsiv2-metadata' must be an array of metadata names - non-empty strings
+400
+  'notification.x-ngsiv2-metadata' needs an NGSIv2 format (x-ngsiv2-*)
+
+
+02. M: accuracy, previousValue, actionType - every trigger; A: *, dateCreated, dateModified; D: no list
+======================================================================================================
+201
+201
+201
+
+
+03. GET the subscription M - x-ngsiv2-metadata as given
+=======================================================
+["accuracy", "previousValue", "actionType"]
+
+
+04. Room M created - accuracy, actionType append; no TimeInstant, no previousValue
+==================================================================================
+201
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "humidity": {
+        "metadata": {
+          "actionType": {
+            "type": "Text",
+            "value": "append"
+          }
+        },
+        "type": "Number",
+        "value": 40
+      },
+      "id": "urn:ngsi-ld:Room:M",
+      "temperature": {
+        "metadata": {
+          "accuracy": {
+            "type": "Number",
+            "value": 0.5
+          },
+          "actionType": {
+            "type": "Text",
+            "value": "append"
+          }
+        },
+        "type": "Number",
+        "value": 21.5
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "M"
+}
+
+
+05. Room M: temperature 22 (accuracy 0.6) written, pressure appended - update + previousValue 21.5, append
+==========================================================================================================
+204
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "humidity": {
+        "metadata": {},
+        "type": "Number",
+        "value": 40
+      },
+      "id": "urn:ngsi-ld:Room:M",
+      "pressure": {
+        "metadata": {
+          "actionType": {
+            "type": "Text",
+            "value": "append"
+          }
+        },
+        "type": "Number",
+        "value": 1013
+      },
+      "temperature": {
+        "metadata": {
+          "accuracy": {
+            "type": "Number",
+            "value": 0.6
+          },
+          "actionType": {
+            "type": "Text",
+            "value": "update"
+          },
+          "previousValue": {
+            "type": "Number",
+            "value": 21.5
+          }
+        },
+        "type": "Number",
+        "value": 22
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "M"
+}
+
+
+06. Room M: humidity deleted - delete + previousValue 40
+========================================================
+204
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "humidity": {
+        "metadata": {
+          "actionType": {
+            "type": "Text",
+            "value": "delete"
+          },
+          "previousValue": {
+            "type": "Number",
+            "value": 40
+          }
+        },
+        "type": "Text",
+        "value": "urn:ngsi-ld:null"
+      },
+      "id": "urn:ngsi-ld:Room:M",
+      "pressure": {
+        "metadata": {},
+        "type": "Number",
+        "value": 1013
+      },
+      "temperature": {
+        "metadata": {
+          "accuracy": {
+            "type": "Number",
+            "value": 0.6
+          }
+        },
+        "type": "Number",
+        "value": 22
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "M"
+}
+
+
+07. Room M deleted - every attribute delete + previousValue
+===========================================================
+204
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:M",
+      "pressure": {
+        "metadata": {
+          "actionType": {
+            "type": "Text",
+            "value": "delete"
+          },
+          "previousValue": {
+            "type": "Number",
+            "value": 1013
+          }
+        },
+        "type": "Text",
+        "value": "urn:ngsi-ld:null"
+      },
+      "temperature": {
+        "metadata": {
+          "actionType": {
+            "type": "Text",
+            "value": "delete"
+          },
+          "previousValue": {
+            "type": "Number",
+            "value": 22
+          }
+        },
+        "type": "Text",
+        "value": "urn:ngsi-ld:null"
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "M"
+}
+
+
+08. Room A created - every user metadata, dateCreated, dateModified; no actionType
+==================================================================================
+201
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "humidity": {
+        "metadata": {
+          "dateCreated": {
+            "type": "DateTime",
+            "value": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)"
+          },
+          "dateModified": {
+            "type": "DateTime",
+            "value": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)"
+          }
+        },
+        "type": "Number",
+        "value": 40
+      },
+      "id": "urn:ngsi-ld:Room:A",
+      "temperature": {
+        "metadata": {
+          "TimeInstant": {
+            "type": "Text",
+            "value": "now"
+          },
+          "accuracy": {
+            "type": "Number",
+            "value": 0.5
+          },
+          "dateCreated": {
+            "type": "DateTime",
+            "value": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)"
+          },
+          "dateModified": {
+            "type": "DateTime",
+            "value": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)"
+          }
+        },
+        "type": "Number",
+        "value": 21.5
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "A"
+}
+
+
+09. Room D created - every user metadata, no builtin one
+========================================================
+201
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "humidity": {
+        "metadata": {},
+        "type": "Number",
+        "value": 40
+      },
+      "id": "urn:ngsi-ld:Room:D",
+      "temperature": {
+        "metadata": {
+          "TimeInstant": {
+            "type": "Text",
+            "value": "now"
+          },
+          "accuracy": {
+            "type": "Number",
+            "value": 0.5
+          }
+        },
+        "type": "Number",
+        "value": 21.5
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "D"
+}
+
+
+--TEARDOWN--
+receiverStop
+brokerStop
