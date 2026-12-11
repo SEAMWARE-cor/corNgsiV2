@@ -223,7 +223,8 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
 - **Attribute value**: whatever member held the value: `value`, `object`, `languageMap`, `valueList`, ...
 - **Metadata**: the sub-attributes, each shown the same way, and `observedAt` (`DateTime`) and
   `unitCode` (`Text`).
-- **Several instances** of an attribute: the default instance (no `datasetId`), else the first.
+- **Instances** of an attribute: NGSIv2 has no `datasetId` - only the default instance (none) is shown. An attribute
+  with no default instance, only instances with a `datasetId`, is not shown (`/attrs/{attrName}`: 404).
 - **`attrs`** only chooses the attributes shown (NGSI-LD's `pick`): an entity with none of them is shown with
   its id and type. `*` is every attribute.
 - **Builtin attributes**: `dateCreated`, `dateModified` and `dateExpires` are the entity's `createdAt`,

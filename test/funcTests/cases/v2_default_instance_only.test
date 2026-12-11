@@ -1,0 +1,144 @@
+#
+# FILE            v2_default_instance_only.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# NGSIv2 has no datasetId: an attribute is its default instance (no datasetId). An entity created through
+# NGSI-LD, as NGSIv2 shows it:
+#
+#   temperature   the default instance and one with a datasetId  -> the default instance
+#   humidity      one instance, with a datasetId                 -> not shown
+#   co2           two instances, each with a datasetId           -> not shown
+#
+# GET /v2/entities/{id}/attrs/{attrName} of an attribute without a default instance: 404, as of one the entity
+# does not have.
+#
+--NAME--
+ngsiv2 - only an attribute's default instance is shown
+
+--TAGS--
+ngsiv2 retrieve
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. An entity created through NGSI-LD: temperature with a default instance, humidity and co2 without"
+echo "===================================================================================================="
+ldCreate '{
+  "id": "urn:ngsi-ld:Room:R1",
+  "type": "Room",
+  "temperature": [
+    { "type": "Property", "value": 21 },
+    { "type": "Property", "value": 99, "datasetId": "urn:ngsi-ld:Dataset:raw" }
+  ],
+  "humidity": { "type": "Property", "value": 40, "datasetId": "urn:ngsi-ld:Dataset:raw" },
+  "co2": [
+    { "type": "Property", "value": 400, "datasetId": "urn:ngsi-ld:Dataset:a" },
+    { "type": "Property", "value": 410, "datasetId": "urn:ngsi-ld:Dataset:b" }
+  ]
+}'
+echo
+echo
+
+
+echo "02. GET /v2/entities/urn:ngsi-ld:Room:R1 - temperature only, its default instance"
+echo "================================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1'
+echo
+echo
+
+
+echo "03. GET /v2/entities?type=Room&options=keyValues - the same"
+echo "==========================================================="
+v2Get 'entities?type=Room&options=keyValues'
+echo
+echo
+
+
+echo "04. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/humidity - 404"
+echo "============================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs/humidity'
+echo
+echo
+
+
+echo "05. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/co2 - 404"
+echo "========================================================"
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs/co2'
+echo
+echo
+
+
+echo "06. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/temperature - the default instance"
+echo "================================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1/attrs/temperature'
+echo
+
+--EXPECT--
+01. An entity created through NGSI-LD: temperature with a default instance, humidity and co2 without
+====================================================================================================
+201
+
+
+02. GET /v2/entities/urn:ngsi-ld:Room:R1 - temperature only, its default instance
+=================================================================================
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:R1",
+  "temperature": {
+    "metadata": {},
+    "type": "Number",
+    "value": 21
+  },
+  "type": "Room"
+}
+
+
+03. GET /v2/entities?type=Room&options=keyValues - the same
+===========================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 21,
+    "type": "Room"
+  }
+]
+
+
+04. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/humidity - 404
+=============================================================
+404
+Content-Type: application/json
+{
+  "description": "The entity does not have such an attribute",
+  "error": "NotFound"
+}
+
+
+05. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/co2 - 404
+========================================================
+404
+Content-Type: application/json
+{
+  "description": "The entity does not have such an attribute",
+  "error": "NotFound"
+}
+
+
+06. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/temperature - the default instance
+=================================================================================
+200
+Content-Type: application/json
+{
+  "metadata": {},
+  "type": "Number",
+  "value": 21
+}
+
+--TEARDOWN--
+brokerStop
