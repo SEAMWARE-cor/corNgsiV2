@@ -171,6 +171,17 @@ the next notification is tried (30 s by default): the updates in between are not
 Refused (400): anything but an integer greater than 0; with `timeInterval`; on a Context Source subscription. It needs
 no plugin and any notification format.
 
+### Notified once
+
+NGSIv2's `status` `"oneshot"` is the Subscription member `oneshot` (coraine's NGSI-LD, no plugin needed): `true`
+notifies once, then the subscription is paused - `isActive` false, `status` `"paused"`, stored - until a PATCH sets
+`isActive` true, for one more. Of matching updates at the same time, one notifies; the notification is the one whether
+it is delivered or not, as Orion's.
+
+    "oneshot": true
+
+Refused (400): anything but a boolean; `true` with `timeInterval`; on a Context Source subscription.
+
 ## How NGSI-LD is shown as NGSIv2
 
 How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-orion.md](doc/differences-from-orion.md).
