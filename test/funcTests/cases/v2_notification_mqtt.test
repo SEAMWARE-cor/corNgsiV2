@@ -1,0 +1,145 @@
+#
+# FILE            v2_notification_mqtt.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# An NGSIv2 notification over MQTT (an x-ngsiv2-* format, a mqtt:// endpoint) is published as NGSIv2 publishes it:
+# the notification alone - { subscriptionId, data } - with no TS 104 243 envelope ({ metadata, body }); the QoS of
+# notifierInfo's MQTT-QoS. An NGSI-LD format on the same topic keeps the envelope.
+#
+# Rig: a private mosquitto on port 11891, a paho subscriber writing each message it gets to a file, one per line.
+#
+--NAME--
+ngsiv2 - an NGSIv2 notification over MQTT: the body alone, no TS 104 243 envelope
+
+--TAGS--
+ngsiv2 subscriptions notifications mqtt
+
+--INIT--
+mkdir -p "$V2_TEST_DIR"
+printf 'listener 11891\nallow_anonymous true\n' > "$V2_TEST_DIR/mosquitto.conf"
+mosquitto -c "$V2_TEST_DIR/mosquitto.conf" > "$V2_TEST_DIR/mosquitto.log" 2>&1 &
+echo $! > "$V2_TEST_DIR/mosquitto.pid"
+for i in $(seq 1 50); do (echo > /dev/tcp/127.0.0.1/11891) 2>/dev/null && break; sleep 0.1; done
+: > "$V2_TEST_DIR/mqtt.out"
+python3 -u -c '
+import sys, paho.mqtt.client as mqtt
+def onConnect(c, u, f, rc, p=None): c.subscribe("v2/rooms", qos=1); print("ready", file=sys.stderr, flush=True)
+def onMessage(c, u, m): print(m.payload.decode(), flush=True)
+try:    c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+except AttributeError: c = mqtt.Client()
+c.on_connect = onConnect; c.on_message = onMessage
+c.connect("localhost", 11891); c.loop_forever()' >> "$V2_TEST_DIR/mqtt.out" 2> "$V2_TEST_DIR/mqttSub.err" &
+echo $! > "$V2_TEST_DIR/mqttSub.pid"
+for i in $(seq 1 50); do grep -q ready "$V2_TEST_DIR/mqttSub.err" && break; sleep 0.1; done
+brokerStart --bridges mqtt
+
+--RUN--
+#
+# mqttWait <n> - until n messages were published to v2/rooms; then each, its JSON sorted
+#
+mqttWait() {
+  for i in $(seq 1 50); do [ "$(wc -l < "$V2_TEST_DIR/mqtt.out")" -ge "$1" ] && break; sleep 0.1; done
+  sleep 0.3
+  python3 -c 'import sys, json
+for line in open(sys.argv[1]):
+  print(json.dumps(json.loads(line), indent=2, sort_keys=True))' "$V2_TEST_DIR/mqtt.out"
+  : > "$V2_TEST_DIR/mqtt.out"
+}
+
+sub() {
+  ldPost subscriptions '{ "id": "urn:ngsi-ld:Subscription:'$1'", "type": "Subscription", "entities": [ { "id": "urn:ngsi-ld:Room:'$1'", "type": "Room" } ], "notification": { "format": "'$2'", "endpoint": { "uri": "mqtt://localhost:11891/v2/rooms", "notifierInfo": [ { "key": "MQTT-QoS", "value": "1" } ] } } }'
+}
+
+room() {
+  ldCreate '{ "id": "urn:ngsi-ld:Room:'$1'", "type": "Room", "temperature": { "type": "Property", "value": 21.5 } }'
+}
+
+echo "01. N (x-ngsiv2-normalized), K (x-ngsiv2-keyValues), L (NGSI-LD normalized) - all on mqtt://.../v2/rooms"
+echo "========================================================================================================="
+sub N x-ngsiv2-normalized
+sub K x-ngsiv2-keyValues
+sub L normalized
+echo
+echo
+
+
+echo "02. Room N created - the NGSIv2 notification alone, normalized"
+echo "=============================================================="
+room N
+mqttWait 1
+echo
+echo
+
+
+echo "03. Room K created - the NGSIv2 notification alone, keyValues"
+echo "============================================================="
+room K
+mqttWait 1
+echo
+echo
+
+
+echo "04. Room L created - NGSI-LD: the TS 104 243 envelope, metadata + body"
+echo "======================================================================"
+room L
+mqttWait 1 | grep -E '^  "(body|metadata)"|"subscriptionId"'
+echo
+echo
+
+
+--EXPECT--
+01. N (x-ngsiv2-normalized), K (x-ngsiv2-keyValues), L (NGSI-LD normalized) - all on mqtt://.../v2/rooms
+=========================================================================================================
+201
+201
+201
+
+
+02. Room N created - the NGSIv2 notification alone, normalized
+==============================================================
+201
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:N",
+      "temperature": {
+        "metadata": {},
+        "type": "Number",
+        "value": 21.5
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "N"
+}
+
+
+03. Room K created - the NGSIv2 notification alone, keyValues
+=============================================================
+201
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:K",
+      "temperature": 21.5,
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "K"
+}
+
+
+04. Room L created - NGSI-LD: the TS 104 243 envelope, metadata + body
+======================================================================
+201
+  "body": {
+    "subscriptionId": "urn:ngsi-ld:Subscription:L",
+  "metadata": {
+
+
+--TEARDOWN--
+brokerStop
+pidStop "$V2_TEST_DIR/mqttSub.pid"
+pidStop "$V2_TEST_DIR/mosquitto.pid"
