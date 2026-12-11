@@ -102,6 +102,11 @@ subShow '{ "type": "Subscription", "entities": [ { "type": "Room" } ], "notifica
 echo
 echo
 
+echo "09. Refused: a url with user information - an http(s) URL has none (RFC 9110 4.2.4); the credentials go in headers"
+echo "=================================================================================================================="
+subShow '{ "type": "Subscription", "entities": [ { "type": "Room" } ], "notification": { "format": "x-ngsiv2-normalized", "endpoint": { "uri": "http://localhost:9999/n", "x-ngsiv2-httpCustom": { "url": "http://u:p@localhost:9999/c" } } } }'
+echo
+echo
 
 --EXPECT--
 01. Five custom subscriptions, one per entity
@@ -221,6 +226,12 @@ Ngsiv2-AttrsFormat: custom
 {"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.endpoint.x-ngsiv2-httpCustom': method must be one of GET, PUT, POST, DELETE, PATCH, HEAD, OPTIONS"}
 400
 {"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.endpoint.x-ngsiv2-httpCustom' needs the NGSIv2 API plugin (--apiPlugins ngsiv2)"}
+400
+
+
+09. Refused: a url with user information - an http(s) URL has none (RFC 9110 4.2.4); the credentials go in headers
+==================================================================================================================
+{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.endpoint.x-ngsiv2-httpCustom': url: an http(s) URL has no user information (RFC 9110 4.2.4) - credentials go in headers (Authorization)"}
 400
 
 
