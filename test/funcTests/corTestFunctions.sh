@@ -196,24 +196,48 @@ print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' "$bod
 
 # -----------------------------------------------------------------------------
 #
-# receiverStart - the notification receiver (corTestClient) on V2_RCV_PORT: it keeps every request it is sent
+# receiverStart [corTestClient options] - the notification receiver (corTestClient) on V2_RCV_PORT: it keeps every
+#                                         request it is sent; with --mqttPort <port> --mqttTopic <topic> also every
+#                                         message published to the topic (verb MQTT, url = the topic)
+#
+# With --mqttPort it returns once the subscription is acknowledged (/mqttReady answers 1): a message published to a
+# topic with no subscriber yet is discarded, not queued.
 #
 receiverStart() {
   receiverStop
   mkdir -p "$V2_TEST_DIR"
 
-  "$V2_RECEIVER" --port "$V2_RCV_PORT" > "$V2_TEST_DIR/receiver.log" 2>&1 &
+  "$V2_RECEIVER" --port "$V2_RCV_PORT" "$@" > "$V2_TEST_DIR/receiver.log" 2>&1 &
   echo $! > "$V2_TEST_DIR/receiver.pid"
 
   local i
   for ((i = 0; i < 50; i++)); do
-    curl -s -o /dev/null "localhost:$V2_RCV_PORT/count" && return 0
+    curl -s -o /dev/null "localhost:$V2_RCV_PORT/count" && break
     sleep 0.1
   done
 
-  echo "no notification receiver on port $V2_RCV_PORT - $V2_TEST_DIR/receiver.log:" >&2
-  head -5 "$V2_TEST_DIR/receiver.log" >&2
-  return 1
+  if ((i == 50)); then
+    echo "no notification receiver on port $V2_RCV_PORT - $V2_TEST_DIR/receiver.log:" >&2
+    head -5 "$V2_TEST_DIR/receiver.log" >&2
+    return 1
+  fi
+
+  case " $* " in
+    *" --mqttPort "*)
+      #
+      # 8 s: longer than corTestClient's own 5 s connect deadline, so its reason is what shows
+      #
+      for ((i = 0; i < 80; i++)); do
+        [ "$(curl -s "localhost:$V2_RCV_PORT/mqttReady")" == "1" ] && return 0
+        sleep 0.1
+      done
+      echo "the notification receiver has no MQTT subscription - $V2_TEST_DIR/receiver.log:" >&2
+      head -5 "$V2_TEST_DIR/receiver.log" >&2
+      return 1
+      ;;
+  esac
+
+  return 0
 }
 
 

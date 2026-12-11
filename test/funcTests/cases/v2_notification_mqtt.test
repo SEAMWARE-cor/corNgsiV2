@@ -8,7 +8,7 @@
 # the notification alone - { subscriptionId, data } - with no TS 104 243 envelope ({ metadata, body }); the QoS of
 # notifierInfo's MQTT-QoS. An NGSI-LD format on the same topic keeps the envelope.
 #
-# Rig: a private mosquitto on port 11891, a paho subscriber writing each message it gets to a file, one per line.
+# Rig: a private mosquitto on port 11891; the receiver (corTestClient) subscribed to v2/rooms keeps each message.
 #
 --NAME--
 ngsiv2 - an NGSIv2 notification over MQTT: the body alone, no TS 104 243 envelope
@@ -22,30 +22,23 @@ printf 'listener 11891\nallow_anonymous true\n' > "$V2_TEST_DIR/mosquitto.conf"
 mosquitto -c "$V2_TEST_DIR/mosquitto.conf" > "$V2_TEST_DIR/mosquitto.log" 2>&1 &
 echo $! > "$V2_TEST_DIR/mosquitto.pid"
 for i in $(seq 1 50); do (echo > /dev/tcp/127.0.0.1/11891) 2>/dev/null && break; sleep 0.1; done
-: > "$V2_TEST_DIR/mqtt.out"
-python3 -u -c '
-import sys, paho.mqtt.client as mqtt
-def onConnect(c, u, f, rc, p=None): c.subscribe("v2/rooms", qos=1); print("ready", file=sys.stderr, flush=True)
-def onMessage(c, u, m): print(m.payload.decode(), flush=True)
-try:    c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-except AttributeError: c = mqtt.Client()
-c.on_connect = onConnect; c.on_message = onMessage
-c.connect("localhost", 11891); c.loop_forever()' >> "$V2_TEST_DIR/mqtt.out" 2> "$V2_TEST_DIR/mqttSub.err" &
-echo $! > "$V2_TEST_DIR/mqttSub.pid"
-for i in $(seq 1 50); do grep -q ready "$V2_TEST_DIR/mqttSub.err" && break; sleep 0.1; done
+receiverStart --mqttPort 11891 --mqttTopic v2/rooms
 brokerStart --bridges mqtt
 
 --RUN--
 #
-# mqttWait <n> - until n messages were published to v2/rooms; then each, its JSON sorted
+# mqttWait <n> - until the receiver has n messages published to v2/rooms; then each, its JSON sorted (a dump empties it)
 #
 mqttWait() {
-  for i in $(seq 1 50); do [ "$(wc -l < "$V2_TEST_DIR/mqtt.out")" -ge "$1" ] && break; sleep 0.1; done
+  receiverWait "$1"
   sleep 0.3
+  curl -s "localhost:$V2_RCV_PORT/dump" > "$V2_TEST_DIR/receiver.dump"
   python3 -c 'import sys, json
-for line in open(sys.argv[1]):
-  print(json.dumps(json.loads(line), indent=2, sort_keys=True))' "$V2_TEST_DIR/mqtt.out"
-  : > "$V2_TEST_DIR/mqtt.out"
+for request in json.load(open(sys.argv[1])):
+  body = request.get("body", request.get("payload"))
+  if isinstance(body, str):
+    body = json.loads(body)
+  print(json.dumps(body, indent=2, sort_keys=True))' "$V2_TEST_DIR/receiver.dump"
 }
 
 sub() {
@@ -141,5 +134,5 @@ echo
 
 --TEARDOWN--
 brokerStop
-pidStop "$V2_TEST_DIR/mqttSub.pid"
+receiverStop
 pidStop "$V2_TEST_DIR/mosquitto.pid"
