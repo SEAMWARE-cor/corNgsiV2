@@ -6,7 +6,8 @@
 #
 # NGSI-LD Subscriptions notifying as NGSIv2 notifies: notification.format x-ngsiv2-normalized, -keyValues, -values
 # (subscriptionId + data), -simplifiedNormalized and -simplifiedKeyValues (one notification per entity, the entity
-# alone). The entities as GET /v2 gives them, the names compacted with the default user @context; the headers
+# alone). subscriptionId is NGSIv2's: the id without its urn:ngsi-ld:Subscription: (an id with no such prefix whole).
+# The entities as GET /v2 gives them, the names compacted with the default user @context; the headers
 # Ngsiv2-AttrsFormat, Fiware-Service (a tenant's) and Fiware-ServicePath (the entity's Scope, "/" with none), none of
 # NGSI-LD's. Refused: an unknown x-ngsiv2 format, showChanges, an accept other than application/json, and the
 # formats on a broker without the plugin.
@@ -125,6 +126,14 @@ echo
 echo
 
 
+echo "11. An id with no urn:ngsi-ld:Subscription: - the notification's subscriptionId is the id whole"
+echo "============================================================================================="
+ldPost subscriptions '{ "id": "urn:x:Q", "type": "Subscription", "entities": [ { "id": "urn:ngsi-ld:Room:Q", "type": "Room" } ], "notification": { "format": "x-ngsiv2-normalized", "endpoint": { "uri": "http://localhost:'$V2_RCV_PORT'/notify" } } }'
+room urn:ngsi-ld:Room:Q
+echo
+echo
+
+
 --EXPECT--
 01. A subscription per format, each on an entity of its own; x-ngsiv2-values with notification.attributes
 ========================================================================================================
@@ -169,7 +178,7 @@ Ngsiv2-AttrsFormat: normalized
       "type": "Room"
     }
   ],
-  "subscriptionId": "urn:ngsi-ld:Subscription:N"
+  "subscriptionId": "N"
 }
 
 
@@ -189,7 +198,7 @@ Ngsiv2-AttrsFormat: keyValues
       "type": "Room"
     }
   ],
-  "subscriptionId": "urn:ngsi-ld:Subscription:K"
+  "subscriptionId": "K"
 }
 
 
@@ -253,7 +262,7 @@ Ngsiv2-AttrsFormat: values
       21.5
     ]
   ],
-  "subscriptionId": "urn:ngsi-ld:Subscription:V"
+  "subscriptionId": "V"
 }
 
 
@@ -291,7 +300,7 @@ Ngsiv2-AttrsFormat: normalized
       "type": "Room"
     }
   ],
-  "subscriptionId": "urn:ngsi-ld:Subscription:T"
+  "subscriptionId": "T"
 }
 
 
@@ -313,7 +322,7 @@ Ngsiv2-AttrsFormat: normalized
       "type": "Room"
     }
   ],
-  "subscriptionId": "urn:ngsi-ld:Subscription:N"
+  "subscriptionId": "N"
 }
 
 
@@ -331,6 +340,44 @@ Ngsiv2-AttrsFormat: normalized
 ===================================================================
 {"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.format' x-ngsiv2-normalized needs the NGSIv2 API plugin (--apiPlugins ngsiv2)"}
 400
+
+
+11. An id with no urn:ngsi-ld:Subscription: - the notification's subscriptionId is the id whole
+=============================================================================================
+201
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:Q",
+      "isIn": {
+        "metadata": {},
+        "type": "Relationship",
+        "value": "urn:ngsi-ld:Building:B1"
+      },
+      "name": {
+        "metadata": {},
+        "type": "Text",
+        "value": "room urn:ngsi-ld:Room:Q"
+      },
+      "temperature": {
+        "metadata": {
+          "unitCode": {
+            "type": "Text",
+            "value": "CEL"
+          }
+        },
+        "type": "Number",
+        "value": 21.5
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "urn:x:Q"
+}
 
 
 --TEARDOWN--
