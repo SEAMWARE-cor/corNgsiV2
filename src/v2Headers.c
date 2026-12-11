@@ -26,6 +26,7 @@
 
 #include "db/Tenant.h"                                  // Tenant, tenantLookup
 
+#include "v2Q.h"                                        // v2QDefaultInstance
 #include "v2Headers.h"                                  // Own interface
 
 
@@ -145,6 +146,8 @@ bool v2ScopeSet(void)
 
     corNgsild.q     = q;
     corNgsild.qExpr = ldQParse(q, corRest.kallocP);
+
+    v2QDefaultInstance(corNgsild.qExpr);
 
     return (corNgsild.qExpr != NULL) && ldExpandParamsQ(corRest.kallocP);
   }

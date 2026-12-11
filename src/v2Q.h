@@ -11,6 +11,8 @@
 //
 #include <stdbool.h>                                    // bool
 
+#include "corNgsild/LdQ.h"                               // LdQNode
+
 
 
 // -----------------------------------------------------------------------------
@@ -44,5 +46,13 @@ extern void v2ParamHook(const char* name, const char* value);
 // false: the 400 is set
 //
 extern bool v2QSet(void);
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2QDefaultInstance - every attribute term of the q on the attribute's default instance only (NGSIv2: no datasetId)
+//
+extern void v2QDefaultInstance(LdQNode* nodeP);
 
 #endif  // V2_Q_H_

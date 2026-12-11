@@ -12,13 +12,13 @@
 #   co2           two instances, each with a datasetId           -> not shown
 #
 # GET /v2/entities/{id}/attrs/{attrName} of an attribute without a default instance: 404, as of one the entity
-# does not have.
+# does not have. A q looks at the default instance only, too: an attribute without one is not there.
 #
 --NAME--
-ngsiv2 - only an attribute's default instance is shown
+ngsiv2 - only an attribute's default instance is shown and queried
 
 --TAGS--
-ngsiv2 retrieve
+ngsiv2 retrieve q
 
 --INIT--
 brokerStart
@@ -74,6 +74,48 @@ echo
 echo "06. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/temperature - the default instance"
 echo "================================================================================="
 v2Get 'entities/urn:ngsi-ld:Room:R1/attrs/temperature'
+echo
+echo
+
+
+echo "07. q=humidity>30 - no match: humidity has no default instance"
+echo "=============================================================="
+v2Get 'entities?q=humidity>30&options=keyValues'
+echo
+echo
+
+
+echo "08. q=humidity - no match (existence)"
+echo "====================================="
+v2Get 'entities?q=humidity&options=keyValues'
+echo
+echo
+
+
+echo "09. q=!co2 - a match: co2 has no default instance, so the entity has no co2"
+echo "==========================================================================="
+v2Get 'entities?q=!co2&options=keyValues'
+echo
+echo
+
+
+echo "10. q=temperature==99 - no match: 99 is the datasetId instance's"
+echo "================================================================"
+v2Get 'entities?q=temperature==99&options=keyValues'
+echo
+echo
+
+
+echo "11. q=temperature!=99 - a match: the default instance is 21"
+echo "==========================================================="
+v2Get 'entities?q=temperature!=99&options=keyValues'
+echo
+echo
+
+
+echo "12. q=temperature==21 - a match"
+echo "==============================="
+v2Get 'entities?q=temperature==21&options=keyValues'
 echo
 
 --EXPECT--
@@ -139,6 +181,66 @@ Content-Type: application/json
   "type": "Number",
   "value": 21
 }
+
+
+07. q=humidity>30 - no match: humidity has no default instance
+==============================================================
+200
+Content-Type: application/json
+[]
+
+
+08. q=humidity - no match (existence)
+=====================================
+200
+Content-Type: application/json
+[]
+
+
+09. q=!co2 - a match: co2 has no default instance, so the entity has no co2
+===========================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 21,
+    "type": "Room"
+  }
+]
+
+
+10. q=temperature==99 - no match: 99 is the datasetId instance's
+================================================================
+200
+Content-Type: application/json
+[]
+
+
+11. q=temperature!=99 - a match: the default instance is 21
+===========================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 21,
+    "type": "Room"
+  }
+]
+
+
+12. q=temperature==21 - a match
+===============================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 21,
+    "type": "Room"
+  }
+]
 
 --TEARDOWN--
 brokerStop
