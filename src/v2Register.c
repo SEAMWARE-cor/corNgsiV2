@@ -73,18 +73,20 @@ static CorRestParam v2Params[] =
 // The entity id in the path must be a URI (an NGSI-LD Entity id - the NGSIv2 routes serve the same entities),
 // so uriAt0: a non-URI id is a 400 before the routine runs. The attribute value route answers text/plain too, and
 // negotiates the media type itself (ownAccept). POST /v2/op/query's payload is NGSIv2's, no JSON-LD document
-// (plainJsonBody). Every route has the NGSIv2 parameter hook: NGSIv2's options are not NGSI-LD's (v2Options.c).
+// (plainJsonBody). Every route has the NGSIv2 parameter hook: NGSIv2's options are not NGSI-LD's (v2Options.c). No
+// response is a JSON-LD document: compacted by the NGSI-LD render hook, but with no @context - no Link header, no
+// inline @context (noLdContext).
 //
 static CorRestServiceSimplified v2Services[] =
 {
-  { CorVerbGet, "/v2/entities",                 v2GetEntities,        V2_QUERY_PARAMS,    0, NULL, { .features = { 0 } },                                                v2ProblemRender, v2ParamHook, V2_PARAM_MQ | V2_PARAM_COORDS | V2_PARAM_METADATA },
-  { CorVerbGet, "/v2/entities/*",               v2GetEntity,          V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 } },                                    v2ProblemRender, v2ParamHook, V2_PARAM_METADATA },
-  { CorVerbGet, "/v2/entities/*/attrs",         v2GetEntityAttrs,     V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 } },                                    v2ProblemRender, v2ParamHook, V2_PARAM_METADATA },
-  { CorVerbGet, "/v2/entities/*/attrs/*",       v2GetEntityAttr,      V2_ATTR_PARAMS,     0, NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 } },                      v2ProblemRender, v2ParamHook, V2_PARAM_METADATA },
-  { CorVerbGet, "/v2/entities/*/attrs/*/value", v2GetEntityAttrValue, V2_ATTR_PARAMS,     0, NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 }, .features = { .ownAccept = 1 } }, v2ProblemRender, v2ParamHook },
-  { CorVerbGet, "/v2/types",                    v2GetTypes,           V2_TYPES_PARAMS,    0, NULL, { .features = { 0 } },                                                v2ProblemRender, v2ParamHook },
-  { CorVerbGet, "/v2/types/*",                  v2GetType,            V2_TYPE_PARAMS,     0, NULL, { .features = { 0 } },                                                v2ProblemRender, v2ParamHook },
-  { CorVerbPost, "/v2/op/query",                v2PostQuery,          V2_OPQUERY_PARAMS,  0, NULL, { .features = { .plainJsonBody = 1 } },                             v2ProblemRender, v2ParamHook }
+  { CorVerbGet, "/v2/entities",                 v2GetEntities,        V2_QUERY_PARAMS,    0, NULL, { .features = { .noLdContext = 1 } },                                                              v2ProblemRender, v2ParamHook, V2_PARAM_MQ | V2_PARAM_COORDS | V2_PARAM_METADATA },
+  { CorVerbGet, "/v2/entities/*",               v2GetEntity,          V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 }, .features = { .noLdContext = 1 } },                                v2ProblemRender, v2ParamHook, V2_PARAM_METADATA },
+  { CorVerbGet, "/v2/entities/*/attrs",         v2GetEntityAttrs,     V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 }, .features = { .noLdContext = 1 } },                                v2ProblemRender, v2ParamHook, V2_PARAM_METADATA },
+  { CorVerbGet, "/v2/entities/*/attrs/*",       v2GetEntityAttr,      V2_ATTR_PARAMS,     0, NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 }, .features = { .noLdContext = 1 } },                  v2ProblemRender, v2ParamHook, V2_PARAM_METADATA },
+  { CorVerbGet, "/v2/entities/*/attrs/*/value", v2GetEntityAttrValue, V2_ATTR_PARAMS,     0, NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 }, .features = { .ownAccept = 1, .noLdContext = 1 } },  v2ProblemRender, v2ParamHook },
+  { CorVerbGet, "/v2/types",                    v2GetTypes,           V2_TYPES_PARAMS,    0, NULL, { .features = { .noLdContext = 1 } },                                                              v2ProblemRender, v2ParamHook },
+  { CorVerbGet, "/v2/types/*",                  v2GetType,            V2_TYPE_PARAMS,     0, NULL, { .features = { .noLdContext = 1 } },                                                              v2ProblemRender, v2ParamHook },
+  { CorVerbPost, "/v2/op/query",                v2PostQuery,          V2_OPQUERY_PARAMS,  0, NULL, { .features = { .plainJsonBody = 1, .noLdContext = 1 } },                                          v2ProblemRender, v2ParamHook }
 };
 
 

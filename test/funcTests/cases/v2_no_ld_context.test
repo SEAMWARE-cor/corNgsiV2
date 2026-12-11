@@ -1,0 +1,114 @@
+#
+# FILE            v2_no_ld_context.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# An NGSIv2 response is no JSON-LD document: no Link header, no @context in the body - whatever the Accept. Each
+# step prints the status, the Content-Type, every Link header (none) and whether the body has an @context.
+#
+--NAME--
+ngsiv2 - no @context with a response: no Link header, no inline @context
+
+--TAGS--
+ngsiv2 retrieve context
+
+--INIT--
+brokerStart
+
+--RUN--
+v2Headers() {   # v2Headers <path> [accept] - status, Content-Type, the Link headers, and @context in the body or not
+  local hdr="$V2_TEST_DIR/h" body="$V2_TEST_DIR/b"
+  curl -s -o "$body" -D "$hdr" ${2:+-H "Accept: $2"} "localhost:$V2_PORT/v2/$1" > /dev/null
+  tr -d '\r' < "$hdr" | command grep -i '^HTTP\|^Content-Type:\|^Link:' | sed 's/^HTTP\/1.1 //'
+  echo "Link headers: $(tr -d '\r' < "$hdr" | command grep -ci '^Link:')"
+  echo "@context in the body: $(command grep -c '@context' "$body")"
+}
+
+echo "01. An entity, through NGSI-LD"
+echo "=============================="
+ldCreate '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "type": "Property", "value": 21 } }'
+echo
+echo
+
+
+echo "02. GET /v2/entities/urn:ngsi-ld:Room:R1"
+echo "========================================"
+v2Headers 'entities/urn:ngsi-ld:Room:R1'
+echo
+echo
+
+
+echo "03. GET /v2/entities?type=Room"
+echo "=============================="
+v2Headers 'entities?type=Room'
+echo
+echo
+
+
+echo "04. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/temperature"
+echo "=========================================================="
+v2Headers 'entities/urn:ngsi-ld:Room:R1/attrs/temperature'
+echo
+echo
+
+
+echo "05. GET /v2/types/Room?options=noAttrDetail"
+echo "==========================================="
+v2Headers 'types/Room?options=noAttrDetail'
+echo
+echo
+
+
+echo "06. GET /v2/entities/urn:ngsi-ld:Room:R1 with Accept: application/ld+json - still no @context"
+echo "============================================================================================="
+v2Headers 'entities/urn:ngsi-ld:Room:R1' 'application/ld+json'
+echo
+
+--EXPECT--
+01. An entity, through NGSI-LD
+==============================
+201
+
+
+02. GET /v2/entities/urn:ngsi-ld:Room:R1
+========================================
+200 OK
+Content-Type: application/json
+Link headers: 0
+@context in the body: 0
+
+
+03. GET /v2/entities?type=Room
+==============================
+200 OK
+Content-Type: application/json
+Link headers: 0
+@context in the body: 0
+
+
+04. GET /v2/entities/urn:ngsi-ld:Room:R1/attrs/temperature
+==========================================================
+200 OK
+Content-Type: application/json
+Link headers: 0
+@context in the body: 0
+
+
+05. GET /v2/types/Room?options=noAttrDetail
+===========================================
+200 OK
+Content-Type: application/json
+Link headers: 0
+@context in the body: 0
+
+
+06. GET /v2/entities/urn:ngsi-ld:Room:R1 with Accept: application/ld+json - still no @context
+=============================================================================================
+200 OK
+Content-Type: application/json
+Link headers: 0
+@context in the body: 0
+
+--TEARDOWN--
+brokerStop
