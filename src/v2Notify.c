@@ -24,6 +24,9 @@
 // With notification.x-ngsiv2-covered (NGSIv2's covered), each attribute of notification.attributes the entity has not
 // is there, null (coveredAdd).
 //
+// notification.x-ngsiv2-metadata (NGSIv2's notification.metadata) chooses the metadata shown, as the URL parameter
+// metadata does for GET /v2 (notifyProjection): without it every metadata but the builtin ones.
+//
 // The names are those GET /v2 gives: compacted with the broker's default user @context (--defaultUserContext),
 // whatever jsonldContext the subscription has. Each notification carries the headers NGSIv2 notifies with:
 // Ngsiv2-AttrsFormat, Fiware-Service (the tenant; none for the default tenant) and Fiware-ServicePath (the scope of
@@ -47,6 +50,7 @@
 #include "corJsonld/corLdCompactTree.h"                 // corLdCompactTree, corLdCompactTreeWith
 #include "corJsonld/corLdDownload.h"                    // corLdContextFromUrl
 #include "corJsonld/corLdCompact.h"                     // corLdCompact
+#include "corJsonld/corLdExpand.h"                      // corLdExpand
 #include "corJsonld/corLdInit.h"                        // corLdCoreContext
 #include "corNgsild/CorNgsild.h"                        // ldDefaultContextUrl
 #include "corNgsild/LdFormat.h"                         // LdFormat*
@@ -621,6 +625,56 @@ static void coveredAdd(CorNode* entityP, char** attrsV, bool keyValues, CorAlloc
 
 // -----------------------------------------------------------------------------
 //
+// notifyProjection - the metadata a notification shows: notification.x-ngsiv2-metadata, as the URL parameter
+// metadata of GET /v2 - each name as given and expanded with the default user @context (the names of the entities
+// are expanded), '*' every metadata, the builtin ones (dateCreated, dateModified, previousValue, actionType) by name
+// only. Without it: every metadata, no builtin one.
+//
+static void notifyProjection(LdSubCacheItem* itemP, CorLdContext* contextP, V2Projection* projP, CorAlloc* allocP)
+{
+  memset(projP, 0, sizeof(V2Projection));
+
+  if (itemP->v2MetadataV == NULL)
+  {
+    projP->mdAll = true;
+    return;
+  }
+
+  int n = 0;
+
+  while (itemP->v2MetadataV[n] != NULL)
+    ++n;
+
+  projP->mdV = (char**) corAlloc(allocP, (2 * n + 1) * sizeof(char*));
+
+  int ix = 0;
+
+  for (int jx = 0; jx < n; jx++)
+  {
+    char* name = itemP->v2MetadataV[jx];
+
+    if      (strcmp(name, "*")             == 0)  projP->mdAll           = true;
+    else if (strcmp(name, "dateCreated")   == 0)  projP->mdDateCreated   = true;
+    else if (strcmp(name, "dateModified")  == 0)  projP->mdDateModified  = true;
+    else if (strcmp(name, "previousValue") == 0)  projP->mdPreviousValue = true;
+    else if (strcmp(name, "actionType")    == 0)  projP->mdActionType    = true;
+    else
+    {
+      char* longName = corLdExpand((contextP != NULL) ? contextP : corLdCoreContext(), name, allocP, NULL, NULL);
+
+      projP->mdV[ix++] = name;
+      if ((longName != NULL) && (strcmp(longName, name) != 0))
+        projP->mdV[ix++] = longName;
+    }
+  }
+
+  projP->mdV[ix] = NULL;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2NotifyRender -
 //
 int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, LdNotifyBody** bodyVP, CorAlloc* allocP)
@@ -630,8 +684,16 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
   bool         simplified  = (format == LdFormatV2SimplifiedNormalized) || (format == LdFormatV2SimplifiedKeyValues);
   bool         keyValues   = (custom == false) && ((format == LdFormatV2KeyValues) || (format == LdFormatV2SimplifiedKeyValues) || (format == LdFormatV2Values));
   const char*  attrsFormat = &ldFormatToString(format)[sizeof("x-ngsiv2-") - 1];
-  V2Projection projection  = { .mdAll = true };
+  V2Projection projection;
   int          entities    = 0;
+
+  //
+  // The names compacted as GET /v2 compacts them: with the default user @context - and the metadata names asked for
+  // expanded with it
+  //
+  CorLdContext* contextP = (ldDefaultContextUrl != NULL) ? corLdContextFromUrl(ldDefaultContextUrl, allocP) : NULL;
+
+  notifyProjection(itemP, contextP, &projection, allocP);
 
   //
   // The entities as GET /v2 gives them - the service path of each taken first: v2EntityFromLd drops the Scope.
@@ -657,11 +719,6 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
 
   if ((format == LdFormatV2Values) && (custom == false))
     v2ValuesRows(dataP, itemP->notifAttrsV, false, allocP);
-
-  //
-  // The names compacted as GET /v2 compacts them: with the default user @context
-  //
-  CorLdContext* contextP = (ldDefaultContextUrl != NULL) ? corLdContextFromUrl(ldDefaultContextUrl, allocP) : NULL;
 
   if (contextP != NULL)
     corLdCompactTreeWith(dataP, contextP, allocP);

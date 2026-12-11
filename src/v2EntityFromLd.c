@@ -8,13 +8,16 @@
 //
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
-#include <string.h>                                     // strcmp
+#include <string.h>                                     // strcmp, strlen, strcpy
+#include <ctype.h>                                      // tolower
 
 #include "corAlloc/CorAlloc.h"                          // CorAlloc
+#include "corAlloc/corAlloc.h"                          // corAlloc
 #include "corTree/CorNode.h"                            // CorNode, Cor*
 #include "corTree/corTreeBuilder.h"                     // corTreeObject, corTreeString, corTreeChildAdd, corTreeChildRemove
 #include "corTree/corTreeChildReplace.h"                // corTreeChildReplace
 #include "corTree/corTreeLookup.h"                      // corTreeLookup
+#include "corTree/corTreeClone.h"                       // corTreeClone
 #include "corNgsild/CorTerm.h"                          // CorTerm*
 #include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
 
@@ -193,6 +196,66 @@ static CorNode* builtinAttr(CorNode* memberP, bool asked, const char* name, bool
 
 
 
+static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, V2Projection* projP, CorAlloc* allocP);
+
+
+
+// -----------------------------------------------------------------------------
+//
+// previousKeyIs - a member showChanges gives an attribute: its value before the change (previousValue, previousObject,
+// previousLanguageMap, ...)
+//
+static bool previousKeyIs(int termId)
+{
+  switch (termId)
+  {
+  case CorTermPreviousValue:
+  case CorTermPreviousObject:
+  case CorTermPreviousLanguageMap:
+  case CorTermPreviousValueList:
+  case CorTermPreviousObjectList:
+  case CorTermPreviousJson:
+  case CorTermPreviousVocab:
+  case CorTermPreviousDateTimeValue:
+  case CorTermPreviousDateValue:
+  case CorTermPreviousTimeValue:
+    return true;
+  }
+
+  return false;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// previousValueMetadata - NGSIv2's metadata previousValue { "type", "value" } from an attribute's previous<X>: the
+// value before the change shown as an attribute of the same type (and valueType) with it as its <x> would be
+//
+static CorNode* previousValueMetadata(CorNode* prevP, const char* ldType, CorNode* valueTypeP, V2Projection* projP, CorAlloc* allocP)
+{
+  const char* key      = &prevP->name[sizeof("previous") - 1];
+  char*       valueKey = (char*) corAlloc(allocP, strlen(key) + 1);
+
+  strcpy(valueKey, key);
+  valueKey[0] = tolower((unsigned char) valueKey[0]);
+
+  CorNode* itemP = corTreeObject(allocP, "previousValue");
+
+  corTreeChildAdd(itemP, corTreeString(allocP, "type", ldType));
+  if (valueTypeP != NULL)
+    corTreeChildAdd(itemP, corTreeClone(allocP, valueTypeP));
+
+  ldNodeRename(prevP, valueKey);
+  corTreeChildAdd(itemP, prevP);
+
+  attrFromLd(itemP, true, projP, allocP);
+
+  return itemP;
+}
+
+
+
 // -----------------------------------------------------------------------------
 //
 // attrFromLd - one NGSI-LD attribute (an object) made an NGSIv2 attribute (isMetadata: an NGSIv2 metadata), in
@@ -204,8 +267,9 @@ static CorNode* builtinAttr(CorNode* memberP, bool asked, const char* name, bool
 // - metadata:  the sub-attributes, each made an NGSIv2 metadata the same way, and observedAt (DateTime) and
 //              unitCode (Text), which NGSIv2 has no place for but metadata. A metadata has no metadata.
 //
-// The metadata are those projP asks for: the builtin ones (dateCreated, dateModified: the attribute's createdAt and
-// modifiedAt) by name only, the others all (mdAll) or by name.
+// The metadata are those projP asks for: the builtin ones by name only - dateCreated, dateModified (the attribute's
+// createdAt and modifiedAt) and, in a notification, previousValue (showChanges' previous<X>) and actionType (the
+// broker's x-ngsiv2-actionType) - the others all (mdAll) or by name.
 //
 // Returns the node that stands for the attribute in keyValues - its value.
 //
@@ -260,6 +324,16 @@ static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, V2Projection* projP,
         corTreeChildAdd(metadataP, metadataItem(allocP, "dateCreated", "DateTime", memberP));
       else if ((termId == CorTermModifiedAt) && (projP->mdDateModified == true))
         corTreeChildAdd(metadataP, metadataItem(allocP, "dateModified", "DateTime", memberP));
+      else if (previousKeyIs(termId))
+      {
+        if (projP->mdPreviousValue == true)
+          corTreeChildAdd(metadataP, previousValueMetadata(memberP, ldType, valueTypeP, projP, allocP));
+      }
+      else if ((memberP->name != NULL) && (strcmp(memberP->name, "x-ngsiv2-actionType") == 0))
+      {
+        if (projP->mdActionType == true)
+          corTreeChildAdd(metadataP, metadataItem(allocP, "actionType", "Text", memberP));
+      }
       else if (metadataAsked(projP, memberP->name) == true)
       {
         if (termId == CorTermObservedAt)

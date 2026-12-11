@@ -158,6 +158,29 @@ Refused (400): anything but a boolean; and `true` with an NGSI-LD format (NGSI-L
 `notification.attributes`, or with `x-ngsiv2-onlyChangedAttrs` (that leaves out attributes the entity has: null would say
 it has not).
 
+### Metadata
+
+NGSIv2's `notification.metadata` is the notification member `x-ngsiv2-metadata`: the metadata the notification
+shows, as the URL parameter `metadata` of `GET /v2` chooses them - by name, `*` every one. Without it, every metadata
+but the builtin ones. The builtin ones are shown only when named:
+
+| Name | The metadata |
+|---|---|
+| `dateCreated`, `dateModified` | the attribute's `createdAt`, `modifiedAt` (`DateTime`) |
+| `previousValue` | the attribute's value before the change, typed as the attribute was; on an attribute the change wrote that had one (not on one created) |
+| `actionType` | how the change wrote the attribute (`Text`): `append` created (every attribute of an entity created), `update` written, `delete` deleted (every attribute of an entity deleted); on an attribute the change did not write, none |
+
+    "notification": {
+      "format": "x-ngsiv2-normalized",
+      "x-ngsiv2-metadata": [ "accuracy", "previousValue", "actionType" ],
+      "endpoint": { "uri": "http://receiver:8080/notify" }
+    }
+
+A name is expanded with the broker's default user @context, as an NGSIv2 request's. The keyValues and values formats
+show no metadata. A notification with no change report (a throttled one: the entity as it is then) has no `actionType`
+and no `previousValue`. `showChanges` stays refused with an NGSIv2 format: `previousValue` is how NGSIv2 asks for it.
+Refused (400): anything but an array of non-empty strings; an NGSI-LD format.
+
 ### Stopped after failed notifications
 
 NGSIv2's `maxFailsLimit` is the Subscription member `x-ngsiv2-maxFailsLimit`: so many failed notifications in a row
