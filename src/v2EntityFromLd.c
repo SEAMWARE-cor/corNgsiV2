@@ -380,8 +380,8 @@ static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, V2Projection* projP,
 
 // -----------------------------------------------------------------------------
 //
-// instancePick - the instance NGSIv2 shows of a multi-instance attribute: the default instance (no datasetId), else
-// the first. NGSIv2 has one instance per attribute.
+// instancePick - the instance NGSIv2 shows of a multi-instance attribute: the default instance (no datasetId).
+// NGSIv2 has no datasetId - one instance per attribute, the default one. NULL: none, the attribute is not shown.
 //
 static CorNode* instancePick(CorNode* arrayP)
 {
@@ -391,7 +391,7 @@ static CorNode* instancePick(CorNode* arrayP)
       return instanceP;
   }
 
-  return arrayP->value.head;
+  return NULL;
 }
 
 
@@ -463,6 +463,16 @@ void v2EntityFromLd(CorNode* entityP, bool keyValues, V2Projection* projP, CorAl
     }
 
     CorNode* attrP = memberP;
+
+    //
+    // One instance, with a datasetId: not the default instance - NGSIv2 does not show it
+    //
+    if ((memberP->type == CorObject) && (corTreeLookup(memberP, "datasetId") != NULL))
+    {
+      corTreeChildRemove(entityP, memberP);
+      memberP = nextP;
+      continue;
+    }
 
     if (memberP->type == CorArray)
     {
