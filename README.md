@@ -40,6 +40,10 @@ prefixed `x-ngsiv2-`. The broker matches it as any other; the plugin renders wha
 | `x-ngsiv2-simplifiedNormalized` | the entity alone, one notification per entity |
 | `x-ngsiv2-simplifiedKeyValues` | the entity alone, keyValues, one notification per entity |
 
+`subscriptionId` is NGSIv2's: the subscription's id without its `urn:ngsi-ld:Subscription:` (a subscription migrated
+from Orion, `urn:ngsi-ld:Subscription:<its hex>`, notifies its hex as Orion did); an id with no such prefix is given
+whole. A subscription in an NGSI-LD format notifies the id as it is.
+
     POST /ngsi-ld/v1/subscriptions
     { "type": "Subscription", "entities": [ { "type": "Room" } ],
       "notification": { "format": "x-ngsiv2-normalized", "endpoint": { "uri": "http://receiver:8080/notify" } } }

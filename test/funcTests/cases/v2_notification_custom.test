@@ -160,7 +160,7 @@ X-Room: room R1
       "type": "Room"
     }
   ],
-  "subscriptionId": "urn:ngsi-ld:Subscription:C1"
+  "subscriptionId": "C1"
 }
 
 
@@ -198,7 +198,7 @@ Ngsiv2-AttrsFormat: keyValues
       "type": "Copy"
     }
   ],
-  "subscriptionId": "urn:ngsi-ld:Subscription:C4"
+  "subscriptionId": "C4"
 }
 
 

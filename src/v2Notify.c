@@ -14,6 +14,7 @@
 // format's name:
 //
 //   x-ngsiv2-normalized            { "subscriptionId", "data": [ entities as GET /v2/entities gives them ] }
+//                                  subscriptionId NGSIv2's: the id without its urn:ngsi-ld:Subscription: (v2SubIdOf)
 //   x-ngsiv2-keyValues             the same, the entities as with options=keyValues
 //   x-ngsiv2-values                the same, each entity the array of its attribute values (options=values), in
 //                                  the order of notification.attributes
@@ -30,7 +31,7 @@
 //
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
-#include <string.h>                                     // strcmp, strlen, memcpy, memset, strchr, strstr
+#include <string.h>                                     // strcmp, strncmp, strlen, memcpy, memset, strchr, strstr
 #include <strings.h>                                    // strcasecmp
 
 #include "corAlloc/CorAlloc.h"                          // CorAlloc
@@ -56,6 +57,22 @@
 #include "v2EntityFromLd.h"                             // v2EntityFromLd, V2Projection
 #include "v2Values.h"                                   // v2ValuesRows, v2ValuesOf
 #include "v2Notify.h"                                   // Own interface
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2SubIdOf - the subscription id an NGSIv2 notification carries: NGSIv2's own, the NGSI-LD id without its
+// "urn:ngsi-ld:Subscription:" (a subscription migrated from Orion is urn:ngsi-ld:Subscription:<its hex>, its receivers
+// keep getting the hex). An id with no such prefix, or nothing after it, is given whole.
+//
+static const char* v2SubIdOf(const char* subId)
+{
+  if ((strncmp(subId, "urn:ngsi-ld:Subscription:", sizeof("urn:ngsi-ld:Subscription:") - 1) == 0) && (subId[sizeof("urn:ngsi-ld:Subscription:") - 1] != 0))
+    return &subId[sizeof("urn:ngsi-ld:Subscription:") - 1];
+
+  return subId;
+}
 
 
 
@@ -535,7 +552,7 @@ static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* en
 
       ldNodeRename(itemTreeP, NULL);
       corTreeChildAdd(dataP, itemTreeP);
-      corTreeChildAdd(notificationP, corTreeString(allocP, "subscriptionId", itemP->subId));
+      corTreeChildAdd(notificationP, corTreeString(allocP, "subscriptionId", v2SubIdOf(itemP->subId)));
       corTreeChildAdd(notificationP, dataP);
       bodyP->treeP = notificationP;
     }
@@ -658,7 +675,7 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
     LdNotifyBody* bodyP          = (LdNotifyBody*) corAlloc(allocP, sizeof(LdNotifyBody));
     CorNode*      notificationP  = corTreeObject(allocP, NULL);
 
-    corTreeChildAdd(notificationP, corTreeString(allocP, "subscriptionId", itemP->subId));
+    corTreeChildAdd(notificationP, corTreeString(allocP, "subscriptionId", v2SubIdOf(itemP->subId)));
     corTreeChildAdd(notificationP, dataP);   // the broker's "data", taken out of its Notification
 
     bodyInit(bodyP, 0, attrsFormat, tenant, servicePaths, allocP);

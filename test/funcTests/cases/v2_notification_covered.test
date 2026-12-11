@@ -113,7 +113,7 @@ Ngsiv2-AttrsFormat: normalized
       "type": "Room"
     }
   ],
-  "subscriptionId": "urn:ngsi-ld:Subscription:N"
+  "subscriptionId": "N"
 }
 
 
@@ -133,7 +133,7 @@ Ngsiv2-AttrsFormat: keyValues
       "type": "Room"
     }
   ],
-  "subscriptionId": "urn:ngsi-ld:Subscription:K"
+  "subscriptionId": "K"
 }
 
 
