@@ -27,6 +27,7 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 | `PUT /v2/entities/{entityId}/attrs/{attrName}/value` | `type`, `options` (`flowControl`); the value as JSON (an object or an array) or `text/plain` |
 | `DELETE /v2/entities/{entityId}/attrs/{attrName}` | `type` |
 | `POST /v2/op/update` | payload: `actionType` (`append`, `appendStrict`, `update`, `delete`, `replace`), `entities`; URL: `options` (`keyValues`, `overrideMetadata`, `flowControl`) |
+| `POST /v2/op/notify` | payload: an NGSIv2 notification (`subscriptionId`, `data`); URL: `options` (`keyValues`) |
 | `GET /v2/subscriptions` | `limit` (default 20), `offset`, `options` (`count`) |
 | `POST /v2/subscriptions` | payload: `description`, `subject` (`entities`, `condition`), `notification`, `expires`, `status`, `throttling` |
 | `GET /v2/subscriptions/{subscriptionId}` | |
@@ -111,6 +112,16 @@ stop the others; the failures are named together - `do not exist: E1/T - [ A ], 
 if the request gives it), for `appendStrict` `one or more of the attributes in the request already exist: ...` -
 with 422 `PartialUpdate` when some of the request was written, 404 `NotFound` when nothing was and no entity exists,
 else 422 `Unprocessable`. Success is 204.
+
+`POST /v2/op/notify` takes an NGSIv2 notification, `{ "subscriptionId", "data": [ ... ] }` (normalized, or keyValues
+with `options=keyValues`), as another broker's subscription sends it to this one: the broker keeps a copy of the other
+one's entities. Each entity of `data` is upserted as `POST /v2/op/update` with `append` does it - created, or its
+attributes added and overwritten, the attributes the notification has not kept (a subscription with `attrs` or
+`onlyChangedAttrs` sends some of them). An entity whose builtin attribute `alterationType` is `entityDelete` is
+deleted; one already gone is no failure. The builtin attributes (`dateCreated`, `dateModified`, `alterationType`) and
+metadata (`dateCreated`, `dateModified`, `previousValue`, `actionType`) of the notification are not written.
+`subscriptionId` is not used. Success is 200. A subscription's `normalized` and `keyValues` bodies are the ones it
+takes: the simplified formats have no `data`, and `values` no names.
 
 An update keeps the metadata of an attribute that it does not name (NGSIv2's metadata update semantics); with
 `options=overrideMetadata` the attribute's metadata are those of the request. To do so, and to tell which attributes

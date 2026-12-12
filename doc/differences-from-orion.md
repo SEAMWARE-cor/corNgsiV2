@@ -129,6 +129,15 @@ Orion's own documentation lists these limits on its NGSIv2 registrations and for
 | a query's `q` is not applied to the Context Providers' entities | the query's `q` selects among the Context Sources' entities too |
 | several Context Providers are asked one after the other | asked in parallel |
 
+### `POST /v2/op/notify` deletes, and leaves the builtins out
+
+As in Orion, each entity of the notification is upserted as `POST /v2/op/update`'s `append` does it. Two additions,
+for a broker keeping a copy of another's entities: an entity whose builtin attribute `alterationType` is
+`entityDelete` is deleted (Orion re-creates it on the copy), and one already gone is no failure; the builtin
+attributes and metadata the notification carries (`dateCreated`, `dateModified`, `alterationType`, `previousValue`,
+`actionType`) are not written - a write that names them is a 400 here, so the copy would otherwise refuse
+the notification.
+
 ### Multi-tenancy is always on
 
 `Fiware-Service` is the tenant (NGSI-LD's `NGSILD-Tenant`). No start-up flag is needed. A service that

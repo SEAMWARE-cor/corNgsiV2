@@ -140,13 +140,14 @@ brokerStop() {
 
 # -----------------------------------------------------------------------------
 #
-# cpStart - a second broker, on V2_CP_PORT, ramDB, the same default user @context, no plugin: a Context Source
+# cpStart [broker options] - a second broker, on V2_CP_PORT, ramDB, the same default user @context, no plugin unless the
+#                            options load it: a Context Source, or a broker keeping a copy (POST /v2/op/notify)
 #
 cpStart() {
   cpStop
   mkdir -p "$V2_TEST_DIR"
 
-  "$V2_BROKER" --port "$V2_CP_PORT" --database ramDB --defaultUserContext "$V2_CONTEXT" > "$V2_TEST_DIR/cp.log" 2>&1 &
+  "$V2_BROKER" --port "$V2_CP_PORT" --database ramDB --defaultUserContext "$V2_CONTEXT" "$@" > "$V2_TEST_DIR/cp.log" 2>&1 &
   echo $! > "$V2_TEST_DIR/cp.pid"
 
   portWait "$V2_CP_PORT" "$V2_TEST_DIR/cp.pid" "$V2_TEST_DIR/cp.log"
