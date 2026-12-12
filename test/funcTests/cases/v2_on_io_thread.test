@@ -1,0 +1,80 @@
+#
+# FILE            v2_on_io_thread.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# The /v2/entities routes are declared onIoThread: on a store that never waits (ramDB, corDB) the broker runs them on
+# the I/O thread that read the request, no worker - as it runs /ngsi-ld/v1/entities. /v2/types is not declared: a
+# worker. Seen from outside in the broker's metrics (the admin plugin): ngsild_requests_inline_total and
+# ngsild_requests_worker_total. Every scrape of /metrics is itself a request, handed to a worker, and so is the
+# start-up probe (GET /ngsi-ld/v1/types, brokerStart).
+#
+# The broker runs on ramDB whatever V2_DATABASE says: with mongoc every request goes to a worker, by design.
+#
+--NAME--
+ngsiv2 - the /v2/entities reads run on the I/O thread, /v2/types on a worker
+
+--TAGS--
+ngsiv2 retrieve dispatch
+
+--INIT--
+V2_DATABASE=ramDB V2_API_PLUGINS="$V2_PLUGIN,admin" brokerStart
+
+--RUN--
+counters() { curl -s "localhost:$V2_PORT/metrics" | command grep -E '^ngsild_requests_(inline|worker)_total'; }
+status()   { curl -s -o /dev/null -w '%{http_code}\n' "localhost:$V2_PORT/v2/$1"; }
+
+echo "01. An entity, through NGSI-LD - inline (the start-up probe and the scrape: 2 workers)"
+echo "======================================================================================="
+ldCreate '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "type": "Property", "value": 21 } }'
+counters
+echo
+echo
+
+
+echo "02. Five /v2/entities reads - by id, its attrs, one attr, its value, the type's page: all five inline"
+echo "====================================================================================================="
+status 'entities/urn:ngsi-ld:Room:R1'
+status 'entities/urn:ngsi-ld:Room:R1/attrs'
+status 'entities/urn:ngsi-ld:Room:R1/attrs/temperature'
+status 'entities/urn:ngsi-ld:Room:R1/attrs/temperature/value'
+status 'entities?type=Room'
+counters
+echo
+echo
+
+
+echo "03. GET /v2/types?options=values - not declared: a worker (+1, and +1 for the scrape)"
+echo "======================================================================================"
+status 'types?options=values'
+counters
+echo
+
+--EXPECT--
+01. An entity, through NGSI-LD - inline (the start-up probe and the scrape: 2 workers)
+=======================================================================================
+201
+ngsild_requests_inline_total 1
+ngsild_requests_worker_total 2
+
+
+02. Five /v2/entities reads - by id, its attrs, one attr, its value, the type's page: all five inline
+=====================================================================================================
+200
+200
+200
+200
+200
+ngsild_requests_inline_total 6
+ngsild_requests_worker_total 3
+
+
+03. GET /v2/types?options=values - not declared: a worker (+1, and +1 for the scrape)
+======================================================================================
+200
+ngsild_requests_inline_total 6
+ngsild_requests_worker_total 5
+
+--TEARDOWN--
+brokerStop

@@ -26,6 +26,9 @@ null as `text/plain` only (a string in quotes), else 406.
 
 Each route runs the broker's NGSI-LD operation (Query Entities, Retrieve Entity) on the broker's
 own entities and answers in NGSIv2 form.
+The `/v2/entities` routes are declared `onIoThread` (a corRest route bit): on a store that never waits (`corDB`,
+`ramDB`) the broker runs them on the I/O thread that read the request, as it runs `/ngsi-ld/v1/entities`, without
+handing them to a worker. The other routes go to a worker, as their NGSI-LD counterparts do.
 
 ## Notifications in NGSIv2's formats
 

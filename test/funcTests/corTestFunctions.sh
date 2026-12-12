@@ -14,6 +14,7 @@
 #   V2_CP_PORT    the port of a second broker, a Context Source for the first (default V2_PORT + 1)
 #   V2_RCV_PORT   the port of the notification receiver, corTestClient (default V2_PORT + 2)
 #   V2_RECEIVER   the receiver binary (default: corTestClient on PATH, else the cor libs' bin)
+#   V2_API_PLUGINS  brokerStart's --apiPlugins (default: V2_PLUGIN alone) - a test that needs another one, admin's /metrics
 #   V2_DATABASE   the broker's store: ramDB (default), corDB (in V2_TEST_DIR/db, emptied at each start) or mongoc
 #                 (database v2test on V2_MONGO_HOST:V2_MONGO_PORT, default localhost:27017; v2test* dropped at each start)
 #
@@ -120,7 +121,7 @@ brokerStart() {
   mkdir -p "$V2_TEST_DIR"
 
   # shellcheck disable=SC2046
-  "$V2_BROKER" --port "$V2_PORT" $(v2StoreArgs) --apiPlugins "$V2_PLUGIN" --defaultUserContext "$V2_CONTEXT" "$@" \
+  "$V2_BROKER" --port "$V2_PORT" $(v2StoreArgs) --apiPlugins "${V2_API_PLUGINS:-$V2_PLUGIN}" --defaultUserContext "$V2_CONTEXT" "$@" \
                > "$V2_TEST_DIR/broker.log" 2>&1 &
   echo $! > "$V2_TEST_DIR/broker.pid"
 
