@@ -1,0 +1,371 @@
+#
+# FILE            v2_op_update.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# POST /v2/op/update. Every entity is checked first - a 400 writes nothing. Then each runs, in order, as the single-
+# entity request its actionType stands for: append = POST /v2/entities or POST /attrs (the metadata it does not name
+# kept); appendStrict = POST /v2/entities or POST /attrs?options=append; update = PATCH /attrs; replace = PUT /attrs;
+# delete = DELETE the entity (no attributes) or each attribute. An entity that fails does not stop the others; the
+# failures are named together, as Orion words them: "do not exist: E/T - [ A ], G/T [entity itself]" (the type only
+# if the request gives it). Some written: 422 PartialUpdate; none, every entity missing: 404 NotFound; else 422
+# Unprocessable. The type selects; Fiware-Service and Fiware-ServicePath as on the single-entity routes.
+#
+--NAME--
+ngsiv2 - POST /v2/op/update
+
+--TAGS--
+ngsiv2 update create delete
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. append: E1 (a, metadata m) and E2 (b) created - 204; append E1 again: a 10 (m kept), c new - 204; GET E1"
+echo "==============================================================================================================="
+v2Send POST op/update '{ "actionType": "append", "entities": [ { "id": "urn:ngsi-ld:T:E1", "type": "T", "a": { "value": 1, "metadata": { "m": { "value": "kept" } } } }, { "id": "urn:ngsi-ld:T:E2", "type": "T", "b": { "value": 2 } } ] }'
+v2Send POST op/update '{ "actionType": "append", "entities": [ { "id": "urn:ngsi-ld:T:E1", "type": "T", "a": { "value": 10 }, "c": { "value": 3 } } ] }'
+v2Get 'entities/urn:ngsi-ld:T:E1'
+echo
+echo
+
+
+echo "02. appendStrict: E1 a exists, d new; E2 b exists (no type in the request) - 422 PartialUpdate, d appended"
+echo "=========================================================================================================="
+v2Send POST op/update '{ "actionType": "appendStrict", "entities": [ { "id": "urn:ngsi-ld:T:E1", "type": "T", "a": { "value": 0 }, "d": { "value": 4 } }, { "id": "urn:ngsi-ld:T:E2", "b": { "value": 0 } } ] }'
+v2Get 'entities/urn:ngsi-ld:T:E1?attrs=a,d'
+echo
+echo
+
+
+echo "03. update: E1 a 11 and x (no such); E9/T and E8 (no such entities); E2 b 22 - 422 PartialUpdate; GET E1 a, E2 b"
+echo "================================================================================================================="
+v2Send POST op/update '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:T:E1", "type": "T", "a": { "value": 11 }, "x": { "value": 0 } }, { "id": "urn:ngsi-ld:T:E9", "type": "T", "a": { "value": 0 } }, { "id": "urn:ngsi-ld:T:E8", "a": { "value": 0 } }, { "id": "urn:ngsi-ld:T:E2", "b": { "value": 22 } } ] }'
+v2Get 'entities/urn:ngsi-ld:T:E1?attrs=a'
+v2Get 'entities/urn:ngsi-ld:T:E2?attrs=b'
+echo
+echo
+
+
+echo "04. update, nothing written: E1 x and E9 - 422 Unprocessable; E9 and E8 only - 404 NotFound"
+echo "============================================================================================"
+v2Send POST op/update '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:T:E1", "x": { "value": 0 } }, { "id": "urn:ngsi-ld:T:E9", "a": { "value": 0 } } ] }'
+v2Send POST op/update '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:T:E9", "type": "T", "a": { "value": 0 } }, { "id": "urn:ngsi-ld:T:E8", "type": "T", "a": { "value": 0 } } ] }'
+echo
+echo
+
+
+echo "05. update keyValues: E2 b 5 (its type kept) - 204; the type selects: E2 as type U - 404; GET E2 b"
+echo "=================================================================================================="
+v2Send POST 'op/update?options=keyValues' '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:T:E2", "b": 5 } ] }'
+v2Send POST op/update '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:T:E2", "type": "U", "b": { "value": 6 } } ] }'
+v2Get 'entities/urn:ngsi-ld:T:E2?attrs=b'
+echo
+echo
+
+
+echo "06. replace: E2 with z only; E9 (no such) - 422 PartialUpdate; GET E2"
+echo "======================================================================"
+v2Send POST op/update '{ "actionType": "replace", "entities": [ { "id": "urn:ngsi-ld:T:E2", "type": "T", "z": { "value": "only" } }, { "id": "urn:ngsi-ld:T:E9" } ] }'
+v2Get 'entities/urn:ngsi-ld:T:E2'
+echo
+echo
+
+
+echo "07. delete: E1 attributes c and nope (no such); E2 (no attributes: the entity) - 422 PartialUpdate; GET E1, E2"
+echo "=============================================================================================================="
+v2Send POST op/update '{ "actionType": "delete", "entities": [ { "id": "urn:ngsi-ld:T:E1", "c": {}, "nope": {} }, { "id": "urn:ngsi-ld:T:E2", "type": "T" } ] }'
+v2Get 'entities/urn:ngsi-ld:T:E1'
+v2Get 'entities/urn:ngsi-ld:T:E2'
+echo
+echo
+
+
+echo "08. 400s, nothing written: no actionType, unknown actionType, empty entities, unknown member, E3 then an id no URI"
+echo "=================================================================================================================="
+v2Send POST op/update '{ "entities": [] }'
+v2Send POST op/update '{ "actionType": "upsert", "entities": [ { "id": "urn:ngsi-ld:T:E3" } ] }'
+v2Send POST op/update '{ "actionType": "append", "entities": [] }'
+v2Send POST op/update '{ "actionType": "append", "entities": [ { "id": "urn:ngsi-ld:T:E3" } ], "other": 1 }'
+v2Send POST op/update '{ "actionType": "append", "entities": [ { "id": "urn:ngsi-ld:T:E3", "type": "T" }, { "id": "E4", "type": "T" } ] }'
+v2Get 'entities/urn:ngsi-ld:T:E3'
+echo
+echo
+
+
+echo "09. Fiware-Service acme, path /Madrid: append S1 - 204; update S1 from /Paris - 404; from /Madrid - 204; tenant nosuch - 404"
+echo "==========================================================================================================================="
+v2Send POST op/update '{ "actionType": "append", "entities": [ { "id": "urn:ngsi-ld:T:S1", "type": "T", "t": { "value": 1 } } ] }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Send POST op/update '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:T:S1", "t": { "value": 2 } } ] }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Paris'
+v2Send POST op/update '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:T:S1", "t": { "value": 2 } } ] }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Send POST op/update '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:T:S1", "t": { "value": 3 } } ] }' 'Fiware-Service: nosuch'
+v2Get 'entities/urn:ngsi-ld:T:S1' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. append: E1 (a, metadata m) and E2 (b) created - 204; append E1 again: a 10 (m kept), c new - 204; GET E1
+===============================================================================================================
+204
+204
+200
+Content-Type: application/json
+{
+  "a": {
+    "metadata": {
+      "m": {
+        "type": "Text",
+        "value": "kept"
+      }
+    },
+    "type": "Number",
+    "value": 10
+  },
+  "c": {
+    "metadata": {},
+    "type": "Number",
+    "value": 3
+  },
+  "id": "urn:ngsi-ld:T:E1",
+  "type": "T"
+}
+
+
+02. appendStrict: E1 a exists, d new; E2 b exists (no type in the request) - 422 PartialUpdate, d appended
+==========================================================================================================
+422
+Content-Type: application/json
+{
+  "description": "one or more of the attributes in the request already exist: urn:ngsi-ld:T:E1/T - [ a ], urn:ngsi-ld:T:E2 - [ b ]",
+  "error": "PartialUpdate"
+}
+200
+Content-Type: application/json
+{
+  "a": {
+    "metadata": {
+      "m": {
+        "type": "Text",
+        "value": "kept"
+      }
+    },
+    "type": "Number",
+    "value": 10
+  },
+  "d": {
+    "metadata": {},
+    "type": "Number",
+    "value": 4
+  },
+  "id": "urn:ngsi-ld:T:E1",
+  "type": "T"
+}
+
+
+03. update: E1 a 11 and x (no such); E9/T and E8 (no such entities); E2 b 22 - 422 PartialUpdate; GET E1 a, E2 b
+=================================================================================================================
+422
+Content-Type: application/json
+{
+  "description": "do not exist: urn:ngsi-ld:T:E1/T - [ x ], urn:ngsi-ld:T:E9/T [entity itself], urn:ngsi-ld:T:E8 [entity itself]",
+  "error": "PartialUpdate"
+}
+200
+Content-Type: application/json
+{
+  "a": {
+    "metadata": {
+      "m": {
+        "type": "Text",
+        "value": "kept"
+      }
+    },
+    "type": "Number",
+    "value": 11
+  },
+  "id": "urn:ngsi-ld:T:E1",
+  "type": "T"
+}
+200
+Content-Type: application/json
+{
+  "b": {
+    "metadata": {},
+    "type": "Number",
+    "value": 22
+  },
+  "id": "urn:ngsi-ld:T:E2",
+  "type": "T"
+}
+
+
+04. update, nothing written: E1 x and E9 - 422 Unprocessable; E9 and E8 only - 404 NotFound
+============================================================================================
+422
+Content-Type: application/json
+{
+  "description": "do not exist: urn:ngsi-ld:T:E1 - [ x ], urn:ngsi-ld:T:E9 [entity itself]",
+  "error": "Unprocessable"
+}
+404
+Content-Type: application/json
+{
+  "description": "do not exist: urn:ngsi-ld:T:E9/T - [entity itself], urn:ngsi-ld:T:E8/T [entity itself]",
+  "error": "NotFound"
+}
+
+
+05. update keyValues: E2 b 5 (its type kept) - 204; the type selects: E2 as type U - 404; GET E2 b
+==================================================================================================
+204
+404
+Content-Type: application/json
+{
+  "description": "do not exist: urn:ngsi-ld:T:E2/U - [entity itself]",
+  "error": "NotFound"
+}
+200
+Content-Type: application/json
+{
+  "b": {
+    "metadata": {},
+    "type": "Number",
+    "value": 5
+  },
+  "id": "urn:ngsi-ld:T:E2",
+  "type": "T"
+}
+
+
+06. replace: E2 with z only; E9 (no such) - 422 PartialUpdate; GET E2
+======================================================================
+422
+Content-Type: application/json
+{
+  "description": "do not exist: urn:ngsi-ld:T:E9 - [entity itself]",
+  "error": "PartialUpdate"
+}
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:E2",
+  "type": "T",
+  "z": {
+    "metadata": {},
+    "type": "Text",
+    "value": "only"
+  }
+}
+
+
+07. delete: E1 attributes c and nope (no such); E2 (no attributes: the entity) - 422 PartialUpdate; GET E1, E2
+==============================================================================================================
+422
+Content-Type: application/json
+{
+  "description": "do not exist: urn:ngsi-ld:T:E1 - [ nope ]",
+  "error": "PartialUpdate"
+}
+200
+Content-Type: application/json
+{
+  "a": {
+    "metadata": {
+      "m": {
+        "type": "Text",
+        "value": "kept"
+      }
+    },
+    "type": "Number",
+    "value": 11
+  },
+  "d": {
+    "metadata": {},
+    "type": "Number",
+    "value": 4
+  },
+  "id": "urn:ngsi-ld:T:E1",
+  "type": "T"
+}
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:T:E2' not found",
+  "error": "NotFound"
+}
+
+
+08. 400s, nothing written: no actionType, unknown actionType, empty entities, unknown member, E3 then an id no URI
+==================================================================================================================
+400
+Content-Type: application/json
+{
+  "description": "Invalid JSON payload, mandatory field /actionType/ not found",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "invalid update action type: right ones are: append, appendStrict, delete, replace, update",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "empty entities vector",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "Unrecognized field in JSON payload: /other/",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "entity id 'E4' is not a URI",
+  "error": "BadRequest"
+}
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:T:E3' not found",
+  "error": "NotFound"
+}
+
+
+09. Fiware-Service acme, path /Madrid: append S1 - 204; update S1 from /Paris - 404; from /Madrid - 204; tenant nosuch - 404
+===========================================================================================================================
+204
+404
+Content-Type: application/json
+{
+  "description": "do not exist: urn:ngsi-ld:T:S1 - [entity itself]",
+  "error": "NotFound"
+}
+204
+404
+Content-Type: application/json
+{
+  "description": "do not exist: urn:ngsi-ld:T:S1 - [entity itself]",
+  "error": "NotFound"
+}
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:S1",
+  "t": {
+    "metadata": {},
+    "type": "Number",
+    "value": 2
+  },
+  "type": "T"
+}
+
+

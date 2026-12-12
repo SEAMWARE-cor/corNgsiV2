@@ -26,6 +26,7 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 | `PUT /v2/entities/{entityId}/attrs/{attrName}` | `type`, `options` (`overrideMetadata`, `flowControl`) |
 | `PUT /v2/entities/{entityId}/attrs/{attrName}/value` | `type`, `options` (`flowControl`); the value as JSON (an object or an array) or `text/plain` |
 | `DELETE /v2/entities/{entityId}/attrs/{attrName}` | `type` |
+| `POST /v2/op/update` | payload: `actionType` (`append`, `appendStrict`, `update`, `delete`, `replace`), `entities`; URL: `options` (`keyValues`, `overrideMetadata`, `flowControl`) |
 
 Why it works this way: [doc/decisions.md](doc/decisions.md), the design decisions with their dates; how it
 differs from Orion: [doc/differences-from-orion.md](doc/differences-from-orion.md).
@@ -73,8 +74,8 @@ GeoProperty `geo:json`; a GeoProperty whose `valueType` is `geo:point`, `geo:lin
 shows its GeoJSON as that type's `"lat, lon"` points.
 
 `POST /v2/entities` answers 201 with `Location: /v2/entities/{id}?type={type}`. An entity that exists is a 422
-(`Already Exists`), or, with `options=upsert`, its attributes are appended - NGSI-LD's Append Entity Attributes,
-replacing those it has - and the answer is 204. `Fiware-Service` names the tenant, created if it does not exist;
+(`Already Exists`), or, with `options=upsert`, its attributes are written as `POST /v2/entities/{entityId}/attrs`
+writes them (the metadata an attribute does not name kept) - and the answer is 204. `Fiware-Service` names the tenant, created if it does not exist;
 `Fiware-ServicePath` the entity's Scope: one path, no `#` (the root `/`, or none, is no Scope).
 
 `DELETE /v2/entities/{entityId}` deletes the entity in the tenant and, with a `Fiware-ServicePath` other than
@@ -95,6 +96,16 @@ in that path (else 404):
   (also capitalized or upper case), `null`, a number; anything else is a 400. An attribute the entity has not is
   404 `The entity does not have such an attribute`.
 - `DELETE /attrs/{attrName}`: NGSI-LD's Delete Attribute; the same 404.
+
+`POST /v2/op/update` runs each entity of `entities`, in order, as the single-entity request its `actionType` stands
+for: `append` - `POST /v2/entities`, or `POST /attrs` when the entity exists; `appendStrict` - the same with
+`options=append`; `update` - `PATCH /attrs`; `replace` - `PUT /attrs`; `delete` - `DELETE /v2/entities/{entityId}`
+for an entity with no attributes, else `DELETE /attrs/{attrName}` for each (their values do not matter). An entity's
+`type` selects as `?type` does. Every entity is checked first: a 400 writes nothing. An entity that fails does not
+stop the others; the failures are named together - `do not exist: E1/T - [ A ], E2/T [entity itself]` (the type only
+if the request gives it), for `appendStrict` `one or more of the attributes in the request already exist: ...` -
+with 422 `PartialUpdate` when some of the request was written, 404 `NotFound` when nothing was and no entity exists,
+else 422 `Unprocessable`. Success is 204.
 
 An update keeps the metadata of an attribute that it does not name (NGSIv2's metadata update semantics); with
 `options=overrideMetadata` the attribute's metadata are those of the request. To do so, and to tell which attributes

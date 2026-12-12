@@ -202,6 +202,13 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
   `append` (strict append), `overrideMetadata` and `flowControl`: 204; 422 `PartialUpdate` or `Unprocessable` naming
   the attributes that exist (`append`) or do not (`PATCH`); 404 `The entity does not have such an attribute`;
   metadata not named in an update kept.
+- `POST /v2/op/update` with `actionType` `append`, `appendStrict`, `update`, `delete`, `replace` and the options
+  `keyValues`, `overrideMetadata`, `flowControl`: each entity in order as its single-entity request, no rollback;
+  204; the failures named together (`do not exist: E1/T - [ A ], E2/T [entity itself]`) with 422 `PartialUpdate`,
+  404 `NotFound` or 422 `Unprocessable`; the body errors (`empty entities vector`, `Unrecognized field in JSON
+  payload: /x/`, the missing `/entities/` or `/actionType/`). The unknown-`actionType` text lists `appendStrict`
+  spelled right (Orion's says `appendStric`). An error that is no missing entity or attribute (a 500, say) is
+  answered as it is, and the entities after it are not run.
 - `GET /v2/types` with `options=values` (the type names) or `options=noAttrDetail` (each type's attribute names,
   each with `"types": []`, and its entity count), `count`, `limit` (default 20) and `offset`; types and attributes
   sorted by name. `GET /v2/types/{entityType}` with `options=noAttrDetail`; a type no entity has is 404
@@ -209,7 +216,7 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 
 ## Not served yet
 
-`POST /v2/op/update`; `options=forcedUpdate` on the write routes (a 400: an update that changes nothing notifies
+`options=forcedUpdate` on the write routes (a 400: an update that changes nothing notifies
 the subscriptions that ask for every update, not those that ask for changes only); the `/v2/subscriptions` routes (an NGSI-LD Subscription notifies
 in NGSIv2's formats, custom notifications included - README, "Notifications in NGSIv2's formats"); JEXL expressions
 in custom notifications; `mqttCustom`; registrations; the builtin metadata of notifications (`previousValue`,

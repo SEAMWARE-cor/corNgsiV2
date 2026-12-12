@@ -196,12 +196,12 @@ static CorNode* ldAttrMake(const char* name, const char* v2Type, CorNode* valueP
 
 // -----------------------------------------------------------------------------
 //
-// nameValid - a name an NGSIv2 write may give (entity type, attribute, metadata): 1. a URI (a long name), whatever its
+// v2NameValid - a name an NGSIv2 write may give (entity type, attribute, metadata): 1. a URI (a long name), whatever its
 //             characters; 2. else a short name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), no '.' and
 //             no '-' (in NGSIv2's q a '.' is a path; the migration renames such names, orionExport.py validName);
 //             3. else invalid.
 //
-static bool nameValid(const char* name)
+bool v2NameValid(const char* name)
 {
   if (ldUriValid(name) == true)
     return true;
@@ -265,7 +265,7 @@ static bool metadataToLd(CorNode* attrP, CorNode* metadataP, CorAlloc* allocP)
       return false;
     }
 
-    if (nameValid(mdP->name) == false)
+    if (v2NameValid(mdP->name) == false)
     {
       ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "'%s': metadata name '%s': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI", attrP->name, mdP->name);
       return false;
@@ -348,7 +348,7 @@ CorNode* v2AttrToLd(CorNode* v2AttrP, bool keyValues, CorAlloc* allocP)
     return NULL;
   }
 
-  if (nameValid(name) == false)
+  if (v2NameValid(name) == false)
   {
     ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "attribute name '%s': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI", name);
     return NULL;
@@ -533,7 +533,7 @@ bool v2EntityToLd(CorNode* entityP, bool keyValues, CorAlloc* allocP)
     ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "entity type must be a non-empty string");
     return false;
   }
-  else if (nameValid(typeP->value.s) == false)
+  else if (v2NameValid(typeP->value.s) == false)
   {
     ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "entity type '%s': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI", typeP->value.s);
     return false;
