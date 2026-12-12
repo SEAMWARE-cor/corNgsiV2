@@ -6,10 +6,10 @@
 #
 # GET /v2/types and GET /v2/types/{type} on entities created through NGSI-LD: options=values (the type names),
 # options=noAttrDetail (each type's attribute names and entity count), count, limit/offset, a type no entity has
-# (404), Fiware-Service. What needs the attribute types or a Fiware-ServicePath scope is a 501 - not implemented yet.
+# (404), Fiware-Service, the attribute types, a Fiware-ServicePath (v2_types_attr_types.test: more of both).
 #
 --NAME--
-ngsiv2 - GET /v2/types, GET /v2/types/{type}: values, noAttrDetail, count, paging, 404, 501
+ngsiv2 - GET /v2/types, GET /v2/types/{type}: values, noAttrDetail, count, paging, 404, attribute types, service path
 
 --TAGS--
 ngsiv2 types
@@ -66,8 +66,8 @@ echo
 echo
 
 
-echo "07. Not implemented yet - the attribute types, a Fiware-ServicePath scope: 501; /# is every scope: 200"
-echo "======================================================================================================"
+echo "07. The attribute types - Number, Text; a Fiware-ServicePath with no entity (/a): []; /# is every scope"
+echo "======================================================================================================="
 v2Get 'types'
 v2Get 'types/Room'
 v2Get 'types?options=values' 'Fiware-ServicePath: /a'
@@ -205,26 +205,69 @@ Content-Type: application/json
 }
 
 
-07. Not implemented yet - the attribute types, a Fiware-ServicePath scope: 501; /# is every scope: 200
-======================================================================================================
-501
+07. The attribute types - Number, Text; a Fiware-ServicePath with no entity (/a): []; /# is every scope
+=======================================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "attrs": {
+      "name": {
+        "types": [
+          "Text"
+        ]
+      }
+    },
+    "count": 1,
+    "type": "Building"
+  },
+  {
+    "attrs": {
+      "humidity": {
+        "types": [
+          "Number"
+        ]
+      },
+      "name": {
+        "types": [
+          "Text"
+        ]
+      },
+      "temperature": {
+        "types": [
+          "Number"
+        ]
+      }
+    },
+    "count": 2,
+    "type": "Room"
+  }
+]
+200
 Content-Type: application/json
 {
-  "description": "the attribute types are not implemented yet - options=noAttrDetail gives the attribute names",
-  "error": "NotImplemented"
+  "attrs": {
+    "humidity": {
+      "types": [
+        "Number"
+      ]
+    },
+    "name": {
+      "types": [
+        "Text"
+      ]
+    },
+    "temperature": {
+      "types": [
+        "Number"
+      ]
+    }
+  },
+  "count": 2
 }
-501
+200
 Content-Type: application/json
-{
-  "description": "the attribute types are not implemented yet - options=noAttrDetail gives the attribute names",
-  "error": "NotImplemented"
-}
-501
-Content-Type: application/json
-{
-  "description": "entity types within a Fiware-ServicePath are not implemented yet (only none or /#)",
-  "error": "NotImplemented"
-}
+[]
 200
 Content-Type: application/json
 [

@@ -54,9 +54,12 @@ extern bool v2ScopeCreateSet(CorNode* entityP);
 //
 // v2ScopeSet - Fiware-ServicePath: the request's scope selection, NGSI-LD's scopeQ (its grammar, § 7.2.5)
 //
+// retrieve: one entity is read (by id) - Fiware-ServicePath "/" is then checked on the entity (v2ScopeCheck); else a
+// query, "/" its entities with no Scope.
+//
 // false: not a scope query - the 400 is set.
 //
-extern bool v2ScopeSet(void);
+extern bool v2ScopeSet(bool retrieve);
 
 
 

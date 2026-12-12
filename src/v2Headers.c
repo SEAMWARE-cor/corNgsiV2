@@ -182,7 +182,7 @@ bool v2ScopeCreateSet(CorNode* entityP)
 // The URL parameter scopeQ is NGSI-LD's scope selection, as in NGSI-LD (its "/#" is every entity WITH a Scope);
 // the param hook has parsed it. Fiware-ServicePath and scopeQ in one request: 400 - one scope selection.
 //
-bool v2ScopeSet(void)
+bool v2ScopeSet(bool retrieve)
 {
   const char* servicePath = v2HeaderValue("Fiware-ServicePath");
 
@@ -200,7 +200,7 @@ bool v2ScopeSet(void)
 
   if (strcmp(servicePath, "/") == 0)
   {
-    if (corRest.in.wildcard[0] != NULL)   // a retrieve: v2ScopeCheck looks at the entity
+    if (retrieve == true)                 // v2ScopeCheck looks at the entity
       return true;
 
     char* q;

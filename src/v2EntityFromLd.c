@@ -167,7 +167,7 @@ static bool metadataAsked(V2Projection* projP, const char* name)
   if (projP->mdAll == true)
     return true;
 
-  for (int ix = 0; projP->mdV[ix] != NULL; ix++)
+  for (int ix = 0; (projP->mdV != NULL) && (projP->mdV[ix] != NULL); ix++)   // a zeroed projection: no metadata
   {
     if (strcmp(projP->mdV[ix], name) == 0)
       return true;

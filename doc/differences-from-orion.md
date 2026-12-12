@@ -5,8 +5,7 @@ difference from Orion follows from that. NGSI-LD's version of a feature is offer
 routes wherever it does more. A few NGSIv2 freedoms are restricted, so that one entity can be served
 correctly through both APIs.
 
-State: this repository's `main`, 2026-12-12. The routes served are in the [README](../README.md#what-it-serves-today);
-the [last section](#not-served-yet) lists what is not served yet.
+State: this repository's `main`, 2026-12-12. The routes served are in the [README](../README.md#what-it-serves-today).
 
 ## What coraine adds
 
@@ -230,18 +229,6 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
   payload: /x/`, the missing `/entities/` or `/actionType/`). The unknown-`actionType` text lists `appendStrict`
   spelled right (Orion's says `appendStric`). An error that is no missing entity or attribute (a 500, say) is
   answered as it is, and the entities after it are not run.
-- `GET /v2/types` with `options=values` (the type names) or `options=noAttrDetail` (each type's attribute names,
-  each with `"types": []`, and its entity count), `count`, `limit` (default 20) and `offset`; types and attributes
-  sorted by name. `GET /v2/types/{entityType}` with `options=noAttrDetail`; a type no entity has is 404
-  `Entity type not found`.
-
-## Not served yet
-
-`GET /v2/types` and `GET /v2/types/{entityType}` answer 501 `NotImplemented`:
-
-- without `options=noAttrDetail` (or `values`): the attribute types. An NGSIv2 attribute type is a value's
-  `valueType`, or what its JSON value is, so it is per value; the store's type aggregation, which the two routes
-  are built on, knows the NGSI-LD attribute types only. Adding the NGSIv2 ones to the aggregation of each store is
-  planned.
-- with a `Fiware-ServicePath` other than `/#`: the aggregation counts every entity of the service, not those of a
-  scope.
+- `GET /v2/types` and `GET /v2/types/{entityType}`: each type's attributes with their NGSIv2 types, its entity
+  count, `options` `values`, `noAttrDetail`, `count`, `limit` (default 20) and `offset`, a `Fiware-ServicePath`;
+  types, attributes and attribute types sorted by name. A type no entity has is 404 `Entity type not found`.
