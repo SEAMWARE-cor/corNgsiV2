@@ -19,6 +19,7 @@
 
 #include "v2Notify.h"                                   // v2NotifyRender, v2NotifyCustomCheck
 #include "v2EntitiesWrite.h"                            // v2PostEntities, v2DeleteEntity, v2PostOpUpdate, v2PostOpNotify
+#include "v2EntryPoint.h"                               // v2GetEntryPoint, v2Registrations
 #include "v2Subscriptions.h"                            // v2GetSubscriptions, v2PostSubscriptions, ...
 #include "v2Entities.h"                                 // v2GetEntities, v2GetEntity, v2GetEntityAttrs, v2GetEntityAttr, v2GetEntityAttrValue
 #include "v2Problem.h"                                  // v2ProblemRender
@@ -93,6 +94,17 @@ static CorRestServiceSimplified v2Services[] =
   { CorVerbGet, "/v2/entities/*/attrs",         v2GetEntityAttrs,     V2_RETRIEVE_PARAMS, 0, NULL, { .wildcards = { .uriAt0 = 1 }, .features = { .noLdContext = 1, .onIoThread = 1 } },                               v2ProblemRender, v2ParamHook, V2_PARAM_METADATA },
   { CorVerbGet, "/v2/entities/*/attrs/*",       v2GetEntityAttr,      V2_ATTR_PARAMS,     0, NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 }, .features = { .noLdContext = 1, .onIoThread = 1 } },                 v2ProblemRender, v2ParamHook, V2_PARAM_METADATA },
   { CorVerbGet, "/v2/entities/*/attrs/*/value", v2GetEntityAttrValue, V2_ATTR_PARAMS,     0, NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 }, .features = { .ownAccept = 1, .noLdContext = 1, .onIoThread = 1 } }, v2ProblemRender, v2ParamHook },
+  { CorVerbGet, "/v2",                          v2GetEntryPoint,      0,                  0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
+  { CorVerbGet, "/v2/registrations",              v2Registrations,      0,                  0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
+  { CorVerbGet, "/v2/registrations/*",            v2Registrations,      0,                  0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
+  { CorVerbPost, "/v2/registrations",             v2Registrations,      0,                  0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
+  { CorVerbPost, "/v2/registrations/*",           v2Registrations,      0,                  0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
+  { CorVerbPatch, "/v2/registrations",            v2Registrations,      0,                  0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
+  { CorVerbPatch, "/v2/registrations/*",          v2Registrations,      0,                  0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
+  { CorVerbPut, "/v2/registrations",              v2Registrations,      0,                  0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
+  { CorVerbPut, "/v2/registrations/*",            v2Registrations,      0,                  0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
+  { CorVerbDelete, "/v2/registrations",           v2Registrations,      0,                  0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
+  { CorVerbDelete, "/v2/registrations/*",         v2Registrations,      0,                  0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
   { CorVerbGet, "/v2/types",                    v2GetTypes,           V2_TYPES_PARAMS,    0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
   { CorVerbGet, "/v2/types/*",                  v2GetType,            V2_TYPE_PARAMS,     0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
   { CorVerbGet, "/v2/subscriptions",            v2GetSubscriptions,   V2_TYPES_PARAMS,    0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
