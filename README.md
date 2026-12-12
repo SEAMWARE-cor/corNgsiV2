@@ -27,6 +27,9 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 | `PUT /v2/entities/{entityId}/attrs/{attrName}/value` | `type`, `options` (`flowControl`); the value as JSON (an object or an array) or `text/plain` |
 | `DELETE /v2/entities/{entityId}/attrs/{attrName}` | `type` |
 
+Why it works this way: [doc/decisions.md](doc/decisions.md), the design decisions with their dates; how it
+differs from Orion: [doc/differences-from-orion.md](doc/differences-from-orion.md).
+
 Request headers on every route: `Fiware-Service`, `Fiware-ServicePath` and `NGSILD-Features` (below).
 The attribute value route answers `text/plain` too, as NGSIv2 has it: an object or array as JSON or
 `text/plain`, whichever the `Accept` header names first (`*/*` is JSON); a string, number, boolean or

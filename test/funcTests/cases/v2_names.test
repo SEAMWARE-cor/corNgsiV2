@@ -1,0 +1,133 @@
+#
+# FILE            v2_names.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# The names an NGSIv2 write may give - entity type, attribute, metadata: an NGSI-LD name (a letter, then letters,
+# digits or '_'; prefix:name), or an IRI. A '.', a '-' or a leading digit is a 400, on create and on update, in the
+# normalized and the keyValues form - the names the migration renames.
+#
+--NAME--
+ngsiv2 - entity type, attribute and metadata names are NGSI-LD names
+
+--TAGS--
+ngsiv2 create update
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. POST /v2/entities: attribute temp.in, metadata md-x, type Air-Sensor, attribute 2x - each a 400"
+echo "====================================================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:T:N1", "type": "T", "temp.in": { "value": 1 } }'
+v2Post entities '{ "id": "urn:ngsi-ld:T:N1", "type": "T", "t": { "value": 1, "metadata": { "md-x": { "value": 1 } } } }'
+v2Post entities '{ "id": "urn:ngsi-ld:T:N1", "type": "Air-Sensor" }'
+v2Post entities '{ "id": "urn:ngsi-ld:T:N1", "type": "T", "2x": { "value": 1 } }'
+echo
+echo
+
+
+echo "02. POST /v2/entities: ex:t (prefix:name), an IRI with a dot, señal, a_b - 201; GET N2"
+echo "======================================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:T:N2", "type": "T", "ex:t": { "value": 1 }, "https://example.org/u.v": { "value": 2 }, "señal": { "value": 3 }, "a_b": { "value": 4 } }'
+v2Get 'entities/urn:ngsi-ld:T:N2'
+echo
+echo
+
+
+echo "03. POST /attrs co2-level, keyValues a.b - 400; N2 unchanged"
+echo "==========================================================="
+v2Send POST 'entities/urn:ngsi-ld:T:N2/attrs' '{ "co2-level": { "value": 1 } }'
+v2Send POST 'entities/urn:ngsi-ld:T:N2/attrs?options=keyValues' '{ "a.b": 1 }'
+v2Get 'entities/urn:ngsi-ld:T:N2?attrs=co2-level,a.b'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. POST /v2/entities: attribute temp.in, metadata md-x, type Air-Sensor, attribute 2x - each a 400
+=====================================================================================================
+400
+Content-Type: application/json
+{
+  "description": "attribute name 'temp.in': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "'t': metadata name 'md-x': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "entity type 'Air-Sensor': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "attribute name '2x': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI",
+  "error": "BadRequest"
+}
+
+
+02. POST /v2/entities: ex:t (prefix:name), an IRI with a dot, señal, a_b - 201; GET N2
+=======================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:T:N2?type=T
+200
+Content-Type: application/json
+{
+  "a_b": {
+    "metadata": {},
+    "type": "Number",
+    "value": 4
+  },
+  "ex:t": {
+    "metadata": {},
+    "type": "Number",
+    "value": 1
+  },
+  "https://example.org/u.v": {
+    "metadata": {},
+    "type": "Number",
+    "value": 2
+  },
+  "id": "urn:ngsi-ld:T:N2",
+  "se\u00f1al": {
+    "metadata": {},
+    "type": "Number",
+    "value": 3
+  },
+  "type": "T"
+}
+
+
+03. POST /attrs co2-level, keyValues a.b - 400; N2 unchanged
+===========================================================
+400
+Content-Type: application/json
+{
+  "description": "attribute name 'co2-level': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "attribute name 'a.b': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI",
+  "error": "BadRequest"
+}
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:N2",
+  "type": "T"
+}
+
+

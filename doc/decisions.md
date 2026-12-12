@@ -1,0 +1,76 @@
+# NGSIv2 on coraine: design decisions
+
+The decisions behind this plugin and the NGSIv2 database migration (coraine's `tools/migrate/orionExport.py`), with
+the date each was taken and why. What the plugin does today is in the [README](../README.md); how it differs from
+Orion in [differences-from-orion.md](differences-from-orion.md). A decision marked *planned* is not built yet.
+
+## Principles
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-06 | NGSIv2 and NGSI-LD serve the same entities: one database, never two datasets. Every short name (entity type, attribute, metadata, and an attribute type kept as `valueType`) is expanded with one user @context - the broker's default user context, the same file the migration expands with. | Both APIs must see one dataset; NGSI-LD names are IRIs. |
+| 2026-12-07 | NGSIv2 is restricted where sharing the database needs it: an entity id is a URI (a non-URI id is a 400), and the key is the id alone. | An NGSI-LD entity id is a URI and is the entity's key. |
+| 2026-12-07 | Where NGSI-LD does more (q, geo-queries, scopes, federation), the NGSIv2 routes offer the NGSI-LD version too. | Enhancements to NGSIv2 are welcome; a client opts in. |
+| 2026-12-11 | The plugin is a wrapper over the broker's NGSI-LD operations (Query Entities, Create Entity, Append Entity Attributes, ...); it never reads or writes the store itself. | Registrations, distributed operations and authorization then apply to NGSIv2 requests as to NGSI-LD ones. |
+| 2026-12-11 | NGSIv1 is never implemented. | |
+
+## Entities and attributes
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-06 | `Fiware-ServicePath` is the entity's NGSI-LD Scope; `Fiware-Service` its tenant. | The nearest NGSI-LD concepts. |
+| 2026-12-08 | The path `/` is no Scope (it selects the entities without one); `/#` selects every entity. `scopeQ` stands beside the header with its NGSI-LD meaning; both in one request is a 400. A `Fiware-Service` that does not exist has no entities: `[]` for a query, 404 for a retrieve. | NGSI-LD gives a Scope at least one level, so `/` cannot be one. The header keeps NGSIv2's meaning, `scopeQ` offers NGSI-LD's. |
+| 2026-12-10 | A tenant name is `[A-Za-z0-9_]`, lowercased, with a length limit; the migration renames the others. Tenants are kept one to one. | Every store must hold the name, history stores included. |
+| 2026-12-06, confirmed 2026-12-10 | An attribute's NGSIv2 type is kept as the NGSI-LD `valueType`, and only where the NGSIv2 API could not derive it back from the NGSI-LD form (`Float`, a `Text` that is null, `geo:point`, ...). | Reads give the type back as written, with as few long names as possible. |
+| 2026-12-10 | A value NGSI-LD has no Property for - null, an empty array anywhere inside - is a JsonProperty. An array of one is one too: NGSI-LD reads a Property's array of one as its element. | Nothing is lost, and it reads back as written. |
+| 2026-12-12 | An attribute of NGSIv2 type `Relationship` is an NGSI-LD Relationship when its value is a URI, a ListRelationship when an array of URIs; otherwise a Property with `valueType` `Relationship`. No guessing from names (`refXxx`). In the migration an attribute named in `--relationships` is a Relationship too. | A Relationship wherever NGSI-LD can hold one; the type reads back the same either way. |
+| 2026-12-08 | A geo value is stored as GeoJSON (longitude first). `geo:point`, `geo:line`, `geo:polygon`, `geo:box` keep their type in `valueType` and read back as NGSIv2's `"lat, lon"` points. The migration keeps Orion's geo attribute name. | NGSI-LD geo-queries and clients see a geometry; NGSIv2 clients see what they wrote. |
+| 2026-12-08 | With no `geoproperty`, a geo-query looks at any GeoProperty of the entity (`geoproperty=*`). | NGSIv2's geo-query uses the entity's geo attribute, whatever its name. |
+| 2026-12-09 | `DateTime` is a TemporalProperty (`dateTimeValue`). | `q` and `orderBy` compare it as a time. |
+| 2026-12-07 | The metadata `TimeInstant` stays a Sub-Attribute of that name (not `observedAt`). | It is the user's metadata, not the broker's observation time. |
+| 2026-12-12 | The metadata `unitCode` is NGSI-LD's `unitCode` when it is a string on an attribute stored as a Property or a ListProperty; on any other attribute, or with a value that is not a string, it is the Sub-Attribute `https://uri.fiware.org/ns/v2#unitCode`. Both read back as the metadata `unitCode`, an update moves it between the two forms, and `mq=attr.unitCode` selects on either. | NGSI-LD gives only a Property and a ListProperty a `unitCode`, a string; NGSIv2 has one on every attribute. |
+| 2026-12-11 | NGSIv2 shows an attribute's default instance only (no `datasetId`); an attribute with none is not shown. | NGSIv2 has no `datasetId`. |
+| 2026-12-10 | A name NGSI-LD cannot hold (a `.`, a `-`, a leading digit) is renamed in the migration (`--rename`, the scan proposes); an NGSIv2 write with one is a 400. | TS 104 175 § 5.2.2.3 restricts names to letters, digits and `_`. |
+
+## Writes
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-12 | An NGSIv2 write is converted to the NGSI-LD body it is stored as (the exact inverse of the read side and of the migration) and run by the NGSI-LD operation. | One conversion rule set for the plugin and the migration. |
+| 2026-12-12 | An attribute update keeps the metadata it does not name (`options=overrideMetadata` replaces them); errors carry Orion's texts (`PartialUpdate`, `Unprocessable`, `The entity does not have such an attribute`). | Existing NGSIv2 clients see Orion's behaviour. |
+
+## Queries
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-08 | `q` and `mq` are NGSIv2's by default, translated to one NGSI-LD q; the header `NGSILD-Features: q` (a comma list, for later features too) makes `q` NGSI-LD's, and `mq` is then a 400. NGSIv2's `~=` is a regular expression, as NGSI-LD's. | Strict NGSIv2 for existing clients; NGSI-LD's richer q for those that ask. |
+| 2026-12-09 | In an entity selector, an `id` makes `idPattern` ignored; the selectors are OR'ed in the store. | TS 104 175 § 5.2.6.6.3. |
+| 2026-12-09 | `/v2/types` serves what the store's type list gives cheaply (`values`, `noAttrDetail`, counts); the attribute types are a 501 until the stores aggregate them. | NGSIv2 attribute types are per value; the stores aggregate NGSI-LD types only. |
+
+## Registrations and federation
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-09 | No NGSIv2 registrations: NGSI-LD registrations serve the NGSIv2 routes, and the NGSIv2 queries are distributed. | NGSI-LD registrations do more (any `idPattern`, updatable, parallel sources). |
+
+## Subscriptions (planned on `/v2/subscriptions`; the NGSI-LD side is built)
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-09 | An NGSIv2 subscription is an NGSI-LD Subscription whose `notification.format` is `x-ngsiv2-normalized`, `-simplifiedNormalized`, `-keyValues`, `-simplifiedKeyValues` or `-values`; notifications carry `Ngsiv2-AttrsFormat`. No origin member: `GET /v2/subscriptions` lists every subscription that notifies in an NGSIv2 format, whichever API created it. Names are rendered as `GET /v2` renders them. | One subscription model; NGSIv2 receivers (Cygnus, QuantumLeap, ...) keep working. |
+| 2026-12-07 | Custom notifications are an extension member, `x-ngsiv2-httpCustom` (method, headers, qs, payload templates), designed from the NGSI-LD side; it is to be proposed to ETSI. | NGSI-LD has nothing like it. |
+| 2026-12-10 | A subscription's `q` and `mq` are translated to one NGSI-LD q (in the migration and on `POST /v2/subscriptions`); no NGSIv2-q marker on the subscription. `GET /v2/subscriptions` gives that q back. | One q language in the broker. |
+| 2026-12-10 | `alterationTypes` map onto NGSI-LD triggers plus `x-ngsiv2-notifyOn` (`change`: the value or a sub-attribute changed; `valueChange`: the value). | NGSI-LD notifies every update; NGSIv2's `entityChange` only a real change. |
+| 2026-12-10 | `onlyChangedAttrs` is `x-ngsiv2-onlyChangedAttrs`, honoured by every format; `covered` is `x-ngsiv2-covered`, NGSIv2 formats only; `maxFailsLimit` is `x-ngsiv2-maxFailsLimit`, reaching it a state of its own (`stopped`) that only re-activating clears. | Each NGSIv2 item kept, none changing NGSI-LD's own behaviour. |
+| 2026-12-11 | A subscription notifying in an NGSIv2 format has a bare id (no `urn:ngsi-ld:Subscription:`); MQTT publishes the bare NGSIv2 body. | NGSIv2 receivers expect Orion's form; the format decides. |
+| 2026-12-11 | `exceptAttrs` is NGSI-LD's `omit`; `oneshot` an NGSI-LD member (inactive after one notification, re-armed by an update); the notification metadata list is `x-ngsiv2-metadata` (`dateCreated`, `dateModified`, `previousValue`, `actionType` from what the broker knows). | Reuse NGSI-LD where it has the concept. |
+| 2026-12-11 | Splitting a notification's entities by source has its own command-line option for subscriptions (default: not split); queries keep theirs. | A query's split and a subscription's are different choices. |
+
+## The migration
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-06 | The readers are coraine programs (`tools/migrate`); c3 runs them. The reader came first, then this plugin. | The broker owns the format; c3 owns the dialog. |
+| 2026-12-07 | How an id is built from Orion's id, type and service path is the data owner's choice (an id template with presets; the scan reports collisions, the export refuses a rule that merges entities). | NGSIv2's key is id + type + service path; NGSI-LD's the id. |
+| 2026-12-07 | Expanding undefined names with the core context's `@vocab` is not recommended, and the user's choice: offered, never the default. | Names should be the user's IRIs. |
+| 2026-12-10 | The readers only read Orion's database, and the migration builds a new one: no backup step. A coraine export (store to stream) is parked. | The user's data is never at risk. |
