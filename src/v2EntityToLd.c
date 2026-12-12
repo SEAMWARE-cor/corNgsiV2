@@ -8,7 +8,7 @@
 //
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
-#include <string.h>                                     // strcmp, strncmp, strstr, strpbrk
+#include <string.h>                                     // strcmp, strncmp, strpbrk
 
 #include "corAlloc/CorAlloc.h"                          // CorAlloc
 #include "corTree/CorNode.h"                            // CorNode, Cor*
@@ -196,17 +196,17 @@ static CorNode* ldAttrMake(const char* name, const char* v2Type, CorNode* valueP
 
 // -----------------------------------------------------------------------------
 //
-// nameValid - a name an NGSIv2 write may give (entity type, attribute, metadata): an NGSI-LD name (ldIsValidName) with
-//             no '.' and no '-', or an IRI. The broker tolerates the two (TS 104 175 5.2.2.3 is a SHOULD); NGSIv2 may
-//             not: in its q a '.' is a path, and the migration renames such names (orionExport.py validName) - the
-//             same rule on both roads into the database.
+// nameValid - a name an NGSIv2 write may give (entity type, attribute, metadata): 1. a URI (a long name), whatever its
+//             characters; 2. else a short name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), no '.' and
+//             no '-' (in NGSIv2's q a '.' is a path; the migration renames such names, orionExport.py validName);
+//             3. else invalid.
 //
 static bool nameValid(const char* name)
 {
-  if (ldIsValidName(name) == false)
-    return false;
+  if (ldUriValid(name) == true)
+    return true;
 
-  return (strstr(name, "://") != NULL) || (strpbrk(name, ".-") == NULL);
+  return (ldIsValidName(name) == true) && (strpbrk(name, ".-:") == NULL);
 }
 
 
