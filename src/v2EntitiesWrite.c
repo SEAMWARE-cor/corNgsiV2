@@ -396,6 +396,33 @@ static bool attrsClassify(V2AttrsMode mode, CorNode* entityP, CorNode* attrsP, V
 
 // -----------------------------------------------------------------------------
 //
+// valueAttrMake - the NGSI-LD attribute {attrName} that PUT .../value writes: the value valueP, on the NGSIv2 type of
+//                 the attribute as stored (oldP, API form - a copy made NGSIv2's). NULL: an error - raised.
+//
+static CorNode* valueAttrMake(CorNode* oldP, CorNode* valueP)
+{
+  V2Projection projection;
+  CorNode*     copyP = corTreeObject(corRest.kallocP, NULL);
+
+  v2ProjectionGet(&projection, corRest.kallocP);
+  corTreeChildAdd(copyP, corTreeClone(corRest.kallocP, oldP));
+  v2EntityFromLd(copyP, false, &projection, corRest.kallocP);
+
+  CorNode* v2TypeP = corTreeLookup(copyP->value.head, "type");    // the copy: oldP keeps its metadata for metadataKeep
+  CorNode* v2AttrP = corTreeObject(corRest.kallocP, corRest.in.wildcard[1]);
+
+  if ((v2TypeP != NULL) && (v2TypeP->type == CorString))
+    corTreeChildAdd(v2AttrP, corTreeString(corRest.kallocP, "type", v2TypeP->value.s));
+
+  corTreeChildAdd(v2AttrP, valueP);
+
+  return v2AttrToLd(v2AttrP, false, corRest.kallocP);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // V2UpdateHookCtx - attrsUpdateHook's: the update's mode, its result, and whether the hook let the write go ahead
 //
 typedef struct V2UpdateHookCtx
@@ -403,7 +430,60 @@ typedef struct V2UpdateHookCtx
   V2AttrsMode     mode;
   V2UpdateResult* resultP;
   bool            write;
+  bool            one;       // PUT /attrs/{attrName}[/value]: the one attribute of the update, that has to exist
+  bool            keepMd;    //   and its metadata kept
+  CorNode*        valueP;    //   PUT .../value: the value - the attribute made of it on the stored one's type
 } V2UpdateHookCtx;
+
+
+
+// -----------------------------------------------------------------------------
+//
+// oneAttrCheck - PUT /attrs/{attrName}[/value] against the entity as it is (entityP, API form): the attribute
+//                (attrsP's one) has to exist - else 404. PUT .../value: the attribute in attrsP, a placeholder, made
+//                the one the value gives on the stored attribute's type (expanded and checked, as the routine checked
+//                the placeholder). The metadata the update does not name kept (keepMd). false: an error - raised.
+//
+static bool oneAttrCheck(V2UpdateHookCtx* cP, CorNode* entityP, CorNode* attrsP)
+{
+  CorNode* attrP = attrsP->value.head;
+  CorNode* oldP  = corTreeLookup(entityP, attrP->name);
+
+  if (oldP == NULL)
+  {
+    ldError(404, LD_ERROR_RESOURCE_NOT_FOUND, "Not Found", "The entity does not have such an attribute");
+    return false;
+  }
+
+  if (cP->valueP != NULL)
+  {
+    CorNode* ldAttrP = valueAttrMake(oldP, cP->valueP);
+
+    if (ldAttrP == NULL)
+      return false;
+
+    CorNode* newAttrsP = corTreeObject(corRest.kallocP, NULL);
+
+    ldNodeRename(ldAttrP, corRest.in.wildcard[1]);
+    corTreeChildAdd(newAttrsP, ldAttrP);
+    corNgsild.contextP = corLdExpandTree(newAttrsP, corNgsild.contextP, corRest.kallocP);
+
+    if (ldCheckEntity(newAttrsP, LdOpAppendAttrs, NULL, &corRest.kalloc) == false)
+      return false;
+
+    CorNode* placeP = attrP;
+
+    attrP = newAttrsP->value.head;
+    corTreeChildRemove(newAttrsP, attrP);
+    corTreeChildRemove(attrsP, placeP);
+    corTreeChildAdd(attrsP, attrP);
+  }
+
+  if ((cP->keepMd == true) && (oldP->type == CorObject))
+    metadataKeep(attrP, oldP);
+
+  return true;
+}
 
 
 
@@ -423,9 +503,32 @@ static bool attrsUpdateHook(void* ctxP, CorNode* storedP, CorNode* attrsP)
 
   ldEntityToApi(entityP, &corRest.kalloc);
 
-  cP->write = attrsClassify(cP->mode, entityP, attrsP, cP->resultP);
+  cP->write = (cP->one == true) ? oneAttrCheck(cP, entityP, attrsP) : attrsClassify(cP->mode, entityP, attrsP, cP->resultP);
 
   return cP->write;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// hookedWrite - the attributes attrsP written by Append Entity Attributes, its read of the entity given to
+//               attrsUpdateHook (ctxP). false: an error - raised.
+//
+static bool hookedWrite(V2UpdateHookCtx* ctxP, CorNode* attrsP)
+{
+  if (v2ScopeSet(true) == false)
+    return false;
+
+  corNgsild.attrsAppendHook    = attrsUpdateHook;
+  corNgsild.attrsAppendHookCtx = ctxP;
+
+  attrsWrite(attrsP);
+
+  corNgsild.attrsAppendHook    = NULL;
+  corNgsild.attrsAppendHookCtx = NULL;
+
+  return (corRest.out.problemType == NULL);
 }
 
 
@@ -448,20 +551,9 @@ static bool attrsUpdateRun(V2AttrsMode mode, CorNode* attrsP, V2UpdateResult* re
 
   if (ldRegCacheItemsTotal() == 0)
   {
-    if (v2ScopeSet(true) == false)
-      return false;
+    V2UpdateHookCtx ctx = { mode, resultP, false, false, false, NULL };
 
-    V2UpdateHookCtx ctx = { mode, resultP, false };
-
-    corNgsild.attrsAppendHook    = attrsUpdateHook;
-    corNgsild.attrsAppendHookCtx = &ctx;
-
-    attrsWrite(attrsP);
-
-    corNgsild.attrsAppendHook    = NULL;
-    corNgsild.attrsAppendHookCtx = NULL;
-
-    if (corRest.out.problemType != NULL)
+    if (hookedWrite(&ctx, attrsP) == false)
       return false;
 
     resultP->written = ctx.write;
@@ -698,6 +790,14 @@ static void attrReplace(CorNode* ldAttrP, bool keepMd, CorNode* entityP)
 
   ldAttrP = attrsP->value.head;
 
+  if ((entityP == NULL) && (ldRegCacheItemsTotal() == 0))      // the entity Append Entity Attributes reads: attrsUpdateHook
+  {
+    V2UpdateHookCtx ctx = { V2AttrsUpdate, NULL, false, true, keepMd, NULL };
+
+    hookedWrite(&ctx, attrsP);
+    return;
+  }
+
   if ((entityP == NULL) && ((entityP = entityRetrieve(attrNamesOf(attrsP))) == NULL))
     return;
 
@@ -829,10 +929,31 @@ bool v2PutEntityAttrValue(void)
   //
   // The attribute's NGSIv2 type: the stored attribute made NGSIv2's (a copy)
   //
+  corNgsild.format = LdFormatNormalized;
+
+  if (ldRegCacheItemsTotal() == 0)
+  {
+    //
+    // The attribute is made in attrsUpdateHook, on the stored one Append Entity Attributes reads - a placeholder of
+    // its name until then
+    //
+    CorNode* attrsP = corTreeObject(corRest.kallocP, NULL);
+    CorNode* placeP = corTreeObject(corRest.kallocP, corRest.in.wildcard[1]);
+
+    corTreeChildAdd(placeP, corTreeString(corRest.kallocP, "type", "Property"));
+    corTreeChildAdd(placeP, corTreeBoolean(corRest.kallocP, "value", true));
+    corTreeChildAdd(attrsP, placeP);
+
+    corNgsild.contextP = corLdExpandTree(attrsP, corNgsild.contextP, corRest.kallocP);
+
+    V2UpdateHookCtx ctx = { V2AttrsUpdate, NULL, false, true, true, valueP };
+
+    hookedWrite(&ctx, attrsP);
+    return true;
+  }
+
   char*  attrName  = corLdExpand(corNgsild.contextP, corRest.in.wildcard[1], corRest.kallocP, NULL, NULL);
   char*  attrsV[2] = { (attrName != NULL) ? attrName : corRest.in.wildcard[1], NULL };
-
-  corNgsild.format = LdFormatNormalized;
 
   CorNode* entityP = entityRetrieve(attrsV);
 
@@ -847,22 +968,7 @@ bool v2PutEntityAttrValue(void)
     return true;
   }
 
-  V2Projection projection;
-  CorNode*     copyP = corTreeObject(corRest.kallocP, NULL);
-
-  v2ProjectionGet(&projection, corRest.kallocP);
-  corTreeChildAdd(copyP, corTreeClone(corRest.kallocP, oldP));
-  v2EntityFromLd(copyP, false, &projection, corRest.kallocP);
-
-  CorNode* v2TypeP = corTreeLookup(copyP->value.head, "type");    // the copy: oldP keeps its metadata for attrReplace
-  CorNode* v2AttrP = corTreeObject(corRest.kallocP, corRest.in.wildcard[1]);
-
-  if ((v2TypeP != NULL) && (v2TypeP->type == CorString))
-    corTreeChildAdd(v2AttrP, corTreeString(corRest.kallocP, "type", v2TypeP->value.s));
-
-  corTreeChildAdd(v2AttrP, valueP);
-
-  CorNode* ldAttrP = v2AttrToLd(v2AttrP, false, corRest.kallocP);
+  CorNode* ldAttrP = valueAttrMake(oldP, valueP);
 
   if (ldAttrP == NULL)
     return true;
