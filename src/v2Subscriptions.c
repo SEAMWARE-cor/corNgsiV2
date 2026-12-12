@@ -20,7 +20,8 @@
 //   Fiware-ServicePath           "/" -> "!scope" in q, "/a"... -> scopeQ, "/#" or none -> nothing
 //   notification.http            endpoint uri, timeout
 //   notification.httpCustom      endpoint uri + x-ngsiv2-httpCustom (its url, if it has macros, in the template)
-//   notification.mqtt            endpoint mqtt[s]://[user[:passwd]@]host:port/<topic>, notifierInfo QoS, version 3.1.1
+//   notification.mqtt            endpoint mqtt[s]://[user[:passwd]@]host:port/<topic>, notifierInfo QoS, version 3.1.1,
+//                                retain (MQTT-Retain); mqttCustom the same + x-ngsiv2-mqttCustom (topic, payload templates)
 //   notification.attrs           notification.attributes; exceptAttrs -> notification.omit
 //   notification.attrsFormat     notification.format x-ngsiv2-<attrsFormat> (default normalized)
 //   notification.metadata        notification.x-ngsiv2-metadata
@@ -452,16 +453,22 @@ static bool conditionToLd(CorNode* conditionP, CorNode* ldP, bool patch)
 
 // -----------------------------------------------------------------------------
 //
-// mqttEndpoint - notification.mqtt as the NGSI-LD MQTT endpoint (TS 104 243): mqtt[s]://[user[:passwd]@]host:port/<topic>,
-//                the topic as it is (a leading '/' kept), notifierInfo MQTT-QoS and MQTT-Version mqtt3.1.1 (Orion's)
+// mqttEndpoint - notification.mqtt or (custom) mqttCustom as the NGSI-LD MQTT endpoint (TS 104 243):
+//                mqtt[s]://[user[:passwd]@]host:port/<topic>, the topic as it is (a leading '/' kept), notifierInfo
+//                MQTT-QoS, MQTT-Version mqtt3.1.1 (Orion's) and, for retain true, MQTT-Retain (an extension). mqttCustom:
+//                its topic and payload, json or ngsi the template x-ngsiv2-mqttCustom - the uri's topic is the topic up
+//                to its first macro
 //
-static CorNode* mqttEndpoint(CorNode* mqttP)
+static CorNode* mqttEndpoint(CorNode* mqttP, bool custom)
 {
-  const char* url    = NULL;
-  const char* topic  = NULL;
-  const char* user   = NULL;
-  const char* passwd = NULL;
-  int         qos    = 0;
+  const char* what      = (custom == true) ? "notification.mqttCustom" : "notification.mqtt";
+  const char* url       = NULL;
+  const char* topic     = NULL;
+  const char* user      = NULL;
+  const char* passwd    = NULL;
+  int         qos       = 0;
+  bool        retain    = false;
+  CorNode*    templateP = corTreeObject(corRest.kallocP, "x-ngsiv2-mqttCustom");
 
   for (CorNode* memberP = mqttP->value.head; memberP != NULL; memberP = memberP->next)
   {
@@ -479,7 +486,7 @@ static CorNode* mqttEndpoint(CorNode* mqttP)
 
       if (((memberP->name[0] == 'u' && memberP->name[1] == 's') || (memberP->name[0] == 'p')) && (strpbrk(s, ":@/") != NULL))
       {
-        badRequest("notification.mqtt.%s with ':', '@' or '/' - the endpoint URI cannot carry it", memberP->name);
+        ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "%s.%s with ':', '@' or '/' - the endpoint URI cannot carry it", what, memberP->name);
         return NULL;
       }
     }
@@ -487,39 +494,57 @@ static CorNode* mqttEndpoint(CorNode* mqttP)
     {
       if ((memberP->type != CorInt) || (memberP->value.i < 0) || (memberP->value.i > 2))
       {
-        badRequest("%s must be 0, 1 or 2", "notification.mqtt.qos");
+        badRequest("%s.qos must be 0, 1 or 2", what);
         return NULL;
       }
       qos = (int) memberP->value.i;
     }
     else if (strcmp(memberP->name, "retain") == 0)
     {
-      if (isBool(memberP, "notification.mqtt.retain") == false)
-        return NULL;
-      if (memberP->value.b == true)
+      if (memberP->type != CorBoolean)
       {
-        badRequest("%s true: not served (the MQTT notifier publishes without retain)", "notification.mqtt.retain");
+        badRequest("%s.retain must be a boolean", what);
         return NULL;
       }
+      retain = memberP->value.b;
     }
+    else if ((custom == true) && ((strcmp(memberP->name, "payload") == 0) || (strcmp(memberP->name, "json") == 0) || (strcmp(memberP->name, "ngsi") == 0)))
+      add(templateP, renamed(memberP, memberP->name));    // checked by the broker (v2NotifyCustomCheck)
     else
     {
-      badRequest("notification.mqtt: unknown member /%s/", memberP->name);
+      ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "%s: unknown member /%s/", what, memberP->name);
       return NULL;
     }
   }
 
   if ((url == NULL) || (topic == NULL))
   {
-    badRequest("%s needs url and topic", "notification.mqtt");
+    badRequest("%s needs url and topic", what);
     return NULL;
+  }
+
+  if (custom == true)                                    // the topic rendered for each notification
+  {
+    const char* macroP = strstr(topic, "${");
+
+    add(templateP, str("topic", topic));
+
+    if (macroP != NULL)
+    {
+      int   n      = macroP - topic;
+      char* prefix = corAlloc(corRest.kallocP, n + 1);
+
+      memcpy(prefix, topic, n);
+      prefix[n] = 0;
+      topic     = prefix;
+    }
   }
 
   const char* hostP = strstr(url, "://");
 
   if (((strncmp(url, "mqtt://", 7) != 0) && (strncmp(url, "mqtts://", 8) != 0)) || (hostP[3] == 0) || (strchr(&hostP[3], '/') != NULL))
   {
-    badRequest("notification.mqtt.url '%s' must be mqtt[s]://host[:port]", url);
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "%s.url '%s' must be mqtt[s]://host[:port]", what, url);
     return NULL;
   }
 
@@ -563,8 +588,21 @@ static CorNode* mqttEndpoint(CorNode* mqttP)
   add(versionP, str("value", "mqtt3.1.1"));
   add(infoP, qosP);
   add(infoP, versionP);
+
+  if (retain == true)
+  {
+    CorNode* retainP = corTreeObject(corRest.kallocP, NULL);
+
+    add(retainP, str("key", "MQTT-Retain"));
+    add(retainP, str("value", "true"));
+    add(infoP, retainP);
+  }
+
   add(endpointP, str("uri", uri));
   add(endpointP, infoP);
+
+  if (custom == true)
+    add(endpointP, templateP);
 
   return endpointP;
 }
@@ -681,18 +719,16 @@ static bool notificationToLd(CorNode* v2P, CorNode* ldP, bool patch)
   {
     const char* name = memberP->name;
 
-    if ((strcmp(name, "http") == 0) || (strcmp(name, "httpCustom") == 0) || (strcmp(name, "mqtt") == 0))
+    if ((strcmp(name, "http") == 0) || (strcmp(name, "httpCustom") == 0) || (strcmp(name, "mqtt") == 0) || (strcmp(name, "mqttCustom") == 0))
     {
       if (memberP->type != CorObject)
         return badRequest("notification.%s must be a JSON object", name);
 
-      endpointP = (name[0] == 'm') ? mqttEndpoint(memberP) : httpEndpoint(memberP, name[4] == 'C');
+      endpointP = (name[0] == 'm') ? mqttEndpoint(memberP, name[4] == 'C') : httpEndpoint(memberP, name[4] == 'C');
       if (endpointP == NULL)
         return false;
       ++endpoints;
     }
-    else if (strcmp(name, "mqttCustom") == 0)
-      return badRequest("notification.%s: not served", name);
     else if (strcmp(name, "attrs") == 0)
     {
       if (stringArray(memberP, "notification.attrs") == false)
@@ -749,7 +785,7 @@ static bool notificationToLd(CorNode* v2P, CorNode* ldP, bool patch)
   }
 
   if (endpoints != 1)
-    return badRequest("%s needs one of http, httpCustom, mqtt", "notification");
+    return badRequest("%s needs one of http, httpCustom, mqtt, mqttCustom", "notification");
 
   if ((attrsP != NULL) && (exceptP != NULL))
     return badRequest("%s: attrs and exceptAttrs - one of them", "notification");
@@ -1045,7 +1081,8 @@ static void geoQToV2(CorNode* geoQP, CorNode* expressionP)
 
 // -----------------------------------------------------------------------------
 //
-// endpointToV2 - NGSI-LD's endpoint as NGSIv2's http, httpCustom or mqtt (into v2NotifP); a password shown as *****
+// endpointToV2 - NGSI-LD's endpoint as NGSIv2's http, httpCustom, mqtt or mqttCustom (into v2NotifP); a password shown as
+//                *****
 //
 static void endpointToV2(CorNode* endpointP, CorNode* v2NotifP)
 {
@@ -1060,7 +1097,8 @@ static void endpointToV2(CorNode* endpointP, CorNode* v2NotifP)
 
   if (strncmp(uri, "mqtt", 4) == 0)
   {
-    CorNode*    mqttP  = corTreeObject(corRest.kallocP, "mqtt");
+    CorNode*    mqttTplP = corTreeLookup(endpointP, "x-ngsiv2-mqttCustom");
+    CorNode*    mqttP  = corTreeObject(corRest.kallocP, (mqttTplP != NULL) ? "mqttCustom" : "mqtt");
     const char* hostP  = strstr(uri, "://") + 3;
     const char* atP    = strchr(hostP, '@');
     const char* slashP = strchr(hostP, '/');
@@ -1077,16 +1115,29 @@ static void endpointToV2(CorNode* endpointP, CorNode* v2NotifP)
     memcpy(&url[schemeLen], hostStart, hostLen);
     url[schemeLen + hostLen] = 0;
 
+    CorNode* tplTopicP = (mqttTplP != NULL) ? corTreeLookup(mqttTplP, "topic") : NULL;
+
     add(mqttP, str("url", url));
-    add(mqttP, str("topic", (slashP != NULL) ? slashP + 1 : ""));
+    add(mqttP, str("topic", (tplTopicP != NULL) ? tplTopicP->value.s : (slashP != NULL) ? slashP + 1 : ""));
 
     for (CorNode* infoP = corTreeLookup(endpointP, "notifierInfo") ? corTreeLookup(endpointP, "notifierInfo")->value.head : NULL; infoP != NULL; infoP = infoP->next)
     {
       CorNode* keyP   = corTreeLookup(infoP, "key");
       CorNode* valueP = corTreeLookup(infoP, "value");
 
-      if ((keyP != NULL) && (valueP != NULL) && (valueP->type == CorString) && (strcmp(keyP->value.s, "MQTT-QoS") == 0))
+      if ((keyP == NULL) || (valueP == NULL) || (keyP->type != CorString) || (valueP->type != CorString))
+        continue;
+
+      if (strcmp(keyP->value.s, "MQTT-QoS") == 0)
         add(mqttP, corTreeInteger(corRest.kallocP, "qos", valueP->value.s[0] - '0'));
+      else if ((strcmp(keyP->value.s, "MQTT-Retain") == 0) && (strcmp(valueP->value.s, "true") == 0))
+        add(mqttP, corTreeBoolean(corRest.kallocP, "retain", true));
+    }
+
+    for (CorNode* memberP = (mqttTplP != NULL) ? mqttTplP->value.head : NULL; memberP != NULL; memberP = memberP->next)
+    {
+      if (strcmp(memberP->name, "topic") != 0)
+        add(mqttP, renamed(memberP, memberP->name));
     }
 
     if (atP != NULL)

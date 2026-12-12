@@ -132,16 +132,14 @@ echo
 echo
 
 
-echo "10. 400s: no subject; no notification; an unknown member; two endpoints; mqttCustom; retain; attrsFormat legacy; an unknown alteration type; mq with NGSILD-Features: q"
-echo "========================================================================================================================================================================"
+echo "10. 400s: no subject; no notification; an unknown member; two endpoints; attrsFormat legacy; an unknown alteration type; mq with NGSILD-Features: q"
+echo "===================================================================================================================================================="
 N='"notification": { "http": { "url": "http://localhost:9/n" } }'
 E='"subject": { "entities": [ { "idPattern": ".*" } ] }'
 postSub "{ $N }"
 postSub "{ $E }"
 postSub "{ $E, $N, \"other\": 1 }"
 postSub "{ $E, \"notification\": { \"http\": { \"url\": \"http://localhost:9/n\" }, \"mqtt\": { \"url\": \"mqtt://localhost:1883\", \"topic\": \"t\" } } }"
-postSub "{ $E, \"notification\": { \"mqttCustom\": { \"url\": \"mqtt://localhost:1883\", \"topic\": \"t\" } } }"
-postSub "{ $E, \"notification\": { \"mqtt\": { \"url\": \"mqtt://localhost:1883\", \"topic\": \"t\", \"retain\": true } } }"
 postSub "{ $E, \"notification\": { \"http\": { \"url\": \"http://localhost:9/n\" }, \"attrsFormat\": \"legacy\" } }"
 postSub "{ \"subject\": { \"entities\": [ { \"idPattern\": \".*\" } ], \"condition\": { \"alterationTypes\": [ \"entityRename\" ] } }, $N }"
 postSub "{ \"subject\": { \"entities\": [ { \"idPattern\": \".*\" } ], \"condition\": { \"expression\": { \"mq\": \"temperature.accuracy<1\" } } }, $N }" 'NGSILD-Features: q'
@@ -492,8 +490,8 @@ Content-Type: application/json
 }
 
 
-10. 400s: no subject; no notification; an unknown member; two endpoints; mqttCustom; retain; attrsFormat legacy; an unknown alteration type; mq with NGSILD-Features: q
-========================================================================================================================================================================
+10. 400s: no subject; no notification; an unknown member; two endpoints; attrsFormat legacy; an unknown alteration type; mq with NGSILD-Features: q
+====================================================================================================================================================
 400
 {
   "description": "subject is mandatory",
@@ -511,17 +509,7 @@ Content-Type: application/json
 }
 400
 {
-  "description": "notification needs one of http, httpCustom, mqtt",
-  "error": "BadRequest"
-}
-400
-{
-  "description": "notification.mqttCustom: not served",
-  "error": "BadRequest"
-}
-400
-{
-  "description": "notification.mqtt.retain true: not served (the MQTT notifier publishes without retain)",
+  "description": "notification needs one of http, httpCustom, mqtt, mqttCustom",
   "error": "BadRequest"
 }
 400

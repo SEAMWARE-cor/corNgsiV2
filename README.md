@@ -153,7 +153,8 @@ notification; 204. `DELETE` 204.
 | `Fiware-ServicePath` | `/`: `!scope` added to `q`; `/a`, `/a/b`, ...: `scopeQ`; `/#` or none: nothing |
 | `notification.http` (`url`, `timeout`) | `notification.endpoint` (`uri`, `timeout`) |
 | `notification.httpCustom` | `endpoint.uri` and `endpoint.x-ngsiv2-httpCustom`; a `url` with macros goes in the template, the uri is its `scheme://host/` |
-| `notification.mqtt` (`url`, `topic`, `qos`, `user`, `passwd`) | `endpoint.uri` `mqtt[s]://[user[:passwd]@]host:port/<topic>`, `notifierInfo` `MQTT-QoS`, `MQTT-Version` `mqtt3.1.1` |
+| `notification.mqtt` (`url`, `topic`, `qos`, `retain`, `user`, `passwd`) | `endpoint.uri` `mqtt[s]://[user[:passwd]@]host:port/<topic>`, `notifierInfo` `MQTT-QoS`, `MQTT-Version` `mqtt3.1.1`, and for `retain` true `MQTT-Retain` `true` (an extension key of the MQTT bridge) |
+| `notification.mqttCustom` (the same, and `payload`, `json`, `ngsi`) | the same endpoint, its uri's topic the topic up to its first macro, and `endpoint.x-ngsiv2-mqttCustom`: `topic` and the payload template - each notification is published to the topic rendered for its entity |
 | `attrs`, `exceptAttrs` | `notification.attributes`, `notification.omit` |
 | `attrsFormat` (default `normalized`) | `notification.format` `x-ngsiv2-<attrsFormat>` |
 | `metadata`, `onlyChangedAttrs`, `covered` | `x-ngsiv2-metadata`, `x-ngsiv2-onlyChangedAttrs`, `x-ngsiv2-covered` |
