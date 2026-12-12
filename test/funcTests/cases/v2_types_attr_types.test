@@ -1,0 +1,305 @@
+#
+# FILE            v2_types_attr_types.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# GET /v2/types and GET /v2/types/{type} with the attribute types (no options=noAttrDetail) and within a
+# Fiware-ServicePath. An NGSIv2 attribute type is a value's - its valueType, or what its JSON value is - so an
+# attribute has the types its values have, sorted. The service path selects the entities counted and aggregated: "/"
+# those with no scope, "/Madrid" those in it, "/Madrid/#" those in it and below, "/#" (or none) every one. More entities
+# of a type than a page of NGSI-LD's Query Entities (1000) are all counted.
+#
+--NAME--
+ngsiv2 - GET /v2/types, GET /v2/types/{type}: the attribute types, Fiware-ServicePath, more entities than a page
+
+--TAGS--
+ngsiv2 types
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. Rooms: R1 (temperature 20, name, location geo:point) in /; R2 (temperature \"hot\", a valueType Celsius) in /; R3 (pressure) in /Madrid; R4 (temperature 18) in /Madrid/Centro"
+echo "======================================================================================================================================================================"
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "value": 20, "type": "Number" }, "name": { "value": "one", "type": "Text" }, "location": { "value": "40.4, -3.7", "type": "geo:point" } }'
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "temperature": { "value": "hot", "type": "Celsius" } }'
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R3", "type": "Room", "pressure": { "value": 1013, "type": "Number" } }' 'Fiware-ServicePath: /Madrid'
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R4", "type": "Room", "temperature": { "value": 18, "type": "Number" } }' 'Fiware-ServicePath: /Madrid/Centro'
+echo
+echo
+
+
+echo "02. 1001 Bulk entities (counter, a Number) through NGSI-LD, in /"
+echo "================================================================"
+python3 -c 'import json; print(json.dumps([{"id": "urn:ngsi-ld:Bulk:B%d" % i, "type": "Bulk", "counter": {"type": "Property", "value": i}} for i in range(1001)]))' > "$V2_TEST_DIR/bulk.json"
+ldPost entityOperations/create "$(cat "$V2_TEST_DIR/bulk.json")"
+echo
+echo
+
+
+echo "03. GET /v2/types?options=count - Bulk (counter [Number], 1001), Room (location [geo:point], name [Text], pressure [Number], temperature [Celsius, Number], 4)"
+echo "==========================================================================================================================================================="
+v2Get 'types?options=count'
+echo
+echo
+
+
+echo "04. GET /v2/types/Room - its attributes and their types, count 4; options=noAttrDetail - no types"
+echo "================================================================================================="
+v2Get 'types/Room'
+v2Get 'types/Room?options=noAttrDetail'
+echo
+echo
+
+
+echo "05. Fiware-ServicePath / - R1, R2 and the Bulk entities (no scope)"
+echo "=================================================================="
+v2Get 'types' 'Fiware-ServicePath: /'
+echo
+echo
+
+
+echo "06. Fiware-ServicePath /Madrid - R3 only; /Madrid/# - R3 and R4; /Madrid/Centro on /v2/types/Room - R4"
+echo "======================================================================================================"
+v2Get 'types' 'Fiware-ServicePath: /Madrid'
+v2Get 'types' 'Fiware-ServicePath: /Madrid/#'
+v2Get 'types/Room' 'Fiware-ServicePath: /Madrid/Centro'
+echo
+echo
+
+
+echo "07. options=values in /Madrid - Room; GET /v2/types/Bulk in /Madrid - 404 (none there)"
+echo "======================================================================================"
+v2Get 'types?options=values' 'Fiware-ServicePath: /Madrid'
+v2Get 'types/Bulk' 'Fiware-ServicePath: /Madrid'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. Rooms: R1 (temperature 20, name, location geo:point) in /; R2 (temperature "hot", a valueType Celsius) in /; R3 (pressure) in /Madrid; R4 (temperature 18) in /Madrid/Centro
+======================================================================================================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:R1?type=Room
+201
+Location: /v2/entities/urn:ngsi-ld:Room:R2?type=Room
+201
+Location: /v2/entities/urn:ngsi-ld:Room:R3?type=Room
+201
+Location: /v2/entities/urn:ngsi-ld:Room:R4?type=Room
+
+
+02. 1001 Bulk entities (counter, a Number) through NGSI-LD, in /
+================================================================
+201
+
+
+03. GET /v2/types?options=count - Bulk (counter [Number], 1001), Room (location [geo:point], name [Text], pressure [Number], temperature [Celsius, Number], 4)
+===========================================================================================================================================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 2
+[
+  {
+    "attrs": {
+      "counter": {
+        "types": [
+          "Number"
+        ]
+      }
+    },
+    "count": 1001,
+    "type": "Bulk"
+  },
+  {
+    "attrs": {
+      "location": {
+        "types": [
+          "geo:point"
+        ]
+      },
+      "name": {
+        "types": [
+          "Text"
+        ]
+      },
+      "pressure": {
+        "types": [
+          "Number"
+        ]
+      },
+      "temperature": {
+        "types": [
+          "Celsius",
+          "Number"
+        ]
+      }
+    },
+    "count": 4,
+    "type": "Room"
+  }
+]
+
+
+04. GET /v2/types/Room - its attributes and their types, count 4; options=noAttrDetail - no types
+=================================================================================================
+200
+Content-Type: application/json
+{
+  "attrs": {
+    "location": {
+      "types": [
+        "geo:point"
+      ]
+    },
+    "name": {
+      "types": [
+        "Text"
+      ]
+    },
+    "pressure": {
+      "types": [
+        "Number"
+      ]
+    },
+    "temperature": {
+      "types": [
+        "Celsius",
+        "Number"
+      ]
+    }
+  },
+  "count": 4
+}
+200
+Content-Type: application/json
+{
+  "attrs": {
+    "location": {
+      "types": []
+    },
+    "name": {
+      "types": []
+    },
+    "pressure": {
+      "types": []
+    },
+    "temperature": {
+      "types": []
+    }
+  },
+  "count": 4
+}
+
+
+05. Fiware-ServicePath / - R1, R2 and the Bulk entities (no scope)
+==================================================================
+200
+Content-Type: application/json
+[
+  {
+    "attrs": {
+      "counter": {
+        "types": [
+          "Number"
+        ]
+      }
+    },
+    "count": 1001,
+    "type": "Bulk"
+  },
+  {
+    "attrs": {
+      "location": {
+        "types": [
+          "geo:point"
+        ]
+      },
+      "name": {
+        "types": [
+          "Text"
+        ]
+      },
+      "temperature": {
+        "types": [
+          "Celsius",
+          "Number"
+        ]
+      }
+    },
+    "count": 2,
+    "type": "Room"
+  }
+]
+
+
+06. Fiware-ServicePath /Madrid - R3 only; /Madrid/# - R3 and R4; /Madrid/Centro on /v2/types/Room - R4
+======================================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "attrs": {
+      "pressure": {
+        "types": [
+          "Number"
+        ]
+      }
+    },
+    "count": 1,
+    "type": "Room"
+  }
+]
+200
+Content-Type: application/json
+[
+  {
+    "attrs": {
+      "pressure": {
+        "types": [
+          "Number"
+        ]
+      },
+      "temperature": {
+        "types": [
+          "Number"
+        ]
+      }
+    },
+    "count": 2,
+    "type": "Room"
+  }
+]
+200
+Content-Type: application/json
+{
+  "attrs": {
+    "temperature": {
+      "types": [
+        "Number"
+      ]
+    }
+  },
+  "count": 1
+}
+
+
+07. options=values in /Madrid - Room; GET /v2/types/Bulk in /Madrid - 404 (none there)
+======================================================================================
+200
+Content-Type: application/json
+[
+  "Room"
+]
+404
+Content-Type: application/json
+{
+  "description": "Entity type not found",
+  "error": "NotFound"
+}
+
+

@@ -168,7 +168,7 @@ bool v2GetEntities(void)
   if (v2OptionIs("count"))
     corNgsild.count = true;
 
-  if ((v2FeaturesCheck() == false) || (v2QSet() == false) || (v2GeoSet() == false) || (v2OrderBySet() == false) || (v2TenantSet(false) == false) || (v2ScopeSet() == false))
+  if ((v2FeaturesCheck() == false) || (v2QSet() == false) || (v2GeoSet() == false) || (v2OrderBySet() == false) || (v2TenantSet(false) == false) || (v2ScopeSet(false) == false))
   {
     if ((corRest.out.problemType == NULL) && (corNgsild.count == true))
     {
@@ -203,7 +203,7 @@ bool v2GetEntities(void)
 //
 bool v2GetEntity(void)
 {
-  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false) || (v2ScopeSet() == false))
+  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false) || (v2ScopeSet(true) == false))
     return true;
 
   getEntity();
@@ -223,7 +223,7 @@ bool v2GetEntity(void)
 //
 bool v2GetEntityAttrs(void)
 {
-  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false) || (v2ScopeSet() == false))
+  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false) || (v2ScopeSet(true) == false))
     return true;
 
   getEntity();
@@ -244,7 +244,7 @@ bool v2GetEntityAttrs(void)
 //
 static CorNode* attrRetrieve(void)
 {
-  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false) || (v2ScopeSet() == false))
+  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false) || (v2ScopeSet(true) == false))
     return NULL;
 
   char*  attrName = corLdExpand(corNgsild.contextP, corRest.in.wildcard[1], corRest.kallocP, NULL, NULL);

@@ -39,10 +39,10 @@ postSub() {
 
 URL="http://localhost:$V2_RCV_PORT"
 
-echo "01. The entities referred to: E2/T2 (temperature 22), E3/T (temperature 33), E5/TX (name five); E7/T in service path /Other"
-echo "============================================================================================================================"
+echo "01. The entities referred to: E2/T2 (temperature 22), E3/T (temperature 33, its metadata accuracy), E5/TX (name five); E7/T in service path /Other"
+echo "=================================================================================================================================================="
 v2Post entities '{ "id": "urn:ngsi-ld:T2:E2", "type": "T2", "temperature": { "value": 22, "type": "Number" } }'
-v2Post entities '{ "id": "urn:ngsi-ld:T:E3", "type": "T", "temperature": { "value": 33, "type": "Number" } }'
+v2Post entities '{ "id": "urn:ngsi-ld:T:E3", "type": "T", "temperature": { "value": 33, "type": "Number", "metadata": { "accuracy": { "value": 0.5, "type": "Number" } } } }'
 v2Post entities '{ "id": "urn:ngsi-ld:TX:E5", "type": "TX", "name": { "value": "five", "type": "Text" } }'
 v2Post entities '{ "id": "urn:ngsi-ld:T:E7", "type": "T", "temperature": { "value": 77, "type": "Number" } }' 'Fiware-ServicePath: /Other'
 echo
@@ -99,8 +99,8 @@ receiverStop
 brokerStop
 
 --EXPECT--
-01. The entities referred to: E2/T2 (temperature 22), E3/T (temperature 33), E5/TX (name five); E7/T in service path /Other
-============================================================================================================================
+01. The entities referred to: E2/T2 (temperature 22), E3/T (temperature 33, its metadata accuracy), E5/TX (name five); E7/T in service path /Other
+==================================================================================================================================================
 201
 Location: /v2/entities/urn:ngsi-ld:T2:E2?type=T2
 201

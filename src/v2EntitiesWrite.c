@@ -105,7 +105,7 @@ static void entityDeleteRun(void)
   {
     int headerCount = corRest.out.headerCount;
 
-    if (v2ScopeSet() == false)
+    if (v2ScopeSet(corRest.in.wildcard[0] != NULL) == false)
       return;
 
     getEntity();
@@ -149,7 +149,7 @@ static CorNode* entityRetrieve(char** attrsV)
 {
   int headerCount = corRest.out.headerCount;
 
-  if (v2ScopeSet() == false)
+  if (v2ScopeSet(corRest.in.wildcard[0] != NULL) == false)
     return NULL;
 
   corNgsild.attrsV = attrsV;

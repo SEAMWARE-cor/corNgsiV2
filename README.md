@@ -15,7 +15,7 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 | `GET /v2/entities/{entityId}/attrs` | `type`, `attrs`, `metadata`, `scopeQ`, `options` (`keyValues`, `values`, `unique`) |
 | `GET /v2/entities/{entityId}/attrs/{attrName}` | `type`, `metadata`, `scopeQ` |
 | `GET /v2/entities/{entityId}/attrs/{attrName}/value` | `type`, `scopeQ` |
-| `GET /v2/types` | `limit`, `offset`, `options` (`values`, `noAttrDetail`, `count`) |
+| `GET /v2/types` | `limit`, `offset`, `options` (`values`, `noAttrDetail`, `count`) ([entity types](#entity-types)) |
 | `GET /v2/types/{entityType}` | `options` (`noAttrDetail`) |
 | `POST /v2/op/query` | payload: `entities` (`id` or `idPattern`, and `type`), `attrs`, `metadata`, `expression` (`q`, `mq`, `georel`, `geometry`, `coords`); URL: `limit`, `offset`, `orderBy`, `options` (`keyValues`, `values`, `unique`, `count`) |
 | `POST /v2/entities` | `options` (`keyValues`, `upsert`) |
@@ -388,6 +388,18 @@ it is delivered or not, as Orion's.
     "oneshot": true
 
 Refused (400): anything but a boolean; `true` with `timeInterval`; on a Context Source subscription.
+
+## Entity types
+
+`GET /v2/types` and `GET /v2/types/{entityType}` give each entity type with its entity count and its attributes,
+each attribute with the NGSIv2 attribute types its values have (sorted; `options=noAttrDetail`: `"types": []`). An
+NGSIv2 attribute type is a value's - its `valueType`, or what its JSON value is - so the plugin aggregates the
+entities themselves: NGSI-LD's Query Entities (the routine `GET /v2/entities` runs), local, a page of 1000 at a time,
+the `Fiware-ServicePath` its scope selection as in `GET /v2/entities`; each entity made NGSIv2 as `GET /v2/entities`
+makes it. Every request reads every entity of the types it lists, in its service path - as Orion's aggregation reads
+every entity of the service path. `options=values` with no service path (or `/#`) is the type names alone, from the
+store's type aggregation (NGSI-LD's Retrieve Available Entity Types): no entity read. A type no entity has (in the
+service path): 404 `Entity type not found`.
 
 ## How NGSI-LD is shown as NGSIv2
 
