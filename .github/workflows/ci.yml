@@ -24,7 +24,7 @@ jobs:
     # TODO: move the tag with coraine's.
     #
     container:
-      image: quay.io/seamware/coraine-ci:2026-11-18-30e070f
+      image: quay.io/seamware/coraine-ci:2026-12-12-2021eb7
 
     env:
       SEAMWARE_PLUGIN_DIR: /opt/seamware/plugins
