@@ -478,21 +478,28 @@ static void ngsiPatch(CorNode* entityP, CorNode* ngsiP)
 
 // -----------------------------------------------------------------------------
 //
-// customRender - one custom notification (x-ngsiv2-httpCustom), of one entity (NGSIv2 normalized, compacted)
+// customRender - one custom notification (x-ngsiv2-httpCustom, x-ngsiv2-mqttCustom), of one entity (NGSIv2 normalized,
+//                compacted)
 //
-// payload: the text, text/plain (null: no body); json: the JSON, application/json - the Ngsiv2-AttrsFormat of both
+// payload: the text, text/plain (null: no body; "": as none); json: the JSON, application/json - the Ngsiv2-AttrsFormat of both
 // "custom". Else the notification of the format (subscriptionId + data, the entity alone for a simplified one), the
 // entity patched by ngsi when there is one. The headers of the template over NGSIv2's own (a Content-Type in them is
-// the body's); qs added to the URL - the template's url, else the endpoint's uri; method and timeout.
+// the body's); qs added to the URL - the template's url, else the endpoint's uri; method and timeout. MQTT: the topic
+// rendered, in the endpoint's uri.
 //
 static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* entityP, const char* tenant, const char* servicePath, char** attrsV, CorAlloc* allocP)
 {
-  CorNode*    hcP         = itemP->v2HttpCustom;
+  bool        mqtt        = (itemP->v2HttpCustom == NULL);                  // x-ngsiv2-mqttCustom
+  CorNode*    hcP         = (mqtt == false) ? itemP->v2HttpCustom : itemP->v2MqttCustom;
+  CorNode*    topicP      = (mqtt == true) ? corTreeLookup(hcP, "topic") : NULL;
   CorNode*    urlP        = corTreeLookup(hcP, "url");
   CorNode*    headersP    = corTreeLookup(hcP, "headers");
   CorNode*    qsP         = corTreeLookup(hcP, "qs");
   CorNode*    methodP     = corTreeLookup(hcP, "method");
   CorNode*    payloadP    = corTreeLookup(hcP, "payload");
+
+  if ((payloadP != NULL) && (payloadP->type == CorString) && (payloadP->value.s[0] == 0))
+    payloadP = NULL;                                                         // "": the default payload, as none
   CorNode*    jsonP       = corTreeLookup(hcP, "json");
   CorNode*    ngsiP       = corTreeLookup(hcP, "ngsi");
   CorNode*    timeoutP    = corTreeLookup(hcP, "timeout");
@@ -585,6 +592,24 @@ static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* en
   //
   // Where and how
   //
+  if (topicP != NULL)      // MQTT: the endpoint's uri with the topic rendered - mqtt[s]://[user[:passwd]@]host[:port]/<topic>
+  {
+    const char* uri    = itemP->endpointUri;
+    const char* hostP  = strstr(uri, "://");
+    const char* slashP = (hostP != NULL) ? strchr(hostP + 3, '/') : NULL;
+    int         len    = (slashP != NULL) ? (int) (slashP - uri) : (int) strlen(uri);
+    const char* topic  = macroText(&macros, topicP->value.s);
+    int         tLen   = strlen(topic);
+    char*       mqttUrl = corAlloc(allocP, len + tLen + 2);
+
+    memcpy(mqttUrl, uri, len);
+    mqttUrl[len] = '/';
+    memcpy(&mqttUrl[len + 1], topic, tLen + 1);
+
+    bodyP->url = mqttUrl;
+    return;
+  }
+
   const char* url = (urlP != NULL) ? macroText(&macros, urlP->value.s) : itemP->endpointUri;
 
   bodyP->url       = (qsP != NULL) ? urlWithQs(&macros, url, qsP) : ((urlP != NULL) ? url : NULL);
@@ -696,7 +721,7 @@ static void notifyProjection(LdSubCacheItem* itemP, CorLdContext* contextP, V2Pr
 int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, LdNotifyBody** bodyVP, CorAlloc* allocP)
 {
   LdFormat     format      = itemP->format;
-  bool         custom      = (itemP->v2HttpCustom != NULL);
+  bool         custom      = (itemP->v2HttpCustom != NULL) || (itemP->v2MqttCustom != NULL);
   bool         simplified  = (format == LdFormatV2SimplifiedNormalized) || (format == LdFormatV2SimplifiedKeyValues);
   bool         keyValues   = (custom == false) && ((format == LdFormatV2KeyValues) || (format == LdFormatV2SimplifiedKeyValues) || (format == LdFormatV2Values));
   const char*  attrsFormat = &ldFormatToString(format)[sizeof("x-ngsiv2-") - 1];
@@ -831,13 +856,23 @@ const char* v2NotifyCustomCheck(CorNode* hcP)
   if (hcP->type != CorObject)
     return "must be a JSON object";
 
-  int bodies = 0;
+  bool mqtt   = (hcP->name != NULL) && (strcmp(hcP->name, "x-ngsiv2-mqttCustom") == 0);
+  int  bodies = 0;
+  bool topic  = false;
 
   for (CorNode* memberP = hcP->value.head; memberP != NULL; memberP = memberP->next)
   {
     const char* name = memberP->name;
 
-    if (strcmp(name, "url") == 0)
+    if (mqtt && (strcmp(name, "topic") == 0))
+    {
+      if ((memberP->type != CorString) || (memberP->value.s[0] == 0))
+        return "topic must be a non-empty string";
+      topic = true;
+    }
+    else if (mqtt && (strcmp(name, "payload") != 0) && (strcmp(name, "json") != 0) && (strcmp(name, "ngsi") != 0))
+      return "unknown member - topic, payload, json, ngsi";
+    else if (strcmp(name, "url") == 0)
     {
       if ((memberP->type != CorString) || ((strncmp(memberP->value.s, "http://", 7) != 0) && (strncmp(memberP->value.s, "https://", 8) != 0)))
         return "url must be an http:// or https:// URL";
@@ -908,6 +943,9 @@ const char* v2NotifyCustomCheck(CorNode* hcP)
 
   if (bodies > 1)
     return "payload, json and ngsi: one of them";
+
+  if (mqtt && (topic == false))
+    return "topic is mandatory";
 
   return NULL;
 }

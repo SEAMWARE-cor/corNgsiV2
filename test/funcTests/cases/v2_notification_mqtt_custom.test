@@ -1,0 +1,122 @@
+#
+# FILE            v2_notification_mqtt_custom.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# NGSIv2's mqttCustom on /v2/subscriptions: the NGSI-LD endpoint mqtt://host:port/<topic up to its first macro>, the
+# template x-ngsiv2-mqttCustom (topic, payload / json / ngsi), qos in notifierInfo MQTT-QoS. Each notification is
+# published to the topic rendered for its entity, its payload rendered. retain (mqtt and mqttCustom): notifierInfo
+# MQTT-Retain - the message is kept by the MQTT broker and given to a subscriber that connects later (the receiver,
+# restarted, shows it with "retain": true).
+#
+--NAME--
+ngsiv2 - mqttCustom (topic and payload macros) and retain on /v2/subscriptions
+
+--TAGS--
+ngsiv2 subscription notification mqtt
+
+--INIT--
+mkdir -p "$V2_TEST_DIR"
+printf 'listener 11891\nallow_anonymous true\n' > "$V2_TEST_DIR/mosquitto.conf"
+mosquitto -c "$V2_TEST_DIR/mosquitto.conf" > "$V2_TEST_DIR/mosquitto.log" 2>&1 &
+echo $! > "$V2_TEST_DIR/mosquitto.pid"
+for i in $(seq 1 50); do (echo > /dev/tcp/127.0.0.1/11891) 2>/dev/null && break; sleep 0.1; done
+receiverStart --mqttPort 11891 --mqttTopic 'v2/#'
+brokerStart --bridges mqtt
+
+--RUN--
+masked() {
+  sed -E 's/[0-9a-f]{8}:[0-9]{4}/<subId>/g'
+}
+
+# mqttDump <n> - until the receiver has n messages; then each, by topic: the topic, retain if so, the payload (JSON sorted)
+mqttDump() {
+  receiverWait "$1"
+  sleep 0.3
+  curl -s "localhost:$V2_RCV_PORT/dump" > "$V2_TEST_DIR/receiver.dump"
+  python3 -c 'import sys, json
+for request in sorted(json.load(open(sys.argv[1])), key=lambda r: r["url"]):
+  print("topic " + request["url"] + ("  (retained)" if request.get("retain") else ""))
+  body = request.get("body", "")
+  try:
+    print(json.dumps(json.loads(body), indent=2, sort_keys=True))
+  except ValueError:
+    print(body)' "$V2_TEST_DIR/receiver.dump" | masked
+}
+
+# postSub <body> - POST /v2/subscriptions: the status, or the error; the id in SUB_ID
+postSub() {
+  curl -s -D "$V2_TEST_DIR/post.h" -o "$V2_TEST_DIR/post.b" -X POST "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -d "$1"
+  head -1 "$V2_TEST_DIR/post.h" | awk '{print $2}'
+  [ -s "$V2_TEST_DIR/post.b" ] && python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["description"])' "$V2_TEST_DIR/post.b"
+  SUB_ID=$(grep -i '^Location:' "$V2_TEST_DIR/post.h" | tr -d '\r' | sed 's|.*/||')
+}
+
+M='"url": "mqtt://localhost:11891"'
+
+echo "01. S1: mqttCustom, topic v2/rooms/\${id}, payload T=\${temperature}, qos 1 - 201; GET S1's notification; the NGSI-LD endpoint"
+echo "================================================================================================================================"
+postSub '{ "subject": { "entities": [ { "idPattern": ".*", "type": "Room" } ] }, "notification": { "mqttCustom": { '"$M"', "topic": "v2/rooms/${id}", "qos": 1, "payload": "T=${temperature}" } } }'
+S1=$SUB_ID
+v2Get "subscriptions/$S1" | python3 -c 'import sys, json; t = sys.stdin.read(); print(json.dumps(json.loads(t[t.index("{"):])["notification"]["mqttCustom"], indent=2, sort_keys=True))'
+curl -s "localhost:$V2_PORT/ngsi-ld/v1/subscriptions/urn:ngsi-ld:Subscription:$S1" | python3 -c 'import sys, json; print(json.dumps(json.load(sys.stdin)["notification"]["endpoint"], indent=2, sort_keys=True))'
+echo
+echo
+
+
+echo "02. Create Room R1 (temperature 20) - published to v2/rooms/urn:ngsi-ld:Room:R1: T=20"
+echo "======================================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "value": 20 } }'
+mqttDump 1
+echo
+echo
+
+
+echo "03. S2: mqttCustom, topic v2/json (no macro), json { t, room } - 201; PATCH R1 temperature 21 - S1 and S2 publish"
+echo "================================================================================================================="
+postSub '{ "subject": { "entities": [ { "idPattern": ".*", "type": "Room" } ] }, "notification": { "mqttCustom": { '"$M"', "topic": "v2/json", "json": { "t": "${temperature}", "room": "${id}" } } } }'
+v2Send PATCH entities/urn:ngsi-ld:Room:R1/attrs '{ "temperature": { "value": 21 } }'
+mqttDump 2
+echo
+echo
+
+
+echo "04. S1, S2 deleted; S3: mqtt, topic v2/retained, retain true, Room R9 only - 201; GET S3's mqtt"
+echo "================================================================================================"
+v2Delete "subscriptions/$S1"
+v2Delete "subscriptions/$(curl -s "localhost:$V2_PORT/v2/subscriptions" | python3 -c 'import sys, json; print([s["id"] for s in json.load(sys.stdin) if "mqttCustom" in s["notification"]][0])')"
+postSub '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:Room:R9", "type": "Room" } ] }, "notification": { "mqtt": { '"$M"', "topic": "v2/retained", "retain": true }, "attrsFormat": "keyValues" } }'
+v2Get "subscriptions/$SUB_ID" | python3 -c 'import sys, json; t = sys.stdin.read(); print(json.dumps(json.loads(t[t.index("{"):])["notification"]["mqtt"], indent=2, sort_keys=True))'
+echo
+echo
+
+
+echo "05. Create R9 - published, retained; a receiver connecting afterwards gets it, retained"
+echo "======================================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R9", "type": "Room", "temperature": { "value": 9 } }'
+mqttDump 1
+receiverStart --mqttPort 11891 --mqttTopic 'v2/#'
+mqttDump 1
+echo
+echo
+
+
+echo "06. 400s: mqttCustom with no topic; with headers; payload and json; a url with a path; retain not a boolean"
+echo "==========================================================================================================="
+E='"subject": { "entities": [ { "idPattern": ".*" } ] }'
+postSub "{ $E, \"notification\": { \"mqttCustom\": { $M, \"payload\": \"x\" } } }"
+postSub "{ $E, \"notification\": { \"mqttCustom\": { $M, \"topic\": \"t\", \"headers\": { \"a\": \"b\" } } } }"
+postSub "{ $E, \"notification\": { \"mqttCustom\": { $M, \"topic\": \"t\", \"payload\": \"x\", \"json\": {} } } }"
+postSub "{ $E, \"notification\": { \"mqttCustom\": { \"url\": \"mqtt://localhost:11891/x\", \"topic\": \"t\" } } }"
+postSub "{ $E, \"notification\": { \"mqtt\": { $M, \"topic\": \"t\", \"retain\": 1 } } }"
+echo
+echo
+
+
+--TEARDOWN--
+receiverStop
+brokerStop
+pidStop "$V2_TEST_DIR/mosquitto.pid"
+
+--EXPECT--
