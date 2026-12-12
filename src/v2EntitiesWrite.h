@@ -35,4 +35,12 @@ extern bool v2PutEntityAttr(void);
 extern bool v2PutEntityAttrValue(void);
 extern bool v2DeleteEntityAttr(void);
 
+// -----------------------------------------------------------------------------
+//
+// v2PostOpUpdate - POST /v2/op/update
+//
+extern bool v2PostOpUpdate(void);
+
+
+
 #endif  // V2_ENTITIES_WRITE_H_

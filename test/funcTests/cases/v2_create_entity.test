@@ -148,6 +148,15 @@ echo
 echo
 
 
+echo "11. upsert keeps the metadata it does not name: R9 t with metadata m, upsert t 2 and u - 204; GET R9"
+echo "======================================================================================================"
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R9", "type": "Room", "t": { "value": 1, "metadata": { "m": { "value": "kept" } } } }'
+v2Post 'entities?options=upsert' '{ "id": "urn:ngsi-ld:Room:R9", "type": "Room", "t": { "value": 2 }, "u": { "value": 3 } }'
+v2Get 'entities/urn:ngsi-ld:Room:R9'
+echo
+echo
+
+
 --TEARDOWN--
 brokerStop
 
@@ -705,6 +714,34 @@ Content-Type: application/json
 {
   "description": "entity 'urn:ngsi-ld:Room:R9' not found",
   "error": "NotFound"
+}
+
+
+11. upsert keeps the metadata it does not name: R9 t with metadata m, upsert t 2 and u - 204; GET R9
+======================================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:R9?type=Room
+204
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:R9",
+  "t": {
+    "metadata": {
+      "m": {
+        "type": "Text",
+        "value": "kept"
+      }
+    },
+    "type": "Number",
+    "value": 2
+  },
+  "type": "Room",
+  "u": {
+    "metadata": {},
+    "type": "Number",
+    "value": 3
+  }
 }
 
 

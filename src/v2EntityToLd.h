@@ -44,6 +44,15 @@ extern bool v2UnitCodeToLd(CorNode* attrP, const char* v2Type, CorNode* valueP, 
 
 // -----------------------------------------------------------------------------
 //
+// v2NameValid - a name an NGSIv2 write may give (entity type, attribute, metadata): 1. a URI (a long name), whatever
+//               its characters; 2. else a short name - a letter, then letters, digits or '_'; 3. else invalid
+//
+extern bool v2NameValid(const char* name);
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2AttrsToLd - the attributes of an update (an object, its members the attributes - no id, no type) made NGSI-LD's,
 //               in place, as v2EntityToLd makes an entity's. false: the 400 is set
 //

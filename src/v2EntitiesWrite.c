@@ -93,67 +93,31 @@ static void locationSet(const char* entityId, const char* entityType)
 
 // -----------------------------------------------------------------------------
 //
-// v2PostEntities - POST /v2/entities
+// entityDeleteRun - NGSI-LD's Delete Entity of {id} (wildcard 0), the type selecting as in NGSI-LD. With a
+//                   Fiware-ServicePath (but "/#", every path), the entity must be in it, as a retrieve's must: else
+//                   404. That takes a retrieve first - only then.
 //
-// The NGSIv2 entity is made the NGSI-LD entity it is stored as (v2EntityToLd), expanded with the broker's default
-// user @context - what an NGSI-LD request with no Link header is expanded with - and created by NGSI-LD's Create
-// Entity. 201 and Location /v2/entities/{id}?type={type}; an entity that exists is a 422 (NGSI-LD's 409), unless
-// options=upsert: then its attributes are appended, by NGSI-LD's Append Entity Attributes, as NGSIv2's upsert does,
-// and the answer is 204.
-//
-bool v2PostEntities(void)
+static void entityDeleteRun(void)
 {
-  if ((v2FeaturesCheck() == false) || (v2TenantCreateSet() == false))
-    return true;
+  const char* servicePath = v2HeaderValue("Fiware-ServicePath");
 
-  CorNode* entityP = corRest.in.requestTree;
-
-  if (v2EntityToLd(entityP, v2OptionIs("keyValues"), corRest.kallocP) == false)
-    return true;
-
-  if (v2ScopeCreateSet(entityP) == false)
-    return true;
-
-  const char* entityId   = corTreeLookup(entityP, "id")->value.s;      // both there, strings: v2EntityToLd
-  const char* entityType = corTreeLookup(entityP, "type")->value.s;
-  bool        upsert     = v2OptionIs("upsert");
-
-  corNgsild.format   = LdFormatNormalized;                               // keyValues was NGSIv2's: the body is normalized now
-  corNgsild.contextP = corLdExpandTree(entityP, corNgsild.contextP, corRest.kallocP);
-
-  CorNode* appendP      = (upsert == true) ? corTreeClone(corRest.kallocP, entityP) : NULL;   // the create may alter its tree
-  int      headerCount  = corRest.out.headerCount;
-
-  postEntities();
-
-  if (corRest.out.httpStatusCode == 201)
+  if ((servicePath != NULL) && (servicePath[0] != 0) && (strcmp(servicePath, "/#") != 0))
   {
-    locationSet(entityId, entityType);
-    return true;
+    int headerCount = corRest.out.headerCount;
+
+    if (v2ScopeSet() == false)
+      return;
+
+    getEntity();
+    v2ScopeCheck();
+
+    if (corRest.out.problemType != NULL)
+      return;
+
+    outReset(headerCount);
   }
 
-  if ((corRest.out.problemType == NULL) || (strcmp(corRest.out.problemType, LD_ERROR_ALREADY_EXISTS) != 0))
-    return true;
-
-  if (upsert == false)
-  {
-    ldError(422, LD_ERROR_ALREADY_EXISTS, "Already Exists", "Already Exists");
-    return true;
-  }
-
-  //
-  // upsert, and the entity exists: its attributes appended - not its id, not its type (an NGSI-LD append adds a type)
-  //
-  corTreeChildRemove(appendP, corTreeLookup(appendP, "id"));
-  corTreeChildRemove(appendP, corTreeLookup(appendP, "type"));
-
-  outReset(headerCount);
-  corRest.in.requestTree = appendP;
-  corRest.in.wildcard[0] = (char*) entityId;
-
-  postEntityAttrs();
-
-  return true;
+  deleteEntity();
 }
 
 
@@ -162,33 +126,12 @@ bool v2PostEntities(void)
 //
 // v2DeleteEntity - DELETE /v2/entities/{id}
 //
-// NGSI-LD's Delete Entity, ?type selecting as in NGSI-LD. With a Fiware-ServicePath (but "/#", every path), the entity
-// must be in it, as a retrieve's must: else 404. That takes a retrieve first - only then.
-//
 bool v2DeleteEntity(void)
 {
   if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false))
     return true;
 
-  const char* servicePath = v2HeaderValue("Fiware-ServicePath");
-
-  if ((servicePath != NULL) && (servicePath[0] != 0) && (strcmp(servicePath, "/#") != 0))
-  {
-    int headerCount = corRest.out.headerCount;
-
-    if (v2ScopeSet() == false)
-      return true;
-
-    getEntity();
-    v2ScopeCheck();
-
-    if (corRest.out.problemType != NULL)
-      return true;
-
-    outReset(headerCount);
-  }
-
-  deleteEntity();
+  entityDeleteRun();
 
   return true;
 }
@@ -391,30 +334,37 @@ typedef enum V2AttrsMode
 
 // -----------------------------------------------------------------------------
 //
-// attrsUpdate - POST and PATCH /v2/entities/{entityId}/attrs
+// V2UpdateResult - what attrsUpdateRun did: the attributes it could not write (their names compacted), and whether
+//                  it wrote any
 //
-// The body's attributes made NGSI-LD's (v2AttrsToLd), and the entity retrieved, projected on them: which exist, and
-// the metadata of each, that an update keeps unless it names them (or options=overrideMetadata: the update's replace
-// them). Then the attributes to write written whole (attrsWrite). An attribute that may not be written is the error,
-// after the others are written: PartialUpdate - or, none written, Unprocessable.
-//
-static bool attrsUpdate(V2AttrsMode mode)
+typedef struct V2UpdateResult
 {
-  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false))
-    return true;
+  char** namesV;
+  int    nameN;
+  bool   written;
+} V2UpdateResult;
 
-  CorNode* attrsP = corRest.in.requestTree;
 
-  if (v2AttrsToLd(attrsP, v2OptionIs("keyValues"), corRest.kallocP) == false)
-    return true;
 
-  corNgsild.format   = LdFormatNormalized;                     // keyValues was NGSIv2's: the body is normalized now
-  corNgsild.contextP = corLdExpandTree(attrsP, corNgsild.contextP, corRest.kallocP);
+// -----------------------------------------------------------------------------
+//
+// attrsUpdateRun - the NGSI-LD attributes attrsP (names expanded) written to the entity {entityId} (wildcard 0)
+//
+// The entity retrieved, projected on them: which exist, and the metadata of each, that an update keeps unless it
+// names them (or options=overrideMetadata: the update's replace them). Then the attributes to write written whole
+// (attrsWrite). An attribute that may not be written (mode) is left out and named in resultP.
+// false: the entity is not there (404) or another error - raised.
+//
+static bool attrsUpdateRun(V2AttrsMode mode, CorNode* attrsP, V2UpdateResult* resultP)
+{
+  resultP->namesV  = NULL;
+  resultP->nameN   = 0;
+  resultP->written = false;
 
   CorNode* entityP = entityRetrieve(attrNamesOf(attrsP));
 
   if (entityP == NULL)
-    return true;
+    return false;
 
   bool   overrideMd = v2OptionIs("overrideMetadata");
   int    attrN      = 0;
@@ -446,16 +396,120 @@ static bool attrsUpdate(V2AttrsMode mode)
     attrP = nextP;
   }
 
+  resultP->namesV = errorV;
+  resultP->nameN  = errorN;
+
   if ((errorN > 0) && (errorN == attrN))  // nothing to write
+    return true;
+
+  attrsWrite(attrsP);
+  resultP->written = (corRest.out.problemType == NULL);
+
+  return (corRest.out.problemType == NULL);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// attrsUpdate - POST and PATCH /v2/entities/{entityId}/attrs
+//
+// The body's attributes made NGSI-LD's (v2AttrsToLd) and written (attrsUpdateRun). An attribute that may not be
+// written is the error, after the others are written: PartialUpdate - or, none written, Unprocessable.
+//
+static bool attrsUpdate(V2AttrsMode mode)
+{
+  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false))
+    return true;
+
+  CorNode* attrsP = corRest.in.requestTree;
+
+  if (v2AttrsToLd(attrsP, v2OptionIs("keyValues"), corRest.kallocP) == false)
+    return true;
+
+  corNgsild.format   = LdFormatNormalized;                     // keyValues was NGSIv2's: the body is normalized now
+  corNgsild.contextP = corLdExpandTree(attrsP, corNgsild.contextP, corRest.kallocP);
+
+  V2UpdateResult result;
+
+  if (attrsUpdateRun(mode, attrsP, &result) == false)
+    return true;
+
+  if (result.nameN > 0)
+    nameListError((mode == V2AttrsAppend) ? "one or more of the attributes in the request already exist" : "do not exist", result.namesV, result.nameN, result.written);
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2PostEntities - POST /v2/entities
+//
+// The NGSIv2 entity is made the NGSI-LD entity it is stored as (v2EntityToLd), expanded with the broker's default
+// user @context - what an NGSI-LD request with no Link header is expanded with - and created by NGSI-LD's Create
+// Entity. 201 and Location /v2/entities/{id}?type={type}; an entity that exists is a 422 (NGSI-LD's 409), unless
+// options=upsert: then its attributes are appended, by NGSI-LD's Append Entity Attributes, as NGSIv2's upsert does,
+// and the answer is 204.
+//
+bool v2PostEntities(void)
+{
+  if ((v2FeaturesCheck() == false) || (v2TenantCreateSet() == false))
+    return true;
+
+  CorNode* entityP = corRest.in.requestTree;
+
+  if (v2EntityToLd(entityP, v2OptionIs("keyValues"), corRest.kallocP) == false)
+    return true;
+
+  if (v2ScopeCreateSet(entityP) == false)
+    return true;
+
+  const char* entityId   = corTreeLookup(entityP, "id")->value.s;      // both there, strings: v2EntityToLd
+  const char* entityType = corTreeLookup(entityP, "type")->value.s;
+  bool        upsert     = v2OptionIs("upsert");
+
+  corNgsild.format   = LdFormatNormalized;                               // keyValues was NGSIv2's: the body is normalized now
+  corNgsild.contextP = corLdExpandTree(entityP, corNgsild.contextP, corRest.kallocP);
+
+  CorNode* appendP      = (upsert == true) ? corTreeClone(corRest.kallocP, entityP) : NULL;   // the create may alter its tree
+  int      headerCount  = corRest.out.headerCount;
+
+  postEntities();
+
+  if (corRest.out.httpStatusCode == 201)
   {
-    nameListError((mode == V2AttrsAppend) ? "one or more of the attributes in the request already exist" : "do not exist", errorV, errorN, false);
+    locationSet(entityId, entityType);
     return true;
   }
 
-  attrsWrite(attrsP);
+  if ((corRest.out.problemType == NULL) || (strcmp(corRest.out.problemType, LD_ERROR_ALREADY_EXISTS) != 0))
+    return true;
 
-  if ((errorN > 0) && (corRest.out.problemType == NULL))
-    nameListError((mode == V2AttrsAppend) ? "one or more of the attributes in the request already exist" : "do not exist", errorV, errorN, true);
+  if (upsert == false)
+  {
+    ldError(422, LD_ERROR_ALREADY_EXISTS, "Already Exists", "Already Exists");
+    return true;
+  }
+
+  //
+  // upsert, and the entity exists: its attributes updated or appended as POST /attrs does (their metadata kept) - not
+  // its id, type or scope (the entity must be in the Fiware-ServicePath: else 404)
+  //
+  V2UpdateResult result;
+
+  corTreeChildRemove(appendP, corTreeLookup(appendP, "id"));
+  corTreeChildRemove(appendP, corTreeLookup(appendP, "type"));
+  CorNode* scopeP = corTreeLookup(appendP, "scope");
+
+  if (scopeP != NULL)
+    corTreeChildRemove(appendP, scopeP);
+
+  outReset(headerCount);
+  corRest.in.wildcard[0] = (char*) entityId;
+
+  attrsUpdateRun(V2AttrsUpsert, appendP, &result);
 
   return true;
 }
@@ -486,29 +540,17 @@ bool v2PatchEntityAttrs(void)
 
 // -----------------------------------------------------------------------------
 //
-// v2PutEntityAttrs - PUT /v2/entities/{entityId}/attrs
+// attrsReplaceRun - the attributes of the entity {entityId} (wildcard 0) replaced by attrsP (NGSI-LD, names expanded):
+//                   NGSI-LD's Replace Entity, the entity's id, type and scope (its Fiware-ServicePath) those it has.
+//                   false: the entity is not there (404) - raised.
 //
-// The entity's attributes replaced by the body's: NGSI-LD's Replace Entity, the entity's id, type and scope (its
-// Fiware-ServicePath) those it has.
-//
-bool v2PutEntityAttrs(void)
+static bool attrsReplaceRun(CorNode* attrsP)
 {
-  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false))
-    return true;
-
-  CorNode* attrsP = corRest.in.requestTree;
-
-  if (v2AttrsToLd(attrsP, v2OptionIs("keyValues"), corRest.kallocP) == false)
-    return true;
-
-  corNgsild.format   = LdFormatNormalized;
-  corNgsild.contextP = corLdExpandTree(attrsP, corNgsild.contextP, corRest.kallocP);
-
   char*    noAttrsV[2] = { (char*) "@none", NULL };          // the id, type and scope only
   CorNode* entityP     = entityRetrieve(noAttrsV);
 
   if (entityP == NULL)
-    return true;
+    return false;
 
   CorNode* scopeP = corTreeLookup(entityP, "scope");
   CorNode* typeP  = corTreeLookup(entityP, "type");
@@ -532,6 +574,32 @@ bool v2PutEntityAttrs(void)
 
   corRest.in.requestTree = attrsP;
   replaceEntity();
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2PutEntityAttrs - PUT /v2/entities/{entityId}/attrs
+//
+// The entity's attributes replaced by the body's (attrsReplaceRun).
+//
+bool v2PutEntityAttrs(void)
+{
+  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false))
+    return true;
+
+  CorNode* attrsP = corRest.in.requestTree;
+
+  if (v2AttrsToLd(attrsP, v2OptionIs("keyValues"), corRest.kallocP) == false)
+    return true;
+
+  corNgsild.format   = LdFormatNormalized;
+  corNgsild.contextP = corLdExpandTree(attrsP, corNgsild.contextP, corRest.kallocP);
+
+  attrsReplaceRun(attrsP);
 
   return true;
 }
@@ -761,6 +829,520 @@ bool v2DeleteEntityAttr(void)
 
   if ((corRest.out.httpStatusCode == 404) && (corRest.out.problemTitle != NULL) && (strncmp(corRest.out.problemTitle, "Attribute", 9) == 0))
     ldError(404, LD_ERROR_RESOURCE_NOT_FOUND, "Not Found", "The entity does not have such an attribute");
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// V2Action - POST /v2/op/update's actionType
+//
+typedef enum V2Action
+{
+  V2ActionAppend,          // POST /v2/entities, or POST /attrs when the entity exists
+  V2ActionAppendStrict,    // POST /v2/entities, or POST /attrs?options=append when the entity exists
+  V2ActionUpdate,          // PATCH /attrs
+  V2ActionDelete,          // DELETE /v2/entities/{id} (no attributes), else DELETE /attrs/{name} for each
+  V2ActionReplace          // PUT /attrs
+} V2Action;
+
+
+
+// -----------------------------------------------------------------------------
+//
+// V2BatchItem - one entity of POST /v2/op/update: its id, its type as the request gives it (NULL: none), its body made
+//               NGSI-LD's - and, after it ran, what failed: the attributes it names (nameN), or the entity itself
+//               (notFound)
+//
+typedef struct V2BatchItem
+{
+  const char* id;
+  const char* type;
+  CorNode*    treeP;
+  char**      namesV;
+  int         nameN;
+  bool        notFound;
+} V2BatchItem;
+
+
+
+// -----------------------------------------------------------------------------
+//
+// typeSelect - the entity's type selects as the URL parameter type does (NULL: any type)
+//
+static void typeSelect(const char* type)
+{
+  corNgsild.type     = (char*) type;
+  corNgsild.typeExpr = NULL;
+  corNgsild.typeV    = NULL;
+
+  if (type == NULL)
+    return;
+
+  corNgsild.typeExpr = ldTypeExprParse(type, &corRest.kalloc);
+
+  if ((corNgsild.typeExpr != NULL) && (corNgsild.typeExpr->isSimple))
+  {
+    int n = corNgsild.typeExpr->groupCount;
+
+    corNgsild.typeV = (char**) corAlloc(corRest.kallocP, (n + 1) * sizeof(char*));
+
+    for (int ix = 0; ix < n; ix++)
+      corNgsild.typeV[ix] = corNgsild.typeExpr->groupV[ix].typeV[0];
+
+    corNgsild.typeV[n] = NULL;
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// attrsDeleteRun - the attributes named in namesP (NGSIv2 short names; their values do not matter) deleted from the
+//                  entity {entityId} (wildcard 0), each by NGSI-LD's Delete Attribute. One the entity has not is named
+//                  in resultP. false: the entity is not there (404) or another error - raised.
+//
+static bool attrsDeleteRun(CorNode* namesP, V2UpdateResult* resultP)
+{
+  int n = 0;
+
+  for (CorNode* nameP = namesP->value.head; nameP != NULL; nameP = nameP->next)
+    n++;
+
+  char** longV = (char**) corAlloc(corRest.kallocP, (n + 1) * sizeof(char*));
+  int    ix    = 0;
+
+  for (CorNode* nameP = namesP->value.head; nameP != NULL; nameP = nameP->next)
+    longV[ix++] = corLdExpand(corNgsild.contextP, nameP->name, corRest.kallocP, NULL, NULL);
+  longV[ix] = NULL;
+
+  resultP->namesV  = (char**) corAlloc(corRest.kallocP, (n + 1) * sizeof(char*));
+  resultP->nameN   = 0;
+  resultP->written = false;
+
+  CorNode* entityP = entityRetrieve(longV);
+
+  if (entityP == NULL)
+    return false;
+
+  int headerCount = corRest.out.headerCount;
+
+  ix = 0;
+  for (CorNode* nameP = namesP->value.head; nameP != NULL; nameP = nameP->next, ix++)
+  {
+    if (corTreeLookup(entityP, longV[ix]) == NULL)
+    {
+      resultP->namesV[resultP->nameN++] = nameP->name;
+      continue;
+    }
+
+    corRest.in.wildcard[1] = nameP->name;
+    deleteEntityAttr();
+
+    if (corRest.out.problemType != NULL)
+      return false;
+
+    outReset(headerCount);
+    resultP->written = true;
+  }
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// batchEntityToLd - entity ix of POST /v2/op/update checked and made NGSI-LD's (itemP), before anything is written:
+//                   for append and appendStrict the entity to create; else its attributes (id and type taken out) -
+//                   for delete only their names count. false: the 400 is set
+//
+static bool batchEntityToLd(CorNode* entityP, V2Action action, bool keyValues, V2BatchItem* itemP)
+{
+  if (entityP->type != CorObject)
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "the entity must be a JSON object");
+    return false;
+  }
+
+  CorNode* idP   = corTreeLookup(entityP, "id");
+  CorNode* typeP = corTreeLookup(entityP, "type");
+
+  if ((idP == NULL) || (idP->type != CorString) || (idP->value.s[0] == 0))
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "entity id: a non-empty string is mandatory");
+    return false;
+  }
+
+  if (ldUriValid(idP->value.s) == false)
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "entity id '%s' is not a URI", idP->value.s);
+    return false;
+  }
+
+  if ((typeP != NULL) && ((typeP->type != CorString) || (typeP->value.s[0] == 0)))
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "entity type must be a non-empty string");
+    return false;
+  }
+
+  if ((typeP != NULL) && (v2NameValid(typeP->value.s) == false))
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "entity type '%s': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI", typeP->value.s);
+    return false;
+  }
+
+  itemP->id       = idP->value.s;
+  itemP->type     = (typeP != NULL) ? typeP->value.s : NULL;
+  itemP->treeP    = entityP;
+  itemP->namesV   = NULL;
+  itemP->nameN    = 0;
+  itemP->notFound = false;
+
+  if ((action == V2ActionAppend) || (action == V2ActionAppendStrict))
+  {
+    if (v2EntityToLd(entityP, keyValues, corRest.kallocP) == false)
+      return false;
+
+    return v2ScopeCreateSet(entityP);
+  }
+
+  corTreeChildRemove(entityP, idP);
+  if (typeP != NULL)
+    corTreeChildRemove(entityP, typeP);
+
+  if (action != V2ActionDelete)
+    return v2AttrsToLd(entityP, keyValues, corRest.kallocP);
+
+  for (CorNode* nameP = entityP->value.head; nameP != NULL; nameP = nameP->next)
+  {
+    if (v2NameValid(nameP->name) == false)
+    {
+      ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "attribute name '%s': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI", nameP->name);
+      return false;
+    }
+  }
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// batchError - NGSIv2's error of POST /v2/op/update, naming every entity that failed:
+//
+//   "<what>: E1/T - [ A, B ], E2/T [entity itself]"
+//
+// as Orion words it: the type only if the request gave one; the first entity itself " - [entity itself]", a later
+// one " [entity itself]". Some of the request written: 422 PartialUpdate; none, and every entity missing: 404
+// NotFound; else 422 Unprocessable. Built here, not by ldError: the description has no length limit.
+//
+static void batchError(V2Action action, V2BatchItem* itemV, int itemN, bool written)
+{
+  const char* what        = (action == V2ActionAppendStrict) ? "one or more of the attributes in the request already exist: " : "do not exist: ";
+  int         len         = strlen(what) + 1;
+  bool        allNotFound = true;
+  bool        first       = true;
+
+  for (int ix = 0; ix < itemN; ix++)
+  {
+    V2BatchItem* iP = &itemV[ix];
+
+    if ((iP->notFound == false) && (iP->nameN == 0))
+      continue;
+
+    len += strlen(iP->id) + ((iP->type != NULL) ? strlen(iP->type) + 1 : 0) + sizeof(", - [entity itself]");
+    for (int nIx = 0; nIx < iP->nameN; nIx++)
+      len += strlen(iP->namesV[nIx]) + 2;
+
+    if (iP->notFound == false)
+      allNotFound = false;
+  }
+
+  char* description = corAlloc(corRest.kallocP, len);
+  int   dIx         = strlen(what);
+
+  memcpy(description, what, dIx);
+
+  for (int ix = 0; ix < itemN; ix++)
+  {
+    V2BatchItem* iP = &itemV[ix];
+
+    if ((iP->notFound == false) && (iP->nameN == 0))
+      continue;
+
+    if (first == false)
+    {
+      memcpy(&description[dIx], ", ", 2);
+      dIx += 2;
+    }
+
+    int n = strlen(iP->id);
+    memcpy(&description[dIx], iP->id, n);                      dIx += n;
+
+    if (iP->type != NULL)
+    {
+      description[dIx++] = '/';
+      n = strlen(iP->type);
+      memcpy(&description[dIx], iP->type, n);                  dIx += n;
+    }
+
+    if (iP->notFound == true)
+    {
+      if (first == true)
+      {
+        memcpy(&description[dIx], " - [entity itself]", sizeof(" - [entity itself]") - 1);
+        dIx += sizeof(" - [entity itself]") - 1;
+      }
+      else
+      {
+        memcpy(&description[dIx], " [entity itself]", sizeof(" [entity itself]") - 1);
+        dIx += sizeof(" [entity itself]") - 1;
+      }
+    }
+    else
+    {
+      memcpy(&description[dIx], " - [ ", 5);                   dIx += 5;
+
+      for (int nIx = 0; nIx < iP->nameN; nIx++)
+      {
+        if (nIx > 0)
+        {
+          memcpy(&description[dIx], ", ", 2);
+          dIx += 2;
+        }
+
+        n = strlen(iP->namesV[nIx]);
+        memcpy(&description[dIx], iP->namesV[nIx], n);         dIx += n;
+      }
+
+      memcpy(&description[dIx], " ]", 2);                      dIx += 2;
+    }
+
+    first = false;
+  }
+
+  description[dIx] = 0;
+
+  const char* error  = (written == true) ? "PartialUpdate" : (allNotFound == true) ? "NotFound" : "Unprocessable";
+  CorNode*    errorP = corTreeObject(corRest.kallocP, NULL);
+
+  corTreeChildAdd(errorP, corTreeString(corRest.kallocP, "error", error));
+  corTreeChildAdd(errorP, corTreeString(corRest.kallocP, "description", description));
+
+  corRest.out.httpStatusCode = ((written == false) && (allNotFound == true)) ? 404 : 422;
+  corRest.out.responseTree   = errorP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2PostOpUpdate - POST /v2/op/update
+//
+// { "actionType": "append" | "appendStrict" | "update" | "delete" | "replace", "entities": [ ... ] }
+//
+// Every entity is checked and made NGSI-LD's first: a 400 writes nothing. Then, in order, each runs as the single-
+// entity request its actionType stands for (V2Action), and an entity that fails does not stop the others. The
+// failures are named together at the end (batchError); else 204.
+//
+bool v2PostOpUpdate(void)
+{
+  if (v2FeaturesCheck() == false)
+    return true;
+
+  CorNode* bodyP = corRest.in.requestTree;
+
+  if ((bodyP == NULL) || (bodyP->type != CorObject) || (corTreeLookup(bodyP, "entities") == NULL))
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "Invalid JSON payload, mandatory field /entities/ not found");
+    return true;
+  }
+
+  if (corTreeLookup(bodyP, "actionType") == NULL)
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "Invalid JSON payload, mandatory field /actionType/ not found");
+    return true;
+  }
+
+  CorNode* entitiesP = NULL;
+  V2Action action    = V2ActionAppend;
+
+  for (CorNode* memberP = bodyP->value.head; memberP != NULL; memberP = memberP->next)
+  {
+    if (strcmp(memberP->name, "entities") == 0)
+    {
+      if (memberP->type != CorArray)
+      {
+        ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "/entities/ must be a JSON array");
+        return true;
+      }
+
+      entitiesP = memberP;
+    }
+    else if (strcmp(memberP->name, "actionType") == 0)
+    {
+      const char* s = (memberP->type == CorString) ? memberP->value.s : "";
+
+      if      (strcmp(s, "append")       == 0)  action = V2ActionAppend;
+      else if (strcmp(s, "appendStrict") == 0)  action = V2ActionAppendStrict;
+      else if (strcmp(s, "update")       == 0)  action = V2ActionUpdate;
+      else if (strcmp(s, "delete")       == 0)  action = V2ActionDelete;
+      else if (strcmp(s, "replace")      == 0)  action = V2ActionReplace;
+      else
+      {
+        ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "invalid update action type: right ones are: append, appendStrict, delete, replace, update");
+        return true;
+      }
+    }
+    else
+    {
+      ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "Unrecognized field in JSON payload: /%s/", memberP->name);
+      return true;
+    }
+  }
+
+  int itemN = 0;
+
+  for (CorNode* entityP = entitiesP->value.head; entityP != NULL; entityP = entityP->next)
+    itemN++;
+
+  if (itemN == 0)
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "empty entities vector");
+    return true;
+  }
+
+  //
+  // Every entity checked and made NGSI-LD's, then expanded - nothing written yet
+  //
+  bool         keyValues = v2OptionIs("keyValues");
+  V2BatchItem* itemV     = (V2BatchItem*) corAlloc(corRest.kallocP, itemN * sizeof(V2BatchItem));
+  int          ix        = 0;
+
+  for (CorNode* entityP = entitiesP->value.head; entityP != NULL; entityP = entityP->next, ix++)
+  {
+    if (batchEntityToLd(entityP, action, keyValues, &itemV[ix]) == false)
+      return true;
+  }
+
+  corNgsild.format = LdFormatNormalized;                       // keyValues was NGSIv2's: the bodies are normalized now
+
+  if (action != V2ActionDelete)
+  {
+    for (ix = 0; ix < itemN; ix++)
+      corNgsild.contextP = corLdExpandTree(itemV[ix].treeP, corNgsild.contextP, corRest.kallocP);
+  }
+
+  //
+  // The tenant: append and appendStrict create it; for the others one that does not exist has none of the entities
+  //
+  bool creates = (action == V2ActionAppend) || (action == V2ActionAppendStrict);
+
+  corRest.in.wildcard[0] = (char*) itemV[0].id;
+
+  if (creates == true)
+  {
+    if (v2TenantCreateSet() == false)
+      return true;
+  }
+  else if (v2TenantSet(true) == false)
+  {
+    if (corRest.out.httpStatusCode != 404)
+      return true;
+
+    outReset(corRest.out.headerCount);
+
+    for (ix = 0; ix < itemN; ix++)
+      itemV[ix].notFound = true;
+
+    batchError(action, itemV, itemN, false);
+    return true;
+  }
+
+  //
+  // Each entity in order
+  //
+  int  headerCount = corRest.out.headerCount;
+  bool written     = false;
+  bool failed      = false;
+
+  for (ix = 0; ix < itemN; ix++)
+  {
+    V2BatchItem*   iP     = &itemV[ix];
+    V2UpdateResult result = { NULL, 0, false };
+    bool           ok     = true;
+
+    corRest.in.wildcard[0] = (char*) iP->id;
+    typeSelect(iP->type);
+
+    if (creates == true)
+    {
+      CorNode* attrsP = corTreeClone(corRest.kallocP, iP->treeP);   // for an entity that exists: its attributes
+
+      corRest.in.requestTree = iP->treeP;
+      postEntities();
+
+      if (corRest.out.httpStatusCode == 201)
+        result.written = true;
+      else if ((corRest.out.problemType != NULL) && (strcmp(corRest.out.problemType, LD_ERROR_ALREADY_EXISTS) == 0))
+      {
+        CorNode* scopeP = corTreeLookup(attrsP, "scope");
+
+        corTreeChildRemove(attrsP, corTreeLookup(attrsP, "id"));
+        corTreeChildRemove(attrsP, corTreeLookup(attrsP, "type"));
+        if (scopeP != NULL)
+          corTreeChildRemove(attrsP, scopeP);
+
+        outReset(headerCount);
+        ok = attrsUpdateRun((action == V2ActionAppend) ? V2AttrsUpsert : V2AttrsAppend, attrsP, &result);
+      }
+      else
+        ok = false;
+    }
+    else if (action == V2ActionUpdate)
+      ok = attrsUpdateRun(V2AttrsUpdate, iP->treeP, &result);
+    else if (action == V2ActionReplace)
+      ok = result.written = attrsReplaceRun(iP->treeP);
+    else if (iP->treeP->value.head == NULL)                       // delete, no attributes: the entity
+    {
+      entityDeleteRun();
+      ok = result.written = (corRest.out.problemType == NULL);
+    }
+    else
+      ok = attrsDeleteRun(iP->treeP, &result);
+
+    if ((ok == false) && (corRest.out.problemType != NULL))
+    {
+      if (corRest.out.httpStatusCode != 404)                       // no NGSIv2 batch error for it: as it is
+        return true;
+
+      iP->notFound = true;
+      failed       = true;
+    }
+
+    if (result.nameN > 0)
+    {
+      iP->namesV = result.namesV;
+      iP->nameN  = result.nameN;
+      failed     = true;
+    }
+
+    if (result.written == true)
+      written = true;
+
+    outReset(headerCount);
+  }
+
+  typeSelect(NULL);
+
+  if (failed == true)
+    batchError(action, itemV, itemN, written);
+  else
+    corRest.out.httpStatusCode = 204;
 
   return true;
 }
