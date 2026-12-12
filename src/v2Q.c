@@ -690,6 +690,38 @@ static void unitCodeBoth(LdQNode* nodeP)
 
 // -----------------------------------------------------------------------------
 //
+// v2QToLd - NGSIv2's q and mq (either NULL) as one NGSI-LD q, "(q);(mq)" when both, its names short; NULL: the 400
+//
+char* v2QToLd(const char* q, const char* mq)
+{
+  int qLen  = (q  != NULL)? strlen(q)  : 0;
+  int mqLen = (mq != NULL)? strlen(mq) : 0;
+  Out out   = { corAlloc(corRest.kallocP, 4 * (qLen + mqLen) + 16), 0 };
+
+  if ((q != NULL) && (mq != NULL))
+    outChar(&out, '(');
+
+  if ((q != NULL) && (v2QTranslate(&out, q, false) == false))
+    return NULL;
+
+  if ((q != NULL) && (mq != NULL))
+    outMem(&out, ");(", 3);
+
+  if ((mq != NULL) && (v2QTranslate(&out, mq, true) == false))
+    return NULL;
+
+  if ((q != NULL) && (mq != NULL))
+    outChar(&out, ')');
+
+  out.buf[out.ix] = 0;
+
+  return out.buf;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2QSet - the query's q from NGSIv2's q and mq, or NGSI-LD's q as is
 //
 // NGSILD-Features: q - the param hook gave q to the broker (parsed, and expanded by the pre-service hook); mq is
@@ -719,28 +751,9 @@ bool v2QSet(void)
   if ((q == NULL) && (mq == NULL))
     return true;
 
-  int qLen  = (q  != NULL)? strlen(q)  : 0;
-  int mqLen = (mq != NULL)? strlen(mq) : 0;
-  Out out   = { corAlloc(corRest.kallocP, 4 * (qLen + mqLen) + 16), 0 };
-
-  if ((q != NULL) && (mq != NULL))
-    outChar(&out, '(');
-
-  if ((q != NULL) && (v2QTranslate(&out, q, false) == false))
+  if ((corNgsild.q = v2QToLd(q, mq)) == NULL)
     return false;
 
-  if ((q != NULL) && (mq != NULL))
-    outMem(&out, ");(", 3);
-
-  if ((mq != NULL) && (v2QTranslate(&out, mq, true) == false))
-    return false;
-
-  if ((q != NULL) && (mq != NULL))
-    outChar(&out, ')');
-
-  out.buf[out.ix] = 0;
-
-  corNgsild.q     = out.buf;
   corNgsild.qExpr = ldQParse(corNgsild.q, corRest.kallocP);
 
   v2QDefaultInstance(corNgsild.qExpr);

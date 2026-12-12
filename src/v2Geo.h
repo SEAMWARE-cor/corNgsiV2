@@ -43,4 +43,12 @@ extern CorNode* v2GeoValueToLd(const char* v2Type, CorNode* valueP, CorAlloc* al
 //
 extern CorNode* v2GeoValueFromLd(const char* v2Type, CorNode* valueP, CorAlloc* allocP);
 
+// -----------------------------------------------------------------------------
+//
+// v2GeoToLd - NGSIv2's geo-query (georel, geometry, coords) as NGSI-LD's, checked; false: the 400 is set
+//
+extern bool v2GeoToLd(const char* georel, const char* geometry, const char* coords, const char** ldGeorelP, const char** ldGeometryP, char** ldCoordinatesP);
+
+
+
 #endif  // V2_GEO_H_

@@ -71,7 +71,7 @@
 // "urn:ngsi-ld:Subscription:" (a subscription migrated from Orion is urn:ngsi-ld:Subscription:<its hex>, its receivers
 // keep getting the hex). An id with no such prefix, or nothing after it, is given whole.
 //
-static const char* v2SubIdOf(const char* subId)
+const char* v2SubIdOf(const char* subId)
 {
   if ((strncmp(subId, "urn:ngsi-ld:Subscription:", sizeof("urn:ngsi-ld:Subscription:") - 1) == 0) && (subId[sizeof("urn:ngsi-ld:Subscription:") - 1] != 0))
     return &subId[sizeof("urn:ngsi-ld:Subscription:") - 1];

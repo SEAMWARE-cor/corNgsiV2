@@ -301,6 +301,34 @@ static char* georelFromV2(const char* georel)
 
 // -----------------------------------------------------------------------------
 //
+// v2GeoToLd - NGSIv2's geo-query (georel, geometry, coords) as NGSI-LD's (georel, geometry, coordinates - a JSON text),
+//             checked as NGSI-LD's validator checks one: the shape (ranges, a polygon closed and not crossing itself),
+//             and coveredBy (NGSI-LD's within) only with an area. false: the 400 is set
+//
+bool v2GeoToLd(const char* georel, const char* geometry, const char* coords, const char** ldGeorelP, const char** ldGeometryP, char** ldCoordinatesP)
+{
+  if ((georel == NULL) || (geometry == NULL) || (coords == NULL))
+    return geoError("a geo-query needs georel, geometry and coords", (coords != NULL)? coords : (georel != NULL)? georel : geometry);
+
+  char* ldGeorel = georelFromV2(georel);
+
+  if ((ldGeorel == NULL) || (coordinatesFromV2(geometry, coords, ldGeometryP, ldCoordinatesP) == false))
+    return false;
+
+  if (ldCheckGeoQuery(*ldGeometryP, *ldCoordinatesP, "coords") == false)
+    return false;
+
+  if ((strncmp(ldGeorel, "within", 6) == 0) && (strcmp(*ldGeometryP, "Polygon") != 0))
+    return geoError("georel coveredBy needs an area: geometry polygon or box", geometry);
+
+  *ldGeorelP = ldGeorel;
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2GeoSet - the query's geo-query: NGSIv2's (coords) translated, or NGSI-LD's (coordinates) as is
 //
 // NGSIv2's without geoproperty is on any GeoProperty (geoproperty=*, coraine's doc/geo-queries.md); NGSI-LD's on
@@ -325,23 +353,12 @@ bool v2GeoSet(void)
       return false;
     }
 
-    if ((georel == NULL) || (geometry == NULL))
-      return geoError("a geo-query needs georel, geometry and coords", corNgsild.coords);
-
+    const char* ldGeorel;
     const char* ldGeometry;
     char*       ldCoordinates;
-    char*       ldGeorel = georelFromV2(georel);
 
-    if ((ldGeorel == NULL) || (coordinatesFromV2(geometry, corNgsild.coords, &ldGeometry, &ldCoordinates) == false))
+    if (v2GeoToLd(georel, geometry, corNgsild.coords, &ldGeorel, &ldGeometry, &ldCoordinates) == false)
       return false;
-
-    // The checks NGSI-LD's geo-query gets in the broker's validator, on the translation: the shape (ranges, a polygon
-    // closed and not crossing itself), and coveredBy (NGSI-LD's within) only with an area
-    if (ldCheckGeoQuery(ldGeometry, ldCoordinates, "coords") == false)
-      return false;
-
-    if ((strncmp(ldGeorel, "within", 6) == 0) && (strcmp(ldGeometry, "Polygon") != 0))
-      return geoError("georel coveredBy needs an area: geometry polygon or box", geometry);
 
     ldParamHook("georel",      ldGeorel);
     ldParamHook("geometry",    ldGeometry);

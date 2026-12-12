@@ -31,4 +31,12 @@ extern int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* ten
 //
 extern const char* v2NotifyCustomCheck(CorNode* httpCustomP);
 
+// -----------------------------------------------------------------------------
+//
+// v2SubIdOf - an NGSI-LD subscription id as NGSIv2's: without its "urn:ngsi-ld:Subscription:" (else whole)
+//
+extern const char* v2SubIdOf(const char* subId);
+
+
+
 #endif  // V2_NOTIFY_H_

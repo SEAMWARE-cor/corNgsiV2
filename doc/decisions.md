@@ -53,7 +53,7 @@ Orion in [differences-from-orion.md](differences-from-orion.md). A decision mark
 |---|---|---|
 | 2026-12-09 | No NGSIv2 registrations: NGSI-LD registrations serve the NGSIv2 routes, and the NGSIv2 queries are distributed. | NGSI-LD registrations do more (any `idPattern`, updatable, parallel sources). |
 
-## Subscriptions (planned on `/v2/subscriptions`; the NGSI-LD side is built)
+## Subscriptions
 
 | Date | Decision | Why |
 |---|---|---|
@@ -64,6 +64,8 @@ Orion in [differences-from-orion.md](differences-from-orion.md). A decision mark
 | 2026-12-10 | `onlyChangedAttrs` is `x-ngsiv2-onlyChangedAttrs`, honoured by every format; `covered` is `x-ngsiv2-covered`, NGSIv2 formats only; `maxFailsLimit` is `x-ngsiv2-maxFailsLimit`, reaching it a state of its own (`stopped`) that only re-activating clears. | Each NGSIv2 item kept, none changing NGSI-LD's own behaviour. |
 | 2026-12-11 | A subscription notifying in an NGSIv2 format has a bare id (no `urn:ngsi-ld:Subscription:`); MQTT publishes the bare NGSIv2 body. | NGSIv2 receivers expect Orion's form; the format decides. |
 | 2026-12-11 | `exceptAttrs` is NGSI-LD's `omit`; `oneshot` an NGSI-LD member (inactive after one notification, re-armed by an update); the notification metadata list is `x-ngsiv2-metadata` (`dateCreated`, `dateModified`, `previousValue`, `actionType` from what the broker knows). | Reuse NGSI-LD where it has the concept. |
+| 2026-12-12 | `/v2/subscriptions` converts with the migration's rules (`orionExport.py`): `typePattern` `.*` and no type are `type` `"*"`; the service path `/` is `!scope` in `q`, a deeper path `scopeQ`; a `httpCustom` url with macros goes in the template; MQTT credentials go in the endpoint URI. `throttling` 0 is none (NGSI-LD's must be over 0). | The migrated subscription and the one created on `/v2/subscriptions` are the same. |
+| 2026-12-12 | A subscription in an NGSI-LD format is not shown on `/v2/subscriptions` (404, left out of the list). `PATCH` replaces the members it gives, a removed one by `urn:ngsi-ld:null`. A GET shows an MQTT password as `*****`. | An NGSI-LD format has no NGSIv2 rendering; Orion's PATCH semantics; Orion shows the password so too. |
 | 2026-12-11 | Splitting a notification's entities by source has its own command-line option for subscriptions (default: not split); queries keep theirs. | A query's split and a subscription's are different choices. |
 
 ## The migration
