@@ -1,0 +1,560 @@
+#
+# FILE            v2_subscriptions.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# The /v2/subscriptions routes. An NGSIv2 subscription is an NGSI-LD Subscription notifying in an NGSIv2 format: POST
+# converts the body (subject, condition, notification http / httpCustom / mqtt, attrs, exceptAttrs, attrsFormat,
+# metadata, onlyChangedAttrs, maxFailsLimit, expires, status, throttling, the service path) and GET converts it back.
+# The list shows the subscriptions in an NGSIv2 format only; one in an NGSI-LD format is a 404 here. PATCH replaces the
+# members it gives (subject: what the new condition has not is removed). The broker gives the id: <8 hex>:<4 digits>,
+# shown as <subId> (the pattern is the check).
+#
+--NAME--
+ngsiv2 - /v2/subscriptions: POST, GET, PATCH, DELETE
+
+--TAGS--
+ngsiv2 subscription
+
+--INIT--
+brokerStart --bridges mqtt
+receiverStart
+
+--RUN--
+# masked - the broker's subscription ids as <subId>, the times of its notifications (lastNotification, lastSuccess) as <time>
+masked() {
+  sed -E 's/[0-9a-f]{8}:[0-9]{4}/<subId>/g; /"last(Notification|Success|Failure)"/s/20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z/<time>/'
+}
+
+# member <name> - the member of the JSON body (after the status and headers) v2Get prints
+member() {
+  python3 -c 'import sys, json; t = sys.stdin.read(); print(json.dumps(json.loads(t[t.index("{"):])[sys.argv[1]], indent=2, sort_keys=True))' "$1"
+}
+
+# postSub <body> [header...] - POST /v2/subscriptions: the status, the Location, the body if any; the id in SUB_ID
+postSub() {
+  local body="$1"; shift
+  local hdrs=()
+  for h in "$@"; do hdrs+=(-H "$h"); done
+  curl -s -D "$V2_TEST_DIR/post.h" -o "$V2_TEST_DIR/post.b" -X POST "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' "${hdrs[@]}" -d "$body"
+  head -1 "$V2_TEST_DIR/post.h" | awk '{print $2}'
+  grep -i '^Location:' "$V2_TEST_DIR/post.h" | tr -d '\r' | masked
+  [ -s "$V2_TEST_DIR/post.b" ] && python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' "$V2_TEST_DIR/post.b"
+  SUB_ID=$(grep -i '^Location:' "$V2_TEST_DIR/post.h" | tr -d '\r' | sed 's|.*/||')
+}
+
+# ldSub <v2 id> - the NGSI-LD Subscription it is stored as, but its jsonldContext (the broker's address)
+ldSub() {
+  curl -s "localhost:$V2_PORT/ngsi-ld/v1/subscriptions/urn:ngsi-ld:Subscription:$1" | python3 -c 'import json,sys; d=json.load(sys.stdin); d.pop("jsonldContext", None); print(json.dumps(d, indent=2, sort_keys=True))' | masked
+}
+
+echo "01. POST S1: Rooms, condition attrs + q + geo-query, http, keyValues, attrs, onlyChangedAttrs, metadata, maxFailsLimit, expires, throttling - 201; GET S1"
+echo "======================================================================================================================================================="
+postSub '{ "description": "rooms", "subject": { "entities": [ { "idPattern": ".*", "type": "Room" } ], "condition": { "attrs": [ "temperature" ], "expression": { "q": "temperature>20", "georel": "near;maxDistance:1000", "geometry": "point", "coords": "40.4,-3.7" } } }, "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/notify", "timeout": 2000 }, "attrs": [ "temperature" ], "attrsFormat": "keyValues", "onlyChangedAttrs": true, "metadata": [ "previousValue" ], "maxFailsLimit": 3 }, "expires": "2040-01-01T00:00:00Z", "throttling": 5 }'
+S1=$SUB_ID
+v2Get "subscriptions/$S1" | masked
+echo
+echo
+
+
+echo "02. The NGSI-LD Subscription S1 is"
+echo "=================================="
+ldSub "$S1"
+echo
+echo
+
+
+echo "03. Create Room R1 (temperature 25, at the point) - S1 notifies: keyValues, its id NGSIv2's"
+echo "=========================================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "value": 25 }, "location": { "type": "geo:point", "value": "40.4, -3.7" } }'
+receiverWait 1
+receiverDump | masked
+echo
+echo
+
+
+echo "04. POST S2: httpCustom (url with a macro), alterationTypes create + change, notifyOnMetadataChange false, exceptAttrs, values, oneshot - 201; GET S2"
+echo "================================================================================================================================================="
+postSub '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:Room:R2", "typePattern": "^Ro" } ], "condition": { "alterationTypes": [ "entityCreate", "entityChange" ], "notifyOnMetadataChange": false } }, "notification": { "httpCustom": { "url": "http://localhost:'$V2_RCV_PORT'/room/${id}", "method": "PUT", "headers": { "X-T": "${temperature}" } }, "exceptAttrs": [ "humidity" ], "attrsFormat": "values" }, "status": "oneshot" }'
+S2=$SUB_ID
+v2Get "subscriptions/$S2" | masked
+ldSub "$S2"
+echo
+echo
+
+
+echo "05. POST S3: mqtt (user and password, qos 1) - 201; GET S3: the password *****"
+echo "==============================================================================="
+postSub '{ "subject": { "entities": [ { "idPattern": ".*" } ] }, "notification": { "mqtt": { "url": "mqtt://localhost:1883", "topic": "rooms/all", "qos": 1, "user": "u1", "passwd": "secret" } } }'
+S3=$SUB_ID
+v2Get "subscriptions/$S3" | masked
+echo
+echo
+
+
+echo "06. Fiware-ServicePath: S4 on / (q and !scope), S5 on /Madrid (scopeQ) - GET shows the user's q; the NGSI-LD q and scopeQ"
+echo "=========================================================================================================================="
+postSub '{ "subject": { "entities": [ { "idPattern": ".*", "type": "Room" } ], "condition": { "expression": { "q": "temperature>20" } } }, "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/notify" } } }' 'Fiware-ServicePath: /'
+S4=$SUB_ID
+postSub '{ "subject": { "entities": [ { "idPattern": ".*", "type": "Room" } ] }, "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/notify" } } }' 'Fiware-ServicePath: /Madrid'
+S5=$SUB_ID
+v2Get "subscriptions/$S4" | masked | grep -A3 '"expression"'
+ldSub "$S4" | grep -E '"q"|scopeQ'
+ldSub "$S5" | grep -E '"q"|scopeQ'
+echo
+echo
+
+
+echo "07. An NGSI-LD subscription L1 (NGSI-LD format): not in the list, 404 here; the list: count 5, limit 2 offset 1"
+echo "==============================================================================================================="
+ldPost subscriptions '{ "id": "urn:ngsi-ld:Subscription:L1", "type": "Subscription", "entities": [ { "type": "Room" } ], "notification": { "endpoint": { "uri": "http://localhost:'$V2_RCV_PORT'/ld" } } }'
+v2Get subscriptions/L1
+v2Get 'subscriptions?options=count&limit=2&offset=1' | masked | grep -E '^[0-9]|Fiware-Total-Count|"description"|"id"'
+echo
+echo
+
+
+echo "08. PATCH S1: notification (normalized, attrs gone, no maxFailsLimit) and status inactive - 204; GET S1"
+echo "========================================================================================================"
+v2Send PATCH "subscriptions/$S1" '{ "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/notify" }, "attrsFormat": "normalized" }, "status": "inactive" }' | masked
+v2Get "subscriptions/$S1" | masked
+echo
+echo
+
+
+echo "09. PATCH S2: subject (one entity, no condition: the default alterationTypes) - 204; GET S2 subject"
+echo "==================================================================================================="
+v2Send PATCH "subscriptions/$S2" '{ "subject": { "entities": [ { "idPattern": ".*", "type": "Room" } ] } }' | masked
+v2Get "subscriptions/$S2" | member subject
+ldSub "$S2" | grep --no-group-separator -A3 -E '"notificationTrigger"|x-ngsiv2-notifyOn'
+echo
+echo
+
+
+echo "10. 400s: no subject; no notification; an unknown member; two endpoints; mqttCustom; retain; attrsFormat legacy; an unknown alteration type; mq with NGSILD-Features: q"
+echo "========================================================================================================================================================================"
+N='"notification": { "http": { "url": "http://localhost:9/n" } }'
+E='"subject": { "entities": [ { "idPattern": ".*" } ] }'
+postSub "{ $N }"
+postSub "{ $E }"
+postSub "{ $E, $N, \"other\": 1 }"
+postSub "{ $E, \"notification\": { \"http\": { \"url\": \"http://localhost:9/n\" }, \"mqtt\": { \"url\": \"mqtt://localhost:1883\", \"topic\": \"t\" } } }"
+postSub "{ $E, \"notification\": { \"mqttCustom\": { \"url\": \"mqtt://localhost:1883\", \"topic\": \"t\" } } }"
+postSub "{ $E, \"notification\": { \"mqtt\": { \"url\": \"mqtt://localhost:1883\", \"topic\": \"t\", \"retain\": true } } }"
+postSub "{ $E, \"notification\": { \"http\": { \"url\": \"http://localhost:9/n\" }, \"attrsFormat\": \"legacy\" } }"
+postSub "{ \"subject\": { \"entities\": [ { \"idPattern\": \".*\" } ], \"condition\": { \"alterationTypes\": [ \"entityRename\" ] } }, $N }"
+postSub "{ \"subject\": { \"entities\": [ { \"idPattern\": \".*\" } ], \"condition\": { \"expression\": { \"mq\": \"temperature.accuracy<1\" } } }, $N }" 'NGSILD-Features: q'
+echo
+echo
+
+
+echo "11. DELETE S1 - 204; GET S1, DELETE S1 again - 404"
+echo "=================================================="
+v2Delete "subscriptions/$S1" | masked
+v2Get "subscriptions/$S1"
+v2Delete "subscriptions/$S1"
+echo
+echo
+
+
+--TEARDOWN--
+receiverStop
+brokerStop
+
+--EXPECT--
+01. POST S1: Rooms, condition attrs + q + geo-query, http, keyValues, attrs, onlyChangedAttrs, metadata, maxFailsLimit, expires, throttling - 201; GET S1
+=======================================================================================================================================================
+201
+Location: /v2/subscriptions/<subId>
+200
+Content-Type: application/json
+{
+  "description": "rooms",
+  "expires": "2040-01-01T00:00:00Z",
+  "id": "<subId>",
+  "notification": {
+    "attrs": [
+      "temperature"
+    ],
+    "attrsFormat": "keyValues",
+    "covered": false,
+    "http": {
+      "timeout": 2000,
+      "url": "http://localhost:19128/notify"
+    },
+    "maxFailsLimit": 3,
+    "metadata": [
+      "previousValue"
+    ],
+    "onlyChangedAttrs": true
+  },
+  "status": "active",
+  "subject": {
+    "condition": {
+      "attrs": [
+        "temperature"
+      ],
+      "expression": {
+        "coords": "40.4,-3.7",
+        "geometry": "point",
+        "georel": "near;maxDistance:1000",
+        "q": "temperature>20"
+      }
+    },
+    "entities": [
+      {
+        "idPattern": ".*",
+        "type": "Room"
+      }
+    ]
+  },
+  "throttling": 5
+}
+
+
+02. The NGSI-LD Subscription S1 is
+==================================
+{
+  "description": "rooms",
+  "entities": [
+    {
+      "idPattern": ".*",
+      "type": "Room"
+    }
+  ],
+  "expiresAt": "2040-01-01T00:00:00Z",
+  "geoQ": {
+    "coordinates": [
+      -3.7,
+      40.4
+    ],
+    "geometry": "Point",
+    "geoproperty": "*",
+    "georel": "near;maxDistance==1000"
+  },
+  "id": "urn:ngsi-ld:Subscription:<subId>",
+  "notification": {
+    "attributes": [
+      "temperature"
+    ],
+    "endpoint": {
+      "timeout": 2000,
+      "uri": "http://localhost:19128/notify"
+    },
+    "format": "x-ngsiv2-keyValues",
+    "x-ngsiv2-metadata": [
+      "previousValue"
+    ],
+    "x-ngsiv2-onlyChangedAttrs": true
+  },
+  "notificationTrigger": [
+    "entityCreated",
+    "entityUpdated"
+  ],
+  "q": "temperature>20",
+  "status": "active",
+  "throttling": 5,
+  "type": "Subscription",
+  "watchedAttributes": [
+    "temperature"
+  ],
+  "x-ngsiv2-maxFailsLimit": 3,
+  "x-ngsiv2-notifyOn": "change"
+}
+
+
+03. Create Room R1 (temperature 25, at the point) - S1 notifies: keyValues, its id NGSIv2's
+==========================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:R1?type=Room
+POST /notify
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: keyValues
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:R1",
+      "temperature": 25,
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+04. POST S2: httpCustom (url with a macro), alterationTypes create + change, notifyOnMetadataChange false, exceptAttrs, values, oneshot - 201; GET S2
+=================================================================================================================================================
+201
+Location: /v2/subscriptions/<subId>
+200
+Content-Type: application/json
+{
+  "id": "<subId>",
+  "notification": {
+    "attrsFormat": "values",
+    "covered": false,
+    "exceptAttrs": [
+      "humidity"
+    ],
+    "httpCustom": {
+      "headers": {
+        "X-T": "${temperature}"
+      },
+      "method": "PUT",
+      "url": "http://localhost:19128/room/${id}"
+    },
+    "onlyChangedAttrs": false
+  },
+  "status": "oneshot",
+  "subject": {
+    "condition": {
+      "alterationTypes": [
+        "entityCreate",
+        "entityChange"
+      ],
+      "attrs": [],
+      "notifyOnMetadataChange": false
+    },
+    "entities": [
+      {
+        "id": "urn:ngsi-ld:Room:R2",
+        "typePattern": "^Ro"
+      }
+    ]
+  }
+}
+{
+  "entities": [
+    {
+      "id": "urn:ngsi-ld:Room:R2",
+      "x-ngsiv2-typePattern": "^Ro"
+    }
+  ],
+  "id": "urn:ngsi-ld:Subscription:<subId>",
+  "notification": {
+    "endpoint": {
+      "uri": "http://localhost:19128/",
+      "x-ngsiv2-httpCustom": {
+        "headers": {
+          "X-T": "${temperature}"
+        },
+        "method": "PUT",
+        "url": "http://localhost:19128/room/${id}"
+      }
+    },
+    "format": "x-ngsiv2-values",
+    "omit": [
+      "humidity"
+    ]
+  },
+  "notificationTrigger": [
+    "entityCreated",
+    "entityUpdated"
+  ],
+  "oneshot": true,
+  "status": "active",
+  "type": "Subscription",
+  "x-ngsiv2-notifyOn": "valueChange"
+}
+
+
+05. POST S3: mqtt (user and password, qos 1) - 201; GET S3: the password *****
+===============================================================================
+201
+Location: /v2/subscriptions/<subId>
+200
+Content-Type: application/json
+{
+  "id": "<subId>",
+  "notification": {
+    "attrs": [],
+    "attrsFormat": "normalized",
+    "covered": false,
+    "mqtt": {
+      "passwd": "*****",
+      "qos": 1,
+      "topic": "rooms/all",
+      "url": "mqtt://localhost:1883",
+      "user": "u1"
+    },
+    "onlyChangedAttrs": false
+  },
+  "status": "active",
+  "subject": {
+    "condition": {
+      "attrs": []
+    },
+    "entities": [
+      {
+        "idPattern": ".*"
+      }
+    ]
+  }
+}
+
+
+06. Fiware-ServicePath: S4 on / (q and !scope), S5 on /Madrid (scopeQ) - GET shows the user's q; the NGSI-LD q and scopeQ
+==========================================================================================================================
+201
+Location: /v2/subscriptions/<subId>
+201
+Location: /v2/subscriptions/<subId>
+      "expression": {
+        "q": "temperature>20"
+      }
+    },
+  "q": "temperature>20;!scope",
+  "scopeQ": "/Madrid",
+
+
+07. An NGSI-LD subscription L1 (NGSI-LD format): not in the list, 404 here; the list: count 5, limit 2 offset 1
+===============================================================================================================
+201
+404
+Content-Type: application/json
+{
+  "description": "The requested subscription has not been found. Check id",
+  "error": "NotFound"
+}
+200
+Fiware-Total-Count: 5
+    "id": "<subId>",
+          "id": "urn:ngsi-ld:Room:R2",
+    "id": "<subId>",
+
+
+08. PATCH S1: notification (normalized, attrs gone, no maxFailsLimit) and status inactive - 204; GET S1
+========================================================================================================
+204
+200
+Content-Type: application/json
+{
+  "description": "rooms",
+  "expires": "2040-01-01T00:00:00Z",
+  "id": "<subId>",
+  "notification": {
+    "attrs": [],
+    "attrsFormat": "normalized",
+    "covered": false,
+    "http": {
+      "url": "http://localhost:19128/notify"
+    },
+    "lastNotification": "<time>",
+    "lastSuccess": "<time>",
+    "onlyChangedAttrs": false,
+    "timesSent": 1
+  },
+  "status": "inactive",
+  "subject": {
+    "condition": {
+      "attrs": [
+        "temperature"
+      ],
+      "expression": {
+        "coords": "40.4,-3.7",
+        "geometry": "point",
+        "georel": "near;maxDistance:1000",
+        "q": "temperature>20"
+      }
+    },
+    "entities": [
+      {
+        "idPattern": ".*",
+        "type": "Room"
+      }
+    ]
+  },
+  "throttling": 5
+}
+
+
+09. PATCH S2: subject (one entity, no condition: the default alterationTypes) - 204; GET S2 subject
+===================================================================================================
+204
+{
+  "condition": {
+    "attrs": []
+  },
+  "entities": [
+    {
+      "idPattern": ".*",
+      "type": "Room"
+    }
+  ]
+}
+  "notificationTrigger": [
+    "entityCreated",
+    "entityUpdated"
+  ],
+  "x-ngsiv2-notifyOn": "change"
+}
+
+
+10. 400s: no subject; no notification; an unknown member; two endpoints; mqttCustom; retain; attrsFormat legacy; an unknown alteration type; mq with NGSILD-Features: q
+========================================================================================================================================================================
+400
+{
+  "description": "subject is mandatory",
+  "error": "BadRequest"
+}
+400
+{
+  "description": "notification is mandatory",
+  "error": "BadRequest"
+}
+400
+{
+  "description": "Unrecognized field in JSON payload: /other/",
+  "error": "BadRequest"
+}
+400
+{
+  "description": "notification needs one of http, httpCustom, mqtt",
+  "error": "BadRequest"
+}
+400
+{
+  "description": "notification.mqttCustom: not served",
+  "error": "BadRequest"
+}
+400
+{
+  "description": "notification.mqtt.retain true: not served (the MQTT notifier publishes without retain)",
+  "error": "BadRequest"
+}
+400
+{
+  "description": "notification.attrsFormat 'legacy': normalized, keyValues, values, simplifiedNormalized or simplifiedKeyValues",
+  "error": "BadRequest"
+}
+400
+{
+  "description": "subject.condition.alterationTypes: unknown alteration type 'entityRename' - entityCreate, entityUpdate, entityChange or entityDelete",
+  "error": "BadRequest"
+}
+400
+{
+  "description": "mq is NGSIv2's - with NGSILD-Features: q, NGSI-LD's q selects on sub-attributes (attr.metadata)",
+  "error": "BadRequest"
+}
+
+
+11. DELETE S1 - 204; GET S1, DELETE S1 again - 404
+==================================================
+204
+404
+Content-Type: application/json
+{
+  "description": "The requested subscription has not been found. Check id",
+  "error": "NotFound"
+}
+404
+Content-Type: application/json
+{
+  "description": "The requested subscription has not been found. Check id",
+  "error": "NotFound"
+}
+
+

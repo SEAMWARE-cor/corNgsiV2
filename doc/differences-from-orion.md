@@ -149,6 +149,10 @@ Each restriction is what lets one entity be the same entity through both APIs.
 | An item of `entities` with no `type` in `POST /v2/op/query` | any type, forwarded | any type, answered from the broker's own entities | an NGSI-LD EntitySelector of any type (`"*"`) implies local scope (TS 104 175 § 5.2.6.6.3) |
 | A `geo:point`, `geo:line`, `geo:polygon`, `geo:box` value read back | the strings as written | the points as the broker writes numbers (`40.4168000` reads `40.4168`); a box its south-west and north-east corners; a polygon closed | stored as GeoJSON, a GeoProperty, so NGSI-LD geo-queries and clients see a geometry |
 | `Fiware-ServicePath` of a creation | one path | one path; the root `/` is no Scope | the service path is the entity's NGSI-LD Scope |
+| A subscription id | 24 hex digits | `<8 hex>:<4 digits>`, given by the broker; a migrated subscription keeps its own | the NGSI-LD Subscription's id is `urn:ngsi-ld:Subscription:<it>` |
+| A subscription in `GET /v2/subscriptions` | every subscription | every subscription that notifies in an NGSIv2 format; one in an NGSI-LD format is a 404 on `/v2/subscriptions/{id}` | the format decides what a subscription's notifications are; an NGSI-LD one has no NGSIv2 form |
+| A subscription's `geo:box` read back | the box | its polygon | stored as NGSI-LD's geoQ, a GeoJSON geometry |
+| `notification.attrsFormat` `legacy` | NGSIv1's notification | a 400 | NGSIv1 is not served |
 | A body whose `Content-Type` the route does not take (`text/plain` anywhere but `/attrs/{attrName}/value`) | 415 with an error body | 415, no body | the broker answers it before the route, as NGSI-LD has it (TS 104 176: just a 415 HTTP status code) |
 
 ## Names
@@ -217,9 +221,8 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 ## Not served yet
 
 `options=forcedUpdate` on the write routes (a 400: an update that changes nothing notifies
-the subscriptions that ask for every update, not those that ask for changes only); the `/v2/subscriptions` routes (an NGSI-LD Subscription notifies
-in NGSIv2's formats, custom notifications included - README, "Notifications in NGSIv2's formats"); JEXL expressions
-in custom notifications; `mqttCustom`; registrations; the builtin metadata of notifications (`previousValue`,
+the subscriptions that ask for every update, not those that ask for changes only); JEXL expressions
+in custom notifications; `mqttCustom` and `mqtt.retain` true (a 400); registrations; the builtin metadata of notifications (`previousValue`,
 `actionType`).
 
 `GET /v2/types` and `GET /v2/types/{entityType}` answer 501 `NotImplemented`:

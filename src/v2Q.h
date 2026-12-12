@@ -55,4 +55,12 @@ extern bool v2QSet(void);
 //
 extern void v2QDefaultInstance(LdQNode* nodeP);
 
+// -----------------------------------------------------------------------------
+//
+// v2QToLd - NGSIv2's q and mq (either NULL) as one NGSI-LD q, its names short; NULL: the 400 is set
+//
+extern char* v2QToLd(const char* q, const char* mq);
+
+
+
 #endif  // V2_Q_H_
