@@ -56,7 +56,7 @@ postSub() {
 M='"url": "mqtt://localhost:11891"'
 
 echo "01. S1: mqttCustom, topic v2/rooms/\${id}, payload T=\${temperature}, qos 1 - 201; GET S1's notification; the NGSI-LD endpoint"
-echo "================================================================================================================================"
+echo "============================================================================================================================"
 postSub '{ "subject": { "entities": [ { "idPattern": ".*", "type": "Room" } ] }, "notification": { "mqttCustom": { '"$M"', "topic": "v2/rooms/${id}", "qos": 1, "payload": "T=${temperature}" } } }'
 S1=$SUB_ID
 v2Get "subscriptions/$S1" | python3 -c 'import sys, json; t = sys.stdin.read(); print(json.dumps(json.loads(t[t.index("{"):])["notification"]["mqttCustom"], indent=2, sort_keys=True))'
@@ -66,7 +66,7 @@ echo
 
 
 echo "02. Create Room R1 (temperature 20) - published to v2/rooms/urn:ngsi-ld:Room:R1: T=20"
-echo "======================================================================================="
+echo "====================================================================================="
 v2Post entities '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "value": 20 } }'
 mqttDump 1
 echo
@@ -83,7 +83,7 @@ echo
 
 
 echo "04. S1, S2 deleted; S3: mqtt, topic v2/retained, retain true, Room R9 only - 201; GET S3's mqtt"
-echo "================================================================================================"
+echo "==============================================================================================="
 v2Delete "subscriptions/$S1"
 v2Delete "subscriptions/$(curl -s "localhost:$V2_PORT/v2/subscriptions" | python3 -c 'import sys, json; print([s["id"] for s in json.load(sys.stdin) if "mqttCustom" in s["notification"]][0])')"
 postSub '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:Room:R9", "type": "Room" } ] }, "notification": { "mqtt": { '"$M"', "topic": "v2/retained", "retain": true }, "attrsFormat": "keyValues" } }'
@@ -120,3 +120,107 @@ brokerStop
 pidStop "$V2_TEST_DIR/mosquitto.pid"
 
 --EXPECT--
+01. S1: mqttCustom, topic v2/rooms/${id}, payload T=${temperature}, qos 1 - 201; GET S1's notification; the NGSI-LD endpoint
+============================================================================================================================
+201
+{
+  "payload": "T=${temperature}",
+  "qos": 1,
+  "topic": "v2/rooms/${id}",
+  "url": "mqtt://localhost:11891"
+}
+{
+  "notifierInfo": [
+    {
+      "key": "MQTT-QoS",
+      "value": "1"
+    },
+    {
+      "key": "MQTT-Version",
+      "value": "mqtt3.1.1"
+    }
+  ],
+  "uri": "mqtt://localhost:11891/v2/rooms/",
+  "x-ngsiv2-mqttCustom": {
+    "payload": "T=${temperature}",
+    "topic": "v2/rooms/${id}"
+  }
+}
+
+
+02. Create Room R1 (temperature 20) - published to v2/rooms/urn:ngsi-ld:Room:R1: T=20
+=====================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:R1?type=Room
+topic v2/rooms/urn:ngsi-ld:Room:R1
+T=20
+
+
+03. S2: mqttCustom, topic v2/json (no macro), json { t, room } - 201; PATCH R1 temperature 21 - S1 and S2 publish
+=================================================================================================================
+201
+204
+topic v2/json
+{
+  "room": "urn:ngsi-ld:Room:R1",
+  "t": 21
+}
+topic v2/rooms/urn:ngsi-ld:Room:R1
+T=21
+
+
+04. S1, S2 deleted; S3: mqtt, topic v2/retained, retain true, Room R9 only - 201; GET S3's mqtt
+===============================================================================================
+204
+204
+201
+{
+  "qos": 0,
+  "retain": true,
+  "topic": "v2/retained",
+  "url": "mqtt://localhost:11891"
+}
+
+
+05. Create R9 - published, retained; a receiver connecting afterwards gets it, retained
+=======================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:R9?type=Room
+topic v2/retained
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:R9",
+      "temperature": 9,
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+topic v2/retained  (retained)
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:R9",
+      "temperature": 9,
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+06. 400s: mqttCustom with no topic; with headers; payload and json; a url with a path; retain not a boolean
+===========================================================================================================
+400
+notification.mqttCustom needs url and topic
+400
+notification.mqttCustom: unknown member /headers/
+400
+'notification.endpoint.x-ngsiv2-mqttCustom': payload, json and ngsi: one of them
+400
+notification.mqttCustom.url 'mqtt://localhost:11891/x' must be mqtt[s]://host[:port]
+400
+notification.mqtt.retain must be a boolean
+
+

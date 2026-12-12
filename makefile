@@ -41,14 +41,14 @@ else
 CFLAGS       += -g -O2
 endif
 
-SOURCES       = src/v2Register.c src/v2Entities.c src/v2EntityFromLd.c src/v2Headers.c src/v2Problem.c src/v2Q.c src/v2Geo.c src/v2Options.c src/v2Values.c src/v2Builtins.c src/v2OrderBy.c src/v2Types.c src/v2OpQuery.c src/v2Notify.c src/v2EntityToLd.c src/v2EntitiesWrite.c src/v2Subscriptions.c src/v2EntryPoint.c
+SOURCES       = src/v2Register.c src/v2Entities.c src/v2EntityFromLd.c src/v2Headers.c src/v2Problem.c src/v2Q.c src/v2Geo.c src/v2Options.c src/v2Values.c src/v2Builtins.c src/v2OrderBy.c src/v2Types.c src/v2OpQuery.c src/v2Notify.c src/v2EntityToLd.c src/v2EntitiesWrite.c src/v2Subscriptions.c src/v2EntryPoint.c src/v2Jexl.c
 OBJS          = $(SOURCES:.c=.o)
 DEPS          = $(SOURCES:.c=.d)
 
 all: $(PLUGIN)
 
 $(PLUGIN): $(OBJS)
-	$(CC) -shared $(OBJS) -o $(PLUGIN)
+	$(CC) -shared $(OBJS) -o $(PLUGIN) -lm
 
 #
 # .flags holds the compile line the objects were built with: another one (BUILD=release after a debug build)

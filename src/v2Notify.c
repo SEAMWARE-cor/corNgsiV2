@@ -61,6 +61,7 @@
 
 #include "v2EntityFromLd.h"                             // v2EntityFromLd, V2Projection
 #include "v2Values.h"                                   // v2ValuesRows, v2ValuesOf
+#include "v2Jexl.h"                                     // v2JexlEval
 #include "v2Notify.h"                                   // Own interface
 
 
@@ -213,42 +214,73 @@ static void headerSet(LdNotifyBody* bodyP, const char* name, const char* value)
 //
 typedef struct Macros
 {
-  CorNode*     entityP;       // the entity, NGSIv2 normalized, its names compacted
+  CorNode*     entityP;       // the entity, NGSIv2 normalized, its names compacted - as it is, before the projections
   const char*  service;       // the tenant ("" on the default one)
   const char*  servicePath;
   CorAlloc*    allocP;
+  CorNode*     evaluatedP;    // the ngsi template's attributes evaluated so far that the entity has not (name: value)
+  CorNode*     metadataP;     // the JEXL context's 'metadata' (attribute: { metadata: value }), made when first named
 } Macros;
 
 
 
 // -----------------------------------------------------------------------------
 //
-// macroValue - the value of ${name}: id, type, service, servicePath, authToken (none: ""), else the attribute's value;
-//              NULL for an attribute the entity has not
+// macroLookup - the JEXL context: id, type, service, servicePath, authToken (none: ""), metadata, else an attribute's
+//               value (an evaluated ngsi template attribute first); NULL for a name it has not
 //
-static CorNode* macroValue(Macros* macrosP, const char* name, int len)
+static CorNode* macroLookup(void* lookupCtx, const char* name)
 {
-  char nameBuf[256];
+  Macros* macrosP = (Macros*) lookupCtx;
 
-  if (len >= (int) sizeof(nameBuf))
-    return NULL;
+  if (macrosP->evaluatedP != NULL)
+  {
+    CorNode* evaluatedP = corTreeLookup(macrosP->evaluatedP, name);
+    if (evaluatedP != NULL)
+      return evaluatedP;
+  }
 
-  memcpy(nameBuf, name, len);
-  nameBuf[len] = 0;
-
-  if (strcmp(nameBuf, "service") == 0)
+  if (strcmp(name, "service") == 0)
     return corTreeString(macrosP->allocP, NULL, macrosP->service);
-  if (strcmp(nameBuf, "servicePath") == 0)
+  if (strcmp(name, "servicePath") == 0)
     return corTreeString(macrosP->allocP, NULL, macrosP->servicePath);
-  if (strcmp(nameBuf, "authToken") == 0)
+  if (strcmp(name, "authToken") == 0)
     return corTreeString(macrosP->allocP, NULL, "");
 
-  CorNode* memberP = corTreeLookup(macrosP->entityP, nameBuf);
+  if (strcmp(name, "metadata") == 0)
+  {
+    if (macrosP->metadataP == NULL)
+    {
+      macrosP->metadataP = corTreeObject(macrosP->allocP, NULL);
+
+      for (CorNode* attrP = macrosP->entityP->value.head; attrP != NULL; attrP = attrP->next)
+      {
+        CorNode* mdP = (attrP->type == CorObject) ? corTreeLookup(attrP, "metadata") : NULL;
+
+        if ((mdP == NULL) || (mdP->type != CorObject))
+          continue;
+
+        CorNode* valuesP = corTreeObject(macrosP->allocP, attrP->name);
+        for (CorNode* oneP = mdP->value.head; oneP != NULL; oneP = oneP->next)
+        {
+          CorNode* valueP = (oneP->type == CorObject) ? corTreeLookup(oneP, "value") : NULL;
+          CorNode* copyP  = (valueP != NULL) ? corTreeClone(macrosP->allocP, valueP) : corTreeNull(macrosP->allocP, NULL);
+
+          ldNodeRename(copyP, oneP->name);
+          corTreeChildAdd(valuesP, copyP);
+        }
+        corTreeChildAdd(macrosP->metadataP, valuesP);
+      }
+    }
+    return macrosP->metadataP;
+  }
+
+  CorNode* memberP = corTreeLookup(macrosP->entityP, name);
 
   if (memberP == NULL)
     return NULL;
 
-  if ((strcmp(nameBuf, "id") == 0) || (strcmp(nameBuf, "type") == 0))
+  if ((strcmp(name, "id") == 0) || (strcmp(name, "type") == 0))
     return memberP;
 
   return (memberP->type == CorObject) ? corTreeLookup(memberP, "value") : NULL;
@@ -258,8 +290,69 @@ static CorNode* macroValue(Macros* macrosP, const char* name, int len)
 
 // -----------------------------------------------------------------------------
 //
-// macroText - a text with each ${name} replaced: a string as it is, any other value as JSON, nothing for an attribute
-//             the entity has not
+// macroValue - the value of ${expression}: a name the context has (an attribute's, even one named temperature-basic),
+//              else the JEXL expression's value (v2Jexl.c); NULL: undefined
+//
+static CorNode* macroValue(Macros* macrosP, const char* expr, int len)
+{
+  char nameBuf[256];
+
+  if (len < (int) sizeof(nameBuf))
+  {
+    memcpy(nameBuf, expr, len);
+    nameBuf[len] = 0;
+
+    CorNode* valueP = macroLookup(macrosP, nameBuf);
+    if (valueP != NULL)
+      return valueP;
+  }
+
+  return v2JexlEval(expr, len, macroLookup, macrosP, macrosP->allocP);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// macroEnd - the '}' that ends the macro at p ("${"): braces counted (a JEXL object), quoted text skipped; NULL if none
+//
+static const char* macroEnd(const char* p)
+{
+  int depth = 0;
+
+  for (p += 2; *p != 0; p++)
+  {
+    if ((*p == '\'') || (*p == '"'))
+    {
+      char quote = *p;
+
+      for (++p; (*p != 0) && (*p != quote); p++)
+      {
+        if ((*p == '\\') && (p[1] != 0))
+          ++p;
+      }
+      if (*p == 0)
+        return NULL;
+    }
+    else if (*p == '{')
+      ++depth;
+    else if (*p == '}')
+    {
+      if (depth == 0)
+        return p;
+      --depth;
+    }
+  }
+
+  return NULL;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// macroText - a text with each ${expression} replaced: a string as it is, any other value as JSON, nothing for an
+//             undefined one (an attribute the entity has not)
 //
 static char* macroText(Macros* macrosP, const char* text)
 {
@@ -280,7 +373,7 @@ static char* macroText(Macros* macrosP, const char* text)
     outLen = 0;
     while (*p != 0)
     {
-      const char* end = ((p[0] == '$') && (p[1] == '{')) ? strchr(p, '}') : NULL;
+      const char* end = ((p[0] == '$') && (p[1] == '{')) ? macroEnd(p) : NULL;
 
       if (end == NULL)
       {
@@ -324,10 +417,12 @@ static char* macroText(Macros* macrosP, const char* text)
 
 // -----------------------------------------------------------------------------
 //
-// macroTree - a JSON template with its macros replaced, in place: a string that is one ${name} and nothing else
-//             becomes the value, as it is (a number stays a number; null for an attribute the entity has not); in any
-//             other string each ${name} is replaced as in a text
+// macroTree - a JSON template with its macros replaced, in place: a string that is one ${expression} and nothing else
+//             becomes the value, as it is (a number stays a number; null for an undefined one); in any other string
+//             each ${expression} is replaced as in a text
 //
+static void macroString(Macros* macrosP, CorNode* containerP, CorNode* nodeP);
+
 static void macroTree(Macros* macrosP, CorNode* containerP)
 {
   CorNode* nodeP = containerP->value.head;
@@ -339,23 +434,126 @@ static void macroTree(Macros* macrosP, CorNode* containerP)
     if ((nodeP->type == CorObject) || (nodeP->type == CorArray))
       macroTree(macrosP, nodeP);
     else if (nodeP->type == CorString)
-    {
-      const char* s   = nodeP->value.s;
-      int         len = strlen(s);
-
-      if ((len > 3) && (s[0] == '$') && (s[1] == '{') && (s[len - 1] == '}') && (strchr(&s[2], '}') == &s[len - 1]))
-      {
-        CorNode* valueP = macroValue(macrosP, &s[2], len - 3);
-        CorNode* newP   = (valueP != NULL) ? corTreeClone(macrosP->allocP, valueP) : corTreeNull(macrosP->allocP, NULL);
-
-        ldNodeRename(newP, nodeP->name);
-        corTreeChildReplace(containerP, nodeP, newP);
-      }
-      else if (strstr(s, "${") != NULL)
-        nodeP->value.s = macroText(macrosP, s);
-    }
+      macroString(macrosP, containerP, nodeP);
 
     nodeP = nextP;
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// macroString - one string of a template, in its container: a ${expression} and nothing else replaced by the value,
+//               else each ${expression} replaced as in a text
+//
+static void macroString(Macros* macrosP, CorNode* containerP, CorNode* nodeP)
+{
+  const char* s   = nodeP->value.s;
+  int         len = strlen(s);
+
+  if ((len > 3) && (s[0] == '$') && (s[1] == '{') && (macroEnd(s) == &s[len - 1]))
+  {
+    CorNode* valueP = macroValue(macrosP, &s[2], len - 3);
+    CorNode* newP   = (valueP != NULL) ? corTreeClone(macrosP->allocP, valueP) : corTreeNull(macrosP->allocP, NULL);
+
+    ldNodeRename(newP, nodeP->name);
+    corTreeChildReplace(containerP, nodeP, newP);
+  }
+  else if (strstr(s, "${") != NULL)
+    nodeP->value.s = macroText(macrosP, s);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// evalPriority - an ngsi template attribute's metadata evalPriority (1, first, to 100000), taken out; 100000 if none
+//
+static int evalPriority(CorNode* attrP)
+{
+  CorNode* mdP = (attrP->type == CorObject) ? corTreeLookup(attrP, "metadata") : NULL;
+  CorNode* epP = ((mdP != NULL) && (mdP->type == CorObject)) ? corTreeLookup(mdP, "evalPriority") : NULL;
+  CorNode* vP  = ((epP != NULL) && (epP->type == CorObject)) ? corTreeLookup(epP, "value") : NULL;
+
+  if (epP != NULL)
+    corTreeChildRemove(mdP, epP);   // a directive of the template, not a metadata of the notification
+
+  if ((vP != NULL) && (vP->type == CorInt))
+    return (int) vP->value.i;
+  if ((vP != NULL) && (vP->type == CorFloat))
+    return (int) vP->value.f;
+
+  return 100000;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// ngsiEvaluate - an ngsi template's macros: its attributes in order of evalPriority (ties by name), the value of one
+//                the entity has not then in the context of those after it (one it has keeps the entity's value there,
+//                as Orion's documented examples give); id and type last
+//
+static void ngsiEvaluate(Macros* macrosP, CorNode* patchP)
+{
+  int n = 0;
+
+  for (CorNode* p = patchP->value.head; p != NULL; p = p->next)
+    ++n;
+
+  CorNode** attrV = (CorNode**) corAlloc(macrosP->allocP, (n + 1) * sizeof(CorNode*));
+  int*      prioV = (int*)      corAlloc(macrosP->allocP, (n + 1) * sizeof(int));
+  int       attrs = 0;
+
+  for (CorNode* p = patchP->value.head; p != NULL; p = p->next)
+  {
+    if ((strcmp(p->name, "id") == 0) || (strcmp(p->name, "type") == 0) || (p->type != CorObject))
+      continue;
+
+    int prio = evalPriority(p);
+    int ix   = attrs++;
+
+    while ((ix > 0) && ((prioV[ix - 1] > prio) || ((prioV[ix - 1] == prio) && (strcmp(attrV[ix - 1]->name, p->name) > 0))))
+    {
+      attrV[ix] = attrV[ix - 1];
+      prioV[ix] = prioV[ix - 1];
+      --ix;
+    }
+    attrV[ix] = p;
+    prioV[ix] = prio;
+  }
+
+  for (int ix = 0; ix < attrs; ix++)
+  {
+    CorNode* attrP  = attrV[ix];
+    macroTree(macrosP, attrP);
+
+    if (corTreeLookup(attrP, "metadata") == NULL)   // normalized, as every attribute of the notification
+      corTreeChildAdd(attrP, corTreeObject(macrosP->allocP, "metadata"));
+
+    if (corTreeLookup(macrosP->entityP, attrP->name) != NULL)   // the entity's own value stays the context's
+      continue;
+
+    CorNode* valueP = corTreeLookup(attrP, "value");
+    CorNode* copyP  = (valueP != NULL) ? corTreeClone(macrosP->allocP, valueP) : corTreeNull(macrosP->allocP, NULL);
+
+    if (macrosP->evaluatedP == NULL)
+      macrosP->evaluatedP = corTreeObject(macrosP->allocP, NULL);
+
+    ldNodeRename(copyP, attrP->name);
+    corTreeChildAdd(macrosP->evaluatedP, copyP);
+  }
+
+  CorNode* p = patchP->value.head;
+  while (p != NULL)
+  {
+    CorNode* nextP = p->next;
+
+    if ((p->type == CorString) && ((strcmp(p->name, "id") == 0) || (strcmp(p->name, "type") == 0)))
+      macroString(macrosP, patchP, p);
+
+    p = nextP;
   }
 }
 
@@ -478,6 +676,22 @@ static void ngsiPatch(CorNode* entityP, CorNode* ngsiP)
 
 // -----------------------------------------------------------------------------
 //
+// payloadOf - a custom template's payload; NULL if it has none or it is "" (the default payload, as in Orion)
+//
+static CorNode* payloadOf(CorNode* hcP)
+{
+  CorNode* payloadP = corTreeLookup(hcP, "payload");
+
+  if ((payloadP != NULL) && (payloadP->type == CorString) && (payloadP->value.s[0] == 0))
+    return NULL;
+
+  return payloadP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // customRender - one custom notification (x-ngsiv2-httpCustom, x-ngsiv2-mqttCustom), of one entity (NGSIv2 normalized,
 //                compacted)
 //
@@ -487,7 +701,7 @@ static void ngsiPatch(CorNode* entityP, CorNode* ngsiP)
 // the body's); qs added to the URL - the template's url, else the endpoint's uri; method and timeout. MQTT: the topic
 // rendered, in the endpoint's uri.
 //
-static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* entityP, const char* tenant, const char* servicePath, char** attrsV, CorAlloc* allocP)
+static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* entityP, CorNode* macroEntityP, const char* tenant, const char* servicePath, char** attrsV, CorAlloc* allocP)
 {
   bool        mqtt        = (itemP->v2HttpCustom == NULL);                  // x-ngsiv2-mqttCustom
   CorNode*    hcP         = (mqtt == false) ? itemP->v2HttpCustom : itemP->v2MqttCustom;
@@ -496,17 +710,14 @@ static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* en
   CorNode*    headersP    = corTreeLookup(hcP, "headers");
   CorNode*    qsP         = corTreeLookup(hcP, "qs");
   CorNode*    methodP     = corTreeLookup(hcP, "method");
-  CorNode*    payloadP    = corTreeLookup(hcP, "payload");
-
-  if ((payloadP != NULL) && (payloadP->type == CorString) && (payloadP->value.s[0] == 0))
-    payloadP = NULL;                                                         // "": the default payload, as none
+  CorNode*    payloadP    = payloadOf(hcP);
   CorNode*    jsonP       = corTreeLookup(hcP, "json");
   CorNode*    ngsiP       = corTreeLookup(hcP, "ngsi");
   CorNode*    timeoutP    = corTreeLookup(hcP, "timeout");
   LdFormat    format      = itemP->format;
   const char* attrsFormat = ((payloadP != NULL) || (jsonP != NULL)) ? "custom" : &ldFormatToString(format)[sizeof("x-ngsiv2-") - 1];
   int         headers     = 0;
-  Macros      macros      = { entityP, (tenant != NULL) ? tenant : "", servicePath, allocP };
+  Macros      macros      = { macroEntityP, (tenant != NULL) ? tenant : "", servicePath, allocP, NULL, NULL };
 
   if (headersP != NULL)
   {
@@ -542,7 +753,7 @@ static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* en
     {
       CorNode* patchP = corTreeClone(allocP, ngsiP);
 
-      macroTree(&macros, patchP);
+      ngsiEvaluate(&macros, patchP);
       ngsiPatch(entityP, patchP);
     }
 
@@ -650,6 +861,41 @@ static void coveredAdd(CorNode* entityP, char** attrsV, bool keyValues, CorAlloc
 
 // -----------------------------------------------------------------------------
 //
+// contextOf - a custom notification's macro context: the broker's x-ngsiv2-context (the whole entity, before the
+//             notification's projections), taken off the entity and made NGSIv2 normalized, compacted, every metadata
+//             (previousValue and actionType too, when the broker has them); NULL when the entity has none
+//
+static CorNode* contextOf(CorNode* entityP, CorLdContext* contextP, CorAlloc* allocP)
+{
+  CorNode* ctxP = corTreeLookup(entityP, "x-ngsiv2-context");
+
+  if (ctxP == NULL)
+    return NULL;
+
+  corTreeChildRemove(entityP, ctxP);
+  ldNodeRename(ctxP, NULL);
+
+  V2Projection projection;
+
+  memset(&projection, 0, sizeof(projection));
+  projection.mdAll           = true;
+  projection.mdPreviousValue = true;
+  projection.mdActionType    = true;
+
+  v2EntityFromLd(ctxP, false, &projection, allocP);
+
+  if (contextP != NULL)
+    corLdCompactTreeWith(ctxP, contextP, allocP);
+  else
+    corLdCompactTree(ctxP, allocP);
+
+  return ctxP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // notifyProjection - the metadata a notification shows: notification.x-ngsiv2-metadata, as the URL parameter
 // metadata of GET /v2 - each name as given and expanded with the default user @context (the names of the entities
 // are expanded), '*' every metadata, the builtin ones (dateCreated, dateModified, previousValue, actionType) by name
@@ -744,6 +990,7 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
     ++entities;
 
   const char** servicePathV = (const char**) corAlloc(allocP, entities * sizeof(char*));   // one notification per entity
+  CorNode**    contextV     = (CorNode**) corAlloc(allocP, entities * sizeof(CorNode*));    // a custom one's macro context
   const char*  servicePaths = NULL;                                                         // one notification of them all
   int          ix           = 0;
 
@@ -751,6 +998,7 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
   {
     servicePathV[ix] = servicePathOf(entityP);
     servicePaths     = servicePathAdd(servicePaths, servicePathV[ix], allocP);
+    contextV[ix]     = contextOf(entityP, contextP, allocP);
 
     v2EntityFromLd(entityP, keyValues, &projection, allocP);
     if (itemP->v2Covered && (format != LdFormatV2Values))   // values: an attribute of attrs it has not is null already
@@ -813,7 +1061,7 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
     corTreeChildRemove(dataP, entityP);
 
     if (custom == true)
-      customRender(&bodyV[ix], itemP, entityP, tenant, servicePathV[ix], attrsV, allocP);
+      customRender(&bodyV[ix], itemP, entityP, (contextV[ix] != NULL) ? contextV[ix] : entityP, tenant, servicePathV[ix], attrsV, allocP);
     else
     {
       bodyInit(&bodyV[ix], 0, attrsFormat, tenant, servicePathV[ix], allocP);
@@ -929,6 +1177,18 @@ const char* v2NotifyCustomCheck(CorNode* hcP)
           return "ngsi: id and type must be strings";
         if (!idOrType && (attrP->type != CorObject))
           return "ngsi: an attribute must be a JSON object (value, type, metadata)";
+
+        CorNode* mdP = idOrType ? NULL : corTreeLookup(attrP, "metadata");
+        CorNode* epP = ((mdP != NULL) && (mdP->type == CorObject)) ? corTreeLookup(mdP, "evalPriority") : NULL;
+
+        if (epP != NULL)
+        {
+          CorNode* vP = (epP->type == CorObject) ? corTreeLookup(epP, "value") : NULL;
+          double   d  = (vP == NULL) ? 0 : (vP->type == CorInt) ? (double) vP->value.i : (vP->type == CorFloat) ? vP->value.f : 0;
+
+          if ((d < 1) || (d > 100000))
+            return "ngsi: metadata evalPriority must be a number from 1 to 100000";
+        }
       }
       ++bodies;
     }

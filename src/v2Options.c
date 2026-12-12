@@ -29,9 +29,10 @@
 // POST /v2/entities append to an entity that exists, append is POST /v2/entities/{id}/attrs's strict append and
 // overrideMetadata an update's metadata replacing the attribute's (v2EntitiesWrite.c). flowControl is Orion's
 // back-pressure on updates under load (a slower answer instead of a queue that grows): taken, and nothing to do - a
-// coraine update is answered when written. NGSI-LD's options are not NGSIv2's: options never reaches NGSI-LD's parser.
+// coraine update is answered when written. forcedUpdate makes the request's updates notify as changes whatever they
+// changed (alterationType entityChange; corNgsild.forcedUpdate, read by the notifier). NGSI-LD's options are not NGSIv2's: options never reaches NGSI-LD's parser.
 //
-static const char* v2OptionV[] = { "keyValues", "values", "unique", "count", "noAttrDetail", "upsert", "append", "overrideMetadata", "flowControl", NULL };
+static const char* v2OptionV[] = { "keyValues", "values", "unique", "count", "noAttrDetail", "upsert", "append", "overrideMetadata", "flowControl", "forcedUpdate", NULL };
 
 
 
@@ -77,6 +78,8 @@ void v2OptionsSet(const char* value)
 
     if (ix <= 2)  // keyValues, values, unique: each of them is a simplified entity
       corNgsild.format = LdFormatSimplified;
+    else if (strcmp(v2OptionV[ix], "forcedUpdate") == 0)
+      corNgsild.forcedUpdate = true;
 
     tokenP = strchr(tokenP, ',');
     if (tokenP != NULL)

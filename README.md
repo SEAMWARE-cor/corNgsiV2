@@ -20,13 +20,13 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 | `POST /v2/op/query` | payload: `entities` (`id` or `idPattern`, and `type`), `attrs`, `metadata`, `expression` (`q`, `mq`, `georel`, `geometry`, `coords`); URL: `limit`, `offset`, `orderBy`, `options` (`keyValues`, `values`, `unique`, `count`) |
 | `POST /v2/entities` | `options` (`keyValues`, `upsert`) |
 | `DELETE /v2/entities/{entityId}` | `type` |
-| `POST /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `append`, `overrideMetadata`, `flowControl`) |
-| `PATCH /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `overrideMetadata`, `flowControl`) |
-| `PUT /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `flowControl`) |
-| `PUT /v2/entities/{entityId}/attrs/{attrName}` | `type`, `options` (`overrideMetadata`, `flowControl`) |
-| `PUT /v2/entities/{entityId}/attrs/{attrName}/value` | `type`, `options` (`flowControl`); the value as JSON (an object or an array) or `text/plain` |
+| `POST /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `append`, `overrideMetadata`, `flowControl`, `forcedUpdate`) |
+| `PATCH /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `overrideMetadata`, `flowControl`, `forcedUpdate`) |
+| `PUT /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `flowControl`, `forcedUpdate`) |
+| `PUT /v2/entities/{entityId}/attrs/{attrName}` | `type`, `options` (`overrideMetadata`, `flowControl`, `forcedUpdate`) |
+| `PUT /v2/entities/{entityId}/attrs/{attrName}/value` | `type`, `options` (`flowControl`, `forcedUpdate`); the value as JSON (an object or an array) or `text/plain` |
 | `DELETE /v2/entities/{entityId}/attrs/{attrName}` | `type` |
-| `POST /v2/op/update` | payload: `actionType` (`append`, `appendStrict`, `update`, `delete`, `replace`), `entities`; URL: `options` (`keyValues`, `overrideMetadata`, `flowControl`) |
+| `POST /v2/op/update` | payload: `actionType` (`append`, `appendStrict`, `update`, `delete`, `replace`), `entities`; URL: `options` (`keyValues`, `overrideMetadata`, `flowControl`, `forcedUpdate`) |
 | `GET /v2` | the entry point: `entities_url`, `types_url`, `subscriptions_url`, `registrations_url` |
 | `/v2/registrations`, `/v2/registrations/{registrationId}` | every verb a 501: NGSI-LD's registrations (`/ngsi-ld/v1/csourceRegistrations`) serve the NGSIv2 routes |
 | `POST /v2/op/notify` | payload: an NGSIv2 notification (`subscriptionId`, `data`); URL: `options` (`keyValues`) |
@@ -133,6 +133,10 @@ the last one written. `dateExpires` in an update is the entity's `expiresAt`. `i
 `options=flowControl` (Orion's back-pressure on updates) is taken and changes nothing: an update is answered when it
 is written.
 
+`options=forcedUpdate` makes the request's updates notify as changes, whatever they changed: a subscription for
+changes only (`alterationTypes` `entityChange`, the default) is notified of an update that wrote the same values,
+`alterationType` `entityChange`, and `onlyChangedAttrs` keeps the attributes the update wrote.
+
 ## /v2/subscriptions
 
 An NGSIv2 subscription is stored as an NGSI-LD Subscription that notifies in an NGSIv2 format (below); the routes
@@ -217,9 +221,28 @@ kept as it was sent - a core term typed `@json`, its names never expanded - and 
 | `timeout` | milliseconds, over the endpoint's `timeout` |
 
 `payload`, `json` and `ngsi` are one of them; none of them: the format's notification. The macros, in `url`, `qs`
-and `headers` values, `payload`, and the strings of `json` and `ngsi`: `${id}`, `${type}`, `${service}`,
-`${servicePath}`, `${authToken}` (none: empty) and `${<attribute>}` - the attribute's value, a string as it is,
-any other value as JSON, nothing for an attribute the entity has not.
+and `headers` values, `payload`, and the strings of `json` and `ngsi` (and an MQTT custom notification's `topic`),
+are `${<JEXL expression>}`. Its identifiers: `id`, `type`, `service`, `servicePath`, `authToken` (none: empty),
+each attribute (its value), and `metadata` (`metadata.<attribute>.<metadata>`: a metadata's value; previousValue
+too, when the subscription's `metadata` names it) - of the whole entity, whatever `attrs`, `metadata` and
+`onlyChangedAttrs` leave in the notification. A macro that is one name the context has is that value - an
+attribute named `temperature-basic` too. In a text, a string as it is, any other value as JSON, nothing for an
+undefined one.
+
+JEXL (src/v2Jexl.c, in the plugin): number, string, `true` / `false` / `null`, array and object literals; members
+(`a.b`, `a['b']`, `a[0]`); `!` and `-`; `^`, `*`, `/`, `//`, `%`, `+` (a string concatenates), `-`, `==`, `!=`,
+`<`, `<=`, `>`, `>=`, `in`, `&&`, `||` (they give an operand, as in JavaScript); `a ? b : c`; and Orion's
+transformations, `value|name` or `value|name(arguments)`: `uppercase`, `lowercase`, `split`, `indexOf`, `len`,
+`trim`, `substring`, `includes`, `isNaN`, `parseInt`, `parseFloat`, `typeOf`, `toString`, `toJson`, `floor`,
+`ceil`, `round`, `toFixed`, `log`, `log10`, `log2`, `sqrt`, `replaceStr`, `replaceRegex`, `matchRegex`, `mapper`,
+`nMapper`, `thMapper`, `values`, `keys`, `arrSum`, `arrAvg`, `arrMax`, `arrMin`, `arrMed`, `arrSort`,
+`arrReverse`, `now`, `toIsoString`, `getTime`. A failure is `null`: a syntax error, an unknown transformation, an
+operation on an undefined identifier (`||`, `&&`, `?:` and `!=` take one: it is falsy, and `!= null` is false).
+
+An `ngsi` template's attributes are evaluated in order of their metadata `evalPriority` (1, first, to 100000, the
+default; ties by name). The value of one the entity has not is then an identifier of those after it; one the entity
+has keeps the entity's value in the context, as Orion's documented examples give. `id` and `type` last.
+`evalPriority` is not notified; an attribute the template gives no `metadata` is notified with `"metadata": {}`.
 
     "endpoint": { "uri": "http://receiver:8080/notify",
                   "x-ngsiv2-httpCustom": { "url": "http://receiver:8080/rooms/${id}", "method": "PUT",
@@ -227,7 +250,7 @@ any other value as JSON, nothing for an attribute the entity has not.
                                            "json": { "room": "${id}", "t": "${temperature}" } } }
 
 Refused (400): an unknown member, a wrong type, two of `payload` / `json` / `ngsi`, a format that is not NGSIv2's,
-a broker without the plugin. Not done: JEXL expressions in `${...}` (Orion 3.10+), `mqttCustom`.
+a broker without the plugin. Not done: `contextReferences` (a 400, an unknown member).
 
 ### Type patterns
 

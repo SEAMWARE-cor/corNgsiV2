@@ -138,6 +138,14 @@ attributes and metadata the notification carries (`dateCreated`, `dateModified`,
 `actionType`) are not written - a write that names them is a 400 here, so the copy would otherwise refuse
 the notification.
 
+### JEXL: `!`, unary minus, attribute names with operators
+
+The macros' JEXL (src/v2Jexl.c) has `!` and the unary minus (`A||-1`), which Orion's lists as known limitations
+(the first not supported, the second failing to `null`). A macro that is exactly the name of an attribute is that
+attribute's value even when the name has an operator in it (`${temperature-basic}`); Orion's subtracts. JEXL's
+relative filters (`a[.x == 1]`) are not taken (a failure: `null`). A float result is rendered as any
+float of the broker, 9 decimals at most (`1.1442228` where Orion has `1.144222799920162`).
+
 ### Multi-tenancy is always on
 
 `Fiware-Service` is the tenant (NGSI-LD's `NGSILD-Tenant`). No start-up flag is needed. A service that
@@ -229,9 +237,7 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 
 ## Not served yet
 
-`options=forcedUpdate` on the write routes (a 400: an update that changes nothing notifies
-the subscriptions that ask for every update, not those that ask for changes only); JEXL expressions
-in custom notifications.
+`contextReferences` in custom notifications (a 400).
 
 `GET /v2/types` and `GET /v2/types/{entityType}` answer 501 `NotImplemented`:
 
