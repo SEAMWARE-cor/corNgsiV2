@@ -8,7 +8,7 @@
 //
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
-#include <string.h>                                     // strcmp, strlen, strcpy
+#include <string.h>                                     // strcmp, strncmp, strlen, strcpy
 #include <ctype.h>                                      // tolower
 
 #include "corAlloc/CorAlloc.h"                          // CorAlloc
@@ -18,10 +18,13 @@
 #include "corTree/corTreeChildReplace.h"                // corTreeChildReplace
 #include "corTree/corTreeLookup.h"                      // corTreeLookup
 #include "corTree/corTreeClone.h"                       // corTreeClone
+#include "corJsonld/corLdCompact.h"                     // corLdCompact
+#include "corJsonld/corLdInit.h"                        // corLdCoreContext
 #include "corNgsild/CorTerm.h"                          // CorTerm*
 #include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
 
 #include "v2Builtins.h"                                 // V2Projection
+#include "v2Geo.h"                                      // v2GeoValueFromLd
 #include "v2EntityFromLd.h"                             // Own interface
 
 
@@ -56,14 +59,17 @@ static bool valueKeyIs(CorNode* nodeP)
 //
 // v2TypeOf - the NGSIv2 attribute type of an NGSI-LD attribute that has no valueType
 //
+// valueP is the attribute's value member (value, object, json, dateTimeValue, ...), NULL if it has none.
+//
 // A Property is typed by its JSON value as NGSIv2 types it: Number, Text, Boolean, StructuredValue, None - and
 // DateTime, Date or Time for an NGSI-LD typed value ({ "@type": "DateTime", "@value": ... }, dateTimeUnwrap). A
 // GeoProperty is geo:json. A TemporalProperty is the time its value key holds: DateTime (dateTimeValue), Date
 // (dateValue) or Time (timeValue). A JsonProperty is typed by its json as a Property by its value - JSON taken
-// verbatim is how a migrated NGSIv2 value NGSI-LD has no Property for (null, an empty array inside) is kept. Every
-// other attribute type keeps its NGSI-LD name (Relationship, LanguageProperty, ListProperty, ...).
+// verbatim is how a migrated NGSIv2 value NGSI-LD has no Property for (null, an empty array inside) is kept. A
+// ListRelationship is a Relationship: NGSIv2's names one entity or, its value an array, several. Every other attribute
+// type keeps its NGSI-LD name (Relationship, LanguageProperty, ListProperty, ...).
 //
-static const char* v2TypeOf(const char* ldType, CorNode* valueP)
+const char* v2TypeOf(const char* ldType, CorNode* valueP)
 {
   if (strcmp(ldType, "GeoProperty") == 0)
     return "geo:json";
@@ -78,6 +84,9 @@ static const char* v2TypeOf(const char* ldType, CorNode* valueP)
     default:                    return ldType;
     }
   }
+
+  if (strcmp(ldType, "ListRelationship") == 0)   // NGSIv2 has one Relationship type, for one entity or for several
+    return "Relationship";
 
   if ((strcmp(ldType, "Property") != 0) && (strcmp(ldType, "JsonProperty") != 0))
     return ldType;
@@ -296,7 +305,28 @@ static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, V2Projection* projP,
     v2Type = v2TypeOf(ldType, valueP);
 
   if ((valueTypeP != NULL) && (valueTypeP->type == CorString))
+  {
     v2Type = valueTypeP->value.s;
+
+    //
+    // A GeoProperty an NGSIv2 geo:point, geo:line, geo:polygon or geo:box was written as: its value as NGSIv2 has it.
+    // The valueType is expanded here, by the core context's @vocab (written through the API) or not (migrated):
+    // compacted, it is the NGSIv2 type either way.
+    //
+    const char* geoType = ((valueP != NULL) && (strcmp(ldType, "GeoProperty") == 0)) ? corLdCompact(corLdCoreContext(), v2Type, allocP) : NULL;
+
+    if ((geoType != NULL) && (strncmp(geoType, "geo:", 4) == 0))
+    {
+      CorNode* v2ValueP = v2GeoValueFromLd(geoType, valueP, allocP);
+
+      if (v2ValueP != NULL)
+      {
+        ldNodeRename(v2ValueP, valueP->name);
+        corTreeChildReplace(attrP, valueP, v2ValueP);
+        valueP = v2ValueP;
+      }
+    }
+  }
 
   //
   // Everything but type and value leaves the attribute; what NGSIv2 can show goes into its metadata
