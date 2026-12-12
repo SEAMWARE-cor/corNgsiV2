@@ -27,6 +27,11 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 | `PUT /v2/entities/{entityId}/attrs/{attrName}/value` | `type`, `options` (`flowControl`); the value as JSON (an object or an array) or `text/plain` |
 | `DELETE /v2/entities/{entityId}/attrs/{attrName}` | `type` |
 | `POST /v2/op/update` | payload: `actionType` (`append`, `appendStrict`, `update`, `delete`, `replace`), `entities`; URL: `options` (`keyValues`, `overrideMetadata`, `flowControl`) |
+| `GET /v2/subscriptions` | `limit` (default 20), `offset`, `options` (`count`) |
+| `POST /v2/subscriptions` | payload: `description`, `subject` (`entities`, `condition`), `notification`, `expires`, `status`, `throttling` |
+| `GET /v2/subscriptions/{subscriptionId}` | |
+| `PATCH /v2/subscriptions/{subscriptionId}` | payload: the members to replace |
+| `DELETE /v2/subscriptions/{subscriptionId}` | |
 
 Why it works this way: [doc/decisions.md](doc/decisions.md), the design decisions with their dates; how it
 differs from Orion: [doc/differences-from-orion.md](doc/differences-from-orion.md).
@@ -114,6 +119,40 @@ by NGSI-LD's Append Entity Attributes: two operations, as in Orion - two concurr
 the last one written. `dateExpires` in an update is the entity's `expiresAt`. `id` or `type` in the body is a 400.
 `options=flowControl` (Orion's back-pressure on updates) is taken and changes nothing: an update is answered when it
 is written.
+
+## /v2/subscriptions
+
+An NGSIv2 subscription is stored as an NGSI-LD Subscription that notifies in an NGSIv2 format (below); the routes
+convert it both ways and run NGSI-LD's subscription operations. `POST` answers 201 with
+`Location: /v2/subscriptions/{subscriptionId}`, the id the broker gave (`<8 hex>:<4 digits>`); the NGSI-LD
+Subscription's id is `urn:ngsi-ld:Subscription:{subscriptionId}`. `GET /v2/subscriptions` lists every subscription
+of the tenant that notifies in an NGSIv2 format, whichever API created it; one in an NGSI-LD format is a 404 here.
+`PATCH` replaces the members it gives: `subject` the entities and the whole condition, `notification` the whole
+notification; 204. `DELETE` 204.
+
+| NGSIv2 | NGSI-LD Subscription |
+|---|---|
+| `subject.entities[]`: `id`, `idPattern`, `type`, `typePattern` | `entities[]`: `id`, `idPattern`, `type`, `x-ngsiv2-typePattern`; no type (or `typePattern` `.*`): `type` `"*"` |
+| `subject.condition.attrs` | `watchedAttributes` |
+| `expression.q`, `expression.mq` | one NGSI-LD `q` (as `GET /v2/entities` translates them); with `NGSILD-Features: q` the q as it is, and `mq` a 400 |
+| `expression.georel`, `geometry`, `coords` | `geoQ` (`geoproperty` `"*"`: the entity's geo attribute, whatever its name) |
+| `alterationTypes`, `notifyOnMetadataChange` | `notificationTrigger`, `x-ngsiv2-notifyOn` ([Which updates notify](#which-updates-notify)) |
+| `Fiware-ServicePath` | `/`: `!scope` added to `q`; `/a`, `/a/b`, ...: `scopeQ`; `/#` or none: nothing |
+| `notification.http` (`url`, `timeout`) | `notification.endpoint` (`uri`, `timeout`) |
+| `notification.httpCustom` | `endpoint.uri` and `endpoint.x-ngsiv2-httpCustom`; a `url` with macros goes in the template, the uri is its `scheme://host/` |
+| `notification.mqtt` (`url`, `topic`, `qos`, `user`, `passwd`) | `endpoint.uri` `mqtt[s]://[user[:passwd]@]host:port/<topic>`, `notifierInfo` `MQTT-QoS`, `MQTT-Version` `mqtt3.1.1` |
+| `attrs`, `exceptAttrs` | `notification.attributes`, `notification.omit` |
+| `attrsFormat` (default `normalized`) | `notification.format` `x-ngsiv2-<attrsFormat>` |
+| `metadata`, `onlyChangedAttrs`, `covered` | `x-ngsiv2-metadata`, `x-ngsiv2-onlyChangedAttrs`, `x-ngsiv2-covered` |
+| `maxFailsLimit` | `x-ngsiv2-maxFailsLimit` |
+| `expires`, `throttling` | `expiresAt`, `throttling` (`0`: none) |
+| `status` `inactive`, `oneshot` | `isActive` false, `oneshot` true |
+
+`GET` converts back: `status` is `active`, `inactive` (NGSI-LD's `paused` or `stopped`), `oneshot` or `expired`; the
+`q` without the service path's `!scope`; `coords` as `lat,lon` pairs separated by `;` (a `geo:box` was stored as its
+polygon and reads as one); an MQTT password as `*****`; `alterationTypes` left out when they are the default
+(`entityCreate`, `entityChange`); `timesSent`, `lastNotification`, `lastSuccess`, `lastFailure` as the broker counts
+them.
 
 ## Notifications in NGSIv2's formats
 
