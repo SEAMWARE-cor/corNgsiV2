@@ -27,6 +27,8 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 | `PUT /v2/entities/{entityId}/attrs/{attrName}/value` | `type`, `options` (`flowControl`); the value as JSON (an object or an array) or `text/plain` |
 | `DELETE /v2/entities/{entityId}/attrs/{attrName}` | `type` |
 | `POST /v2/op/update` | payload: `actionType` (`append`, `appendStrict`, `update`, `delete`, `replace`), `entities`; URL: `options` (`keyValues`, `overrideMetadata`, `flowControl`) |
+| `GET /v2` | the entry point: `entities_url`, `types_url`, `subscriptions_url`, `registrations_url` |
+| `/v2/registrations`, `/v2/registrations/{registrationId}` | every verb a 501: NGSI-LD's registrations (`/ngsi-ld/v1/csourceRegistrations`) serve the NGSIv2 routes |
 | `POST /v2/op/notify` | payload: an NGSIv2 notification (`subscriptionId`, `data`); URL: `options` (`keyValues`) |
 | `GET /v2/subscriptions` | `limit` (default 20), `offset`, `options` (`count`) |
 | `POST /v2/subscriptions` | payload: `description`, `subject` (`entities`, `condition`), `notification`, `expires`, `status`, `throttling` |

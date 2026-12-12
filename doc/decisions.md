@@ -53,6 +53,7 @@ Orion in [differences-from-orion.md](differences-from-orion.md). A decision mark
 | Date | Decision | Why |
 |---|---|---|
 | 2026-12-09 | No NGSIv2 registrations: NGSI-LD registrations serve the NGSIv2 routes, and the NGSIv2 queries are distributed. | NGSI-LD registrations do more (any `idPattern`, updatable, parallel sources). |
+| 2026-12-12 | `GET /v2` gives Orion's four members, `registrations_url` too (Orion's API has it mandatory); `/v2/registrations` answers 501 `NotImplemented`, naming NGSI-LD's registrations. | Full NGSIv2 compliance of the entry point; a client following the link learns where registrations are. |
 
 ## Subscriptions
 

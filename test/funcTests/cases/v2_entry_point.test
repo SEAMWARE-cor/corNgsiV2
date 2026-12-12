@@ -1,0 +1,87 @@
+#
+# FILE            v2_entry_point.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# GET /v2: the URLs of NGSIv2's resources, Orion's four members. /v2/registrations (every verb, with and without an
+# id): 501 - NGSI-LD's registrations serve the NGSIv2 routes.
+#
+--NAME--
+ngsiv2 - GET /v2 entry point; /v2/registrations 501
+
+--TAGS--
+ngsiv2
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. GET /v2 - 200, the four resource URLs"
+echo "=========================================="
+v2Get ""
+echo
+echo
+
+
+echo "02. /v2/registrations: GET, POST; /v2/registrations/{id}: GET, PATCH, DELETE - each 501"
+echo "========================================================================================"
+v2Get registrations
+v2Post registrations '{ "dataProvided": { "entities": [ { "id": "urn:E1" } ] }, "provider": { "http": { "url": "http://localhost:9/v2" } } }'
+v2Get registrations/R1
+v2Send PATCH registrations/R1 '{ "status": "inactive" }'
+v2Delete registrations/R1
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. GET /v2 - 200, the four resource URLs
+==========================================
+200
+Content-Type: application/json
+{
+  "entities_url": "/v2/entities",
+  "registrations_url": "/v2/registrations",
+  "subscriptions_url": "/v2/subscriptions",
+  "types_url": "/v2/types"
+}
+
+
+02. /v2/registrations: GET, POST; /v2/registrations/{id}: GET, PATCH, DELETE - each 501
+========================================================================================
+501
+Content-Type: application/json
+{
+  "description": "NGSIv2 registrations are not served: NGSI-LD's (/ngsi-ld/v1/csourceRegistrations) serve the NGSIv2 routes",
+  "error": "NotImplemented"
+}
+501
+Content-Type: application/json
+{
+  "description": "NGSIv2 registrations are not served: NGSI-LD's (/ngsi-ld/v1/csourceRegistrations) serve the NGSIv2 routes",
+  "error": "NotImplemented"
+}
+501
+Content-Type: application/json
+{
+  "description": "NGSIv2 registrations are not served: NGSI-LD's (/ngsi-ld/v1/csourceRegistrations) serve the NGSIv2 routes",
+  "error": "NotImplemented"
+}
+501
+Content-Type: application/json
+{
+  "description": "NGSIv2 registrations are not served: NGSI-LD's (/ngsi-ld/v1/csourceRegistrations) serve the NGSIv2 routes",
+  "error": "NotImplemented"
+}
+501
+Content-Type: application/json
+{
+  "description": "NGSIv2 registrations are not served: NGSI-LD's (/ngsi-ld/v1/csourceRegistrations) serve the NGSIv2 routes",
+  "error": "NotImplemented"
+}
+
+
