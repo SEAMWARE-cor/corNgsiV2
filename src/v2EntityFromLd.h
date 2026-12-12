@@ -27,4 +27,15 @@
 //
 extern void v2EntityFromLd(CorNode* entityP, bool keyValues, V2Projection* projP, CorAlloc* allocP);
 
+
+
+// -----------------------------------------------------------------------------
+//
+// v2TypeOf - the NGSIv2 attribute type of an NGSI-LD attribute of type ldType that has no valueType, by its value
+//            member valueP (value, object, json, dateTimeValue, ...; NULL: none): a Property and a JsonProperty by
+//            their JSON (Number, Text, Boolean, StructuredValue, None), a GeoProperty geo:json, a TemporalProperty by
+//            its key (DateTime, Date, Time); any other attribute type is its own name
+//
+extern const char* v2TypeOf(const char* ldType, CorNode* valueP);
+
 #endif  // V2_ENTITY_FROM_LD_H_

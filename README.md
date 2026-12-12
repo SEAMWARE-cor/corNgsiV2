@@ -18,17 +18,56 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 | `GET /v2/types` | `limit`, `offset`, `options` (`values`, `noAttrDetail`, `count`) |
 | `GET /v2/types/{entityType}` | `options` (`noAttrDetail`) |
 | `POST /v2/op/query` | payload: `entities` (`id` or `idPattern`, and `type`), `attrs`, `metadata`, `expression` (`q`, `mq`, `georel`, `geometry`, `coords`); URL: `limit`, `offset`, `orderBy`, `options` (`keyValues`, `values`, `unique`, `count`) |
+| `POST /v2/entities` | `options` (`keyValues`, `upsert`) |
+| `DELETE /v2/entities/{entityId}` | `type` |
 
 Request headers on every route: `Fiware-Service`, `Fiware-ServicePath` and `NGSILD-Features` (below).
 The attribute value route answers `text/plain` too, as NGSIv2 has it: an object or array as JSON or
 `text/plain`, whichever the `Accept` header names first (`*/*` is JSON); a string, number, boolean or
 null as `text/plain` only (a string in quotes), else 406.
 
-Each route runs the broker's NGSI-LD operation (Query Entities, Retrieve Entity) on the broker's
-own entities and answers in NGSIv2 form.
+Each route runs the broker's NGSI-LD operation (Query Entities, Retrieve Entity, Create Entity, Append Entity
+Attributes, Delete Entity) on the broker's own entities and answers in NGSIv2 form. A write route makes its NGSIv2
+body the NGSI-LD one first ([NGSIv2 attributes as NGSI-LD's](#ngsiv2-attributes-as-ngsi-lds)), and the broker
+checks the request as it checks the NGSI-LD route (authorization, registrations).
 The `/v2/entities` routes are declared `onIoThread` (a corRest route bit): on a store that never waits (`corDB`,
 `ramDB`) the broker runs them on the I/O thread that read the request, as it runs `/ngsi-ld/v1/entities`, without
 handing them to a worker. The other routes go to a worker, as their NGSI-LD counterparts do.
+
+## NGSIv2 attributes as NGSI-LD's
+
+A written NGSIv2 entity is stored as the NGSI-LD entity the migration makes of an Orion entity (coraine's
+`doc/migration.md`), so the two are the same, and each attribute reads back through NGSIv2 as it was written:
+
+| NGSIv2 attribute | NGSI-LD attribute |
+|---|---|
+| `Number`, `Text`, `Boolean`, `StructuredValue` (or no type: typed by the value) | Property |
+| `Relationship`, its value a URI | Relationship, `object` the URI |
+| `Relationship`, its value an array of URIs | ListRelationship, `objectList` the URIs |
+| `Relationship`, any other value | Property, `valueType` `Relationship` |
+| `DateTime` | TemporalProperty, `dateTimeValue` |
+| `geo:point`, `geo:line`, `geo:polygon`, `geo:box` (`"lat, lon"` points) | GeoProperty, GeoJSON (`[lon, lat]`): Point, LineString, Polygon (closed if it is not), Polygon (the box's four corners) |
+| `geo:json` | GeoProperty, as it is |
+| a value null, holding an empty array anywhere, or an array of one | JsonProperty, `json` the value as it is (NGSI-LD takes neither null nor an empty array as a Property value, and its array of one is the element) |
+| metadata | Sub-Attributes, converted the same way (a metadata is never a Relationship) |
+| metadata `unitCode`, `observedAt` (a string) | `unitCode`, `observedAt` |
+| the builtin attribute `dateExpires` | the entity's `expiresAt` |
+| no entity type | type `Thing` |
+
+An NGSIv2 type the NGSI-LD attribute does not give back by its form - an application's own (`Temperature`),
+`Text` on a null value, `geo:point` - is the attribute's `valueType`. Reading, the plugin types an attribute
+without `valueType` by its form: a Property or JsonProperty by its value (`Number`, `Text`, `Boolean`,
+`StructuredValue`, `None`), a Relationship or ListRelationship `Relationship`, a TemporalProperty `DateTime`, a
+GeoProperty `geo:json`; a GeoProperty whose `valueType` is `geo:point`, `geo:line`, `geo:polygon` or `geo:box`
+shows its GeoJSON as that type's `"lat, lon"` points.
+
+`POST /v2/entities` answers 201 with `Location: /v2/entities/{id}?type={type}`. An entity that exists is a 422
+(`Already Exists`), or, with `options=upsert`, its attributes are appended - NGSI-LD's Append Entity Attributes,
+replacing those it has - and the answer is 204. `Fiware-Service` names the tenant, created if it does not exist;
+`Fiware-ServicePath` the entity's Scope: one path, no `#` (the root `/`, or none, is no Scope).
+
+`DELETE /v2/entities/{entityId}` deletes the entity in the tenant and, with a `Fiware-ServicePath` other than
+`/#`, only when it is in that path: else 404.
 
 ## Notifications in NGSIv2's formats
 

@@ -15,7 +15,10 @@
 
 #include "plugin/ApiPlugin.h"                           // ApiPlugin
 
+#include "corNgsild/LdOp.h"                             // LdOpCreateEntity, LdOpDeleteEntity
+
 #include "v2Notify.h"                                   // v2NotifyRender, v2NotifyCustomCheck
+#include "v2EntitiesWrite.h"                            // v2PostEntities, v2DeleteEntity
 #include "v2Entities.h"                                 // v2GetEntities, v2GetEntity, v2GetEntityAttrs, v2GetEntityAttr, v2GetEntityAttrValue
 #include "v2Problem.h"                                  // v2ProblemRender
 #include "v2Q.h"                                        // v2ParamHook
@@ -40,6 +43,8 @@
 #define V2_TYPES_PARAMS     (LD_PARAM_LIMIT | LD_PARAM_OFFSET | LD_PARAM_OPTIONS)
 #define V2_TYPE_PARAMS      (LD_PARAM_OPTIONS)
 #define V2_OPQUERY_PARAMS   (LD_PARAM_LIMIT | LD_PARAM_OFFSET | LD_PARAM_OPTIONS | LD_PARAM_ORDER_BY)
+#define V2_CREATE_PARAMS    (LD_PARAM_OPTIONS)
+#define V2_DELETE_PARAMS    (LD_PARAM_TYPE)
 
 
 
@@ -88,7 +93,14 @@ static CorRestServiceSimplified v2Services[] =
   { CorVerbGet, "/v2/entities/*/attrs/*/value", v2GetEntityAttrValue, V2_ATTR_PARAMS,     0, NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 }, .features = { .ownAccept = 1, .noLdContext = 1, .onIoThread = 1 } }, v2ProblemRender, v2ParamHook },
   { CorVerbGet, "/v2/types",                    v2GetTypes,           V2_TYPES_PARAMS,    0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
   { CorVerbGet, "/v2/types/*",                  v2GetType,            V2_TYPE_PARAMS,     0, NULL, { .features = { .noLdContext = 1 } },                                                                              v2ProblemRender, v2ParamHook },
-  { CorVerbPost, "/v2/op/query",                v2PostQuery,          V2_OPQUERY_PARAMS,  0, NULL, { .features = { .plainJsonBody = 1, .noLdContext = 1 } },                                                          v2ProblemRender, v2ParamHook }
+  { CorVerbPost, "/v2/op/query",                v2PostQuery,          V2_OPQUERY_PARAMS,  0, NULL, { .features = { .plainJsonBody = 1, .noLdContext = 1 } },                                                          v2ProblemRender, v2ParamHook },
+
+  //
+  // The writes: NGSI-LD's operation is the route's (ldOp) - what the broker checks the request against (authorization,
+  // registrations), as for the NGSI-LD route - its NGSIv2 body made NGSI-LD's by the routine (plainJsonBody)
+  //
+  { CorVerbPost,   "/v2/entities",   v2PostEntities, V2_CREATE_PARAMS, LdOpCreateEntity, NULL, { .features = { .plainJsonBody = 1, .noLdContext = 1 } },                                v2ProblemRender, v2ParamHook },
+  { CorVerbDelete, "/v2/entities/*", v2DeleteEntity, V2_DELETE_PARAMS, LdOpDeleteEntity, NULL, { .wildcards = { .uriAt0 = 1 }, .features = { .noLdContext = 1 } },                    v2ProblemRender, v2ParamHook }
 };
 
 

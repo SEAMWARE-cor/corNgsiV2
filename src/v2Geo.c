@@ -9,14 +9,20 @@
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
 #include <stdlib.h>                                     // strtod
+#include <stdio.h>                                      // snprintf
 #include <string.h>                                     // strcmp, strlen, memcpy, strchr, strncmp
 
+#include "corBase/corFloatTrim.h"                       // corFloatTrim
 #include "corAlloc/corAllocLib.h"                       // corAlloc
+#include "corTree/CorNode.h"                            // CorNode
+#include "corTree/corTreeBuilder.h"                     // corTreeArray, corTreeFloat, corTreeString, corTreeChildAdd
+#include "corTree/corTreeLookup.h"                      // corTreeLookup
 #include "corRest/CorRestState.h"                       // corRest
 #include "corNgsild/corNgsild.h"                        // corNgsild, ldParamHook
 #include "corNgsild/ldError.h"                          // ldError
 #include "corNgsild/LdProblem.h"                        // LD_ERROR_*
 #include "corNgsild/ldCheckGeo.h"                       // ldCheckGeoQuery
+#include "corNgsild/ldTermId.h"                         // ldNodeRename
 
 #include "v2Geo.h"                                      // Own interface
 
@@ -355,4 +361,249 @@ bool v2GeoSet(void)
   }
 
   return (corRest.out.problemType == NULL);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// lonLatNode - NGSIv2's "lat, lon" as GeoJSON's [lon, lat]; NULL: not a coordinate pair
+//
+static CorNode* lonLatNode(CorNode* stringP, CorAlloc* allocP)
+{
+  if ((stringP == NULL) || (stringP->type != CorString))
+    return NULL;
+
+  const char* start;
+  int         len;
+  double      lat;
+  double      lon;
+  const char* s = numberParse(stringP->value.s, ",", &start, &len, &lat);
+
+  if ((s == NULL) || (*s != ','))
+    return NULL;
+
+  s = numberParse(s + 1, ",", &start, &len, &lon);
+
+  if ((s == NULL) || (*s != 0) || (lat < -90) || (lat > 90) || (lon < -180) || (lon > 180))
+    return NULL;
+
+  CorNode* pairP = corTreeArray(allocP, NULL);
+
+  corTreeChildAdd(pairP, corTreeFloat(allocP, NULL, lon));
+  corTreeChildAdd(pairP, corTreeFloat(allocP, NULL, lat));
+
+  return pairP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2GeoValueToLd -
+//
+CorNode* v2GeoValueToLd(const char* v2Type, CorNode* valueP, CorAlloc* allocP)
+{
+  const char* geometry;
+  CorNode*    coordinatesP;
+
+  if (strcmp(v2Type, "geo:point") == 0)
+  {
+    geometry     = "Point";
+    coordinatesP = lonLatNode(valueP, allocP);
+
+    if (coordinatesP == NULL)
+      return NULL;
+  }
+  else
+  {
+    if ((valueP == NULL) || (valueP->type != CorArray))
+      return NULL;
+
+    int      points = 0;
+    CorNode* ringP  = corTreeArray(allocP, NULL);
+
+    for (CorNode* pointP = valueP->value.head; pointP != NULL; pointP = pointP->next)
+    {
+      CorNode* pairP = lonLatNode(pointP, allocP);
+
+      if (pairP == NULL)
+        return NULL;
+
+      corTreeChildAdd(ringP, pairP);
+      ++points;
+    }
+
+    if (strcmp(v2Type, "geo:line") == 0)
+    {
+      if (points < 2)
+        return NULL;
+
+      geometry     = "LineString";
+      coordinatesP = ringP;
+    }
+    else if (strcmp(v2Type, "geo:polygon") == 0)
+    {
+      if (points < 3)
+        return NULL;
+
+      //
+      // NGSIv2 asks for the ring closed, the last point the first; one that is not gets closed
+      //
+      CorNode* firstP = ringP->value.head;
+      CorNode* lastP  = ringP->value.tail;
+
+      if ((firstP->value.head->value.f != lastP->value.head->value.f) || (firstP->value.head->next->value.f != lastP->value.head->next->value.f))
+      {
+        CorNode* closeP = corTreeArray(allocP, NULL);
+
+        corTreeChildAdd(closeP, corTreeFloat(allocP, NULL, firstP->value.head->value.f));
+        corTreeChildAdd(closeP, corTreeFloat(allocP, NULL, firstP->value.head->next->value.f));
+        corTreeChildAdd(ringP, closeP);
+        ++points;
+      }
+
+      if (points < 4)
+        return NULL;
+
+      geometry     = "Polygon";
+      coordinatesP = corTreeArray(allocP, NULL);
+      corTreeChildAdd(coordinatesP, ringP);
+    }
+    else if (strcmp(v2Type, "geo:box") == 0)
+    {
+      if (points != 2)
+        return NULL;
+
+      double lon0 = ringP->value.head->value.head->value.f;
+      double lat0 = ringP->value.head->value.head->next->value.f;
+      double lon1 = ringP->value.tail->value.head->value.f;
+      double lat1 = ringP->value.tail->value.head->next->value.f;
+      double w    = (lon0 <= lon1) ? lon0 : lon1;
+      double e    = (lon0 <= lon1) ? lon1 : lon0;
+      double s    = (lat0 <= lat1) ? lat0 : lat1;
+      double n    = (lat0 <= lat1) ? lat1 : lat0;
+      double cornerV[5][2] = { { w, s }, { e, s }, { e, n }, { w, n }, { w, s } };   // the south-west corner first: v2GeoValueFromLd
+
+      ringP = corTreeArray(allocP, NULL);
+
+      for (int ix = 0; ix < 5; ix++)
+      {
+        CorNode* pairP = corTreeArray(allocP, NULL);
+
+        corTreeChildAdd(pairP, corTreeFloat(allocP, NULL, cornerV[ix][0]));
+        corTreeChildAdd(pairP, corTreeFloat(allocP, NULL, cornerV[ix][1]));
+        corTreeChildAdd(ringP, pairP);
+      }
+
+      geometry     = "Polygon";
+      coordinatesP = corTreeArray(allocP, NULL);
+      corTreeChildAdd(coordinatesP, ringP);
+    }
+    else
+      return NULL;
+  }
+
+  CorNode* geoP = corTreeObject(allocP, NULL);
+
+  ldNodeRename(coordinatesP, "coordinates");
+  corTreeChildAdd(geoP, corTreeString(allocP, "type", geometry));
+  corTreeChildAdd(geoP, coordinatesP);
+
+  return geoP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// numberOut - a GeoJSON number as text, the broker's JSON rendering of it
+//
+static int numberOut(char* out, CorNode* numberP)
+{
+  if (numberP->type == CorInt)
+    return snprintf(out, 32, "%lld", numberP->value.i);
+
+  corFloatTrim(out, numberP->value.f);
+  return strlen(out);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// latLonString - GeoJSON's [lon, lat] as NGSIv2's "lat, lon"; NULL: not a position
+//
+static CorNode* latLonString(CorNode* pairP, CorAlloc* allocP)
+{
+  if ((pairP == NULL) || (pairP->type != CorArray) || (pairP->value.head == NULL) || (pairP->value.head->next == NULL))
+    return NULL;
+
+  CorNode* lonP = pairP->value.head;
+  CorNode* latP = lonP->next;
+
+  if (((lonP->type != CorInt) && (lonP->type != CorFloat)) || ((latP->type != CorInt) && (latP->type != CorFloat)))
+    return NULL;
+
+  char* out = corAlloc(allocP, 136);
+  int   ix  = numberOut(out, latP);
+
+  out[ix++] = ',';
+  out[ix++] = ' ';
+  numberOut(&out[ix], lonP);
+
+  return corTreeString(allocP, NULL, out);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2GeoValueFromLd -
+//
+CorNode* v2GeoValueFromLd(const char* v2Type, CorNode* valueP, CorAlloc* allocP)
+{
+  if ((valueP == NULL) || (valueP->type != CorObject))
+    return NULL;
+
+  CorNode* typeP        = corTreeLookup(valueP, "type");
+  CorNode* coordinatesP = corTreeLookup(valueP, "coordinates");
+
+  if ((typeP == NULL) || (typeP->type != CorString) || (coordinatesP == NULL) || (coordinatesP->type != CorArray))
+    return NULL;
+
+  const char* geometry = typeP->value.s;
+
+  if (strcmp(v2Type, "geo:point") == 0)
+    return (strcmp(geometry, "Point") == 0) ? latLonString(coordinatesP, allocP) : NULL;
+
+  CorNode* pointsP;
+
+  if ((strcmp(v2Type, "geo:line") == 0) && (strcmp(geometry, "LineString") == 0))
+    pointsP = coordinatesP;
+  else if (((strcmp(v2Type, "geo:polygon") == 0) || (strcmp(v2Type, "geo:box") == 0)) && (strcmp(geometry, "Polygon") == 0))
+    pointsP = coordinatesP->value.head;
+  else
+    return NULL;
+
+  if ((pointsP == NULL) || (pointsP->type != CorArray))
+    return NULL;
+
+  CorNode* outP = corTreeArray(allocP, NULL);
+  int      ix   = 0;
+
+  for (CorNode* pairP = pointsP->value.head; pairP != NULL; pairP = pairP->next, ++ix)
+  {
+    if ((v2Type[4] == 'b') && (ix != 0) && (ix != 2))   // a box: its south-west and north-east corners (v2GeoValueToLd)
+      continue;
+
+    CorNode* pointP = latLonString(pairP, allocP);
+
+    if (pointP == NULL)
+      return NULL;
+
+    corTreeChildAdd(outP, pointP);
+  }
+
+  return outP;
 }
