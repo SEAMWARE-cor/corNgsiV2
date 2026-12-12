@@ -20,7 +20,7 @@
 // V2Projection - what an NGSIv2 read shows of an entity, beyond its attributes: from the URL parameters attrs and
 // metadata
 //
-// NGSIv2's builtin attributes (dateCreated, dateModified, dateExpires) and builtin metadata (dateCreated,
+// NGSIv2's builtin attributes (dateCreated, dateModified, dateExpires, servicePath; in a notification also alterationType) and builtin metadata (dateCreated,
 // dateModified; in a notification also previousValue and actionType) are shown only when asked for by name. Without the parameter metadata, or with '*' in it, every
 // metadata of the attribute is shown (mdAll); else only those of mdV.
 //
@@ -29,6 +29,8 @@ typedef struct V2Projection
   bool   dateCreated;      // the builtin attributes: the entity's createdAt, modifiedAt, expiresAt
   bool   dateModified;
   bool   dateExpires;
+  bool   servicePath;      // the builtin attribute servicePath: the entity's Scope ("/" with none)
+  bool   alterationType;   // notifications only: the kind of change (x-ngsiv2-alterationType, from the broker)
   bool   mdDateCreated;    // the builtin metadata: the attribute's createdAt, modifiedAt
   bool   mdDateModified;
   bool   mdPreviousValue;  // notifications only: the attribute's value before the change (showChanges' previous<X>)

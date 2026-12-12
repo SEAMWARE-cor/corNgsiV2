@@ -319,7 +319,7 @@ Content-Type: application/json
   "dateExpires": {
     "metadata": {},
     "type": "DateTime",
-    "value": "2040-01-01T00:00:00Z"
+    "value": "2040-01-01T00:00:00.000Z"
   },
   "id": "urn:ngsi-ld:T:E1",
   "type": "T"

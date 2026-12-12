@@ -29,6 +29,7 @@ static const char* builtinAttr(const char* name, int len)
   if ((len == 11) && (strncmp(name, "dateCreated",  11) == 0))  return "createdAt";
   if ((len == 12) && (strncmp(name, "dateModified", 12) == 0))  return "modifiedAt";
   if ((len == 11) && (strncmp(name, "dateExpires",  11) == 0))  return "expiresAt";
+  if ((len == 11) && (strncmp(name, "servicePath",  11) == 0))  return "scope";
 
   return NULL;
 }
@@ -41,8 +42,8 @@ static const char* builtinAttr(const char* name, int len)
 //
 // NGSI-LD's attrs on a query selects too: only the entities with one of the attributes. NGSIv2's only projects - an
 // entity without any of them is given with its id and type - and that is NGSI-LD's pick: "id,type,<attrs>".
-// A builtin attribute is the entity member it shows (dateCreated: createdAt, ...), which the broker gives with
-// sysAttrs. '*' is every attribute: no pick (the builtin attributes beside it are taken from the entity as it comes).
+// A builtin attribute is the entity member it shows (dateCreated: createdAt, ..., servicePath: scope); the times the
+// broker gives with sysAttrs. '*' is every attribute: no pick (the builtin attributes beside it are taken from the entity as it comes).
 //
 void v2AttrsHook(const char* value)
 {
@@ -63,7 +64,8 @@ void v2AttrsHook(const char* value)
 
     if (member != NULL)
     {
-      corNgsild.sysAttrs = true;
+      if (member[0] != 's')                                    // the times: sysAttrs; the Scope is always there
+        corNgsild.sysAttrs = true;
       tokenP   = member;
       tokenLen = strlen(member);
     }
@@ -199,6 +201,8 @@ void v2ProjectionGet(V2Projection* projP, CorAlloc* allocP)
   projP->dateCreated    = v2ParamListHas("attrs", "dateCreated");
   projP->dateModified   = v2ParamListHas("attrs", "dateModified");
   projP->dateExpires    = v2ParamListHas("attrs", "dateExpires");
+  projP->servicePath    = v2ParamListHas("attrs", "servicePath");
+  projP->alterationType = false;
   projP->mdDateCreated  = v2ParamListHas("metadata", "dateCreated");
   projP->mdDateModified = v2ParamListHas("metadata", "dateModified");
   projP->mdAll          = (metadata == NULL) || v2ParamListHas("metadata", "*");

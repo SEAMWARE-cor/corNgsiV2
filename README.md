@@ -298,6 +298,19 @@ Refused (400): anything but a boolean; and `true` with an NGSI-LD format (NGSI-L
 `notification.attributes`, or with `x-ngsiv2-onlyChangedAttrs` (that leaves out attributes the entity has: null would say
 it has not).
 
+### Builtin attributes
+
+`notification.attrs` (`notification.attributes`) naming a builtin attribute shows it, also with `onlyChangedAttrs`:
+
+| Name | The attribute |
+|---|---|
+| `dateCreated`, `dateModified`, `dateExpires` | the entity's `createdAt`, `modifiedAt`, `expiresAt` (`DateTime`, three decimals) |
+| `servicePath` | the entity's Scope, `/` with none (`Text`) |
+| `alterationType` | the kind of change (`Text`): `entityCreate`; `entityChange` - an update that changed a value, a type or a sub-attribute; `entityUpdate` - an update that changed nothing (written again); `entityDelete` |
+
+`attrs` naming builtin attributes only gives the entity's id and type and those. An entity deleted is notified as it
+was before the delete, its attributes as `attrs` chooses them.
+
 ### Metadata
 
 NGSIv2's `notification.metadata` is the notification member `x-ngsiv2-metadata`: the metadata the notification
@@ -306,7 +319,7 @@ but the builtin ones. The builtin ones are shown only when named:
 
 | Name | The metadata |
 |---|---|
-| `dateCreated`, `dateModified` | the attribute's `createdAt`, `modifiedAt` (`DateTime`) |
+| `dateCreated`, `dateModified` | the attribute's `createdAt`, `modifiedAt` (`DateTime`, three decimals) |
 | `previousValue` | the attribute's value before the change, typed as the attribute was; on an attribute the change wrote that had one (not on one created) |
 | `actionType` | how the change wrote the attribute (`Text`): `append` created (every attribute of an entity created), `update` written, `delete` deleted (every attribute of an entity deleted); on an attribute the change did not write, none |
 
@@ -371,7 +384,8 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
 - **`attrs`** only chooses the attributes shown (NGSI-LD's `pick`): an entity with none of them is shown with
   its id and type. `*` is every attribute.
 - **Builtin attributes**: `dateCreated`, `dateModified` and `dateExpires` are the entity's `createdAt`,
-  `modifiedAt` and `expiresAt`, shown (type `DateTime`) when `attrs` names them, and usable in `q` and `orderBy`.
+  `modifiedAt` and `expiresAt`, shown (type `DateTime`, three decimals: `2026-12-12T19:33:27.935Z`) when `attrs` names
+  them, and usable in `q` and `orderBy`; `servicePath` (type `Text`) is the entity's Scope, `/` with none.
 - **`metadata`** chooses the metadata shown: by name, `*` for all; without it, all. The builtin metadata
   `dateCreated` and `dateModified` (the attribute's `createdAt`, `modifiedAt`) are shown when named, and usable in
   `mq`.
