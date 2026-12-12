@@ -18,6 +18,7 @@
 #include "corTree/corTreeClone.h"                       // corTreeClone
 #include "corJsonld/corLdExpandTree.h"                  // corLdExpandTree
 #include "corJsonld/corLdCompact.h"                     // corLdCompact
+#include "corJsonld/corLdInit.h"                        // corLdCoreContext
 #include "corJsonld/corLdExpand.h"                      // corLdExpand
 #include "corRest/CorRestState.h"                       // corRest
 #include "corNgsild/corNgsild.h"                        // corNgsild
@@ -253,24 +254,55 @@ static char** attrNamesOf(CorNode* attrsP)
 // -----------------------------------------------------------------------------
 //
 // metadataKeep - NGSIv2's update leaves the metadata it does not name: those of the attribute as stored (oldAttrP)
-//                that the new one (newAttrP) has not, moved into it - its sub-attributes, unitCode and observedAt
+//                that the new one (newAttrP) has not, moved into it - its sub-attributes, unitCode and observedAt. The
+//                metadata unitCode is NGSI-LD's unitCode or the sub-attribute v2UnitCodeToLd makes: one metadata, and
+//                moved as v2UnitCodeToLd puts it on the new attribute's type.
 //
 static void metadataKeep(CorNode* newAttrP, CorNode* oldAttrP)
 {
-  CorNode* memberP = oldAttrP->value.head;
+  bool     newHasUnit = (corTreeLookup(newAttrP, "unitCode") != NULL) || (corTreeLookup(newAttrP, "https://uri.fiware.org/ns/v2#unitCode") != NULL);
+  CorNode* memberP    = oldAttrP->value.head;
 
   while (memberP != NULL)
   {
     CorNode* nextP  = memberP->next;
     int      termId = ldTermId(memberP);
-    bool     isMd   = (termId == CorTermUnitCode) || (termId == CorTermObservedAt) ||
-                      ((memberP->type == CorObject) && (v2LdValueKeyIs(memberP) == false));
+    bool     isUnit = (termId == CorTermUnitCode) || ((memberP->name != NULL) && (strcmp(memberP->name, "https://uri.fiware.org/ns/v2#unitCode") == 0));
+    bool     isMd   = isUnit || (termId == CorTermObservedAt) || ((memberP->type == CorObject) && (v2LdValueKeyIs(memberP) == false));
 
-    if ((isMd == true) && (corTreeLookup(newAttrP, memberP->name) == NULL))
+    if ((isMd == false) || ((isUnit == true) && (newHasUnit == true)) || ((isUnit == false) && (corTreeLookup(newAttrP, memberP->name) != NULL)))
     {
-      corTreeChildRemove(oldAttrP, memberP);
-      corTreeChildAdd(newAttrP, memberP);
+      memberP = nextP;
+      continue;
     }
+
+    corTreeChildRemove(oldAttrP, memberP);
+
+    if (isUnit == true)
+    {
+      //
+      // The unitCode's value (and NGSIv2 type) as the update would have written it: v2UnitCodeToLd decides where it goes
+      //
+      CorNode* valueP = memberP;
+      CorNode* vtP    = NULL;
+
+      if (memberP->type == CorObject)
+      {
+        valueP = corTreeLookup(memberP, "value");
+        vtP    = corTreeLookup(memberP, "valueType");
+        if (valueP != NULL)
+          corTreeChildRemove(memberP, valueP);
+      }
+
+      if (valueP != NULL)
+      {
+        const char* v2Type = ((vtP != NULL) && (vtP->type == CorString)) ? corLdCompact(corLdCoreContext(), vtP->value.s, corRest.kallocP) : v2TypeOf("Property", valueP);
+
+        v2UnitCodeToLd(newAttrP, v2Type, valueP, corRest.kallocP);
+      }
+    }
+    else
+      corTreeChildAdd(newAttrP, memberP);
 
     memberP = nextP;
   }

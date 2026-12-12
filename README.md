@@ -56,7 +56,9 @@ A written NGSIv2 entity is stored as the NGSI-LD entity the migration makes of a
 | `geo:json` | GeoProperty, as it is |
 | a value null, holding an empty array anywhere, or an array of one | JsonProperty, `json` the value as it is (NGSI-LD takes neither null nor an empty array as a Property value, and its array of one is the element) |
 | metadata | Sub-Attributes, converted the same way (a metadata is never a Relationship) |
-| metadata `unitCode`, `observedAt` (a string) | `unitCode`, `observedAt` |
+| metadata `observedAt` (a string) | `observedAt` |
+| metadata `unitCode`: a string, on an attribute stored as a Property | `unitCode` |
+| metadata `unitCode`: on any other attribute (NGSI-LD gives only a Property and a ListProperty a `unitCode`), or a value no string | the Sub-Attribute `https://uri.fiware.org/ns/v2#unitCode` |
 | the builtin attribute `dateExpires` | the entity's `expiresAt` |
 | no entity type | type `Thing` |
 
@@ -294,7 +296,8 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
   (`Relationship`, `LanguageProperty`, ...).
 - **Attribute value**: whatever member held the value: `value`, `object`, `languageMap`, `valueList`, ...
 - **Metadata**: the sub-attributes, each shown the same way, and `observedAt` (`DateTime`) and
-  `unitCode` (`Text`).
+  `unitCode` (`Text`). The sub-attribute `https://uri.fiware.org/ns/v2#unitCode` is the metadata `unitCode` too;
+  `mq=attr.unitCode...` selects on either form.
 - **Instances** of an attribute: NGSIv2 has no `datasetId` - only the default instance (none) is shown. An attribute
   with no default instance, only instances with a `datasetId`, is not shown (`/attrs/{attrName}`: 404). `q` and `mq`
   see the default instance only, too: such an attribute is not there (`q=humidity` does not match, `q=!humidity`

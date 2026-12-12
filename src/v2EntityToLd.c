@@ -195,9 +195,36 @@ static CorNode* ldAttrMake(const char* name, const char* v2Type, CorNode* valueP
 
 // -----------------------------------------------------------------------------
 //
+// v2UnitCodeToLd -
+//
+bool v2UnitCodeToLd(CorNode* attrP, const char* v2Type, CorNode* valueP, CorAlloc* allocP)
+{
+  CorNode*    typeP  = corTreeLookup(attrP, "type");
+  const char* ldType = ((typeP != NULL) && (typeP->type == CorString)) ? typeP->value.s : "Property";
+
+  if ((valueP->type == CorString) && ((strcmp(ldType, "Property") == 0) || (strcmp(ldType, "ListProperty") == 0)))
+  {
+    ldNodeRename(valueP, "unitCode");
+    corTreeChildAdd(attrP, valueP);
+    return true;
+  }
+
+  CorNode* subAttrP = ldAttrMake("https://uri.fiware.org/ns/v2#unitCode", v2Type, valueP, true, allocP);
+
+  if (subAttrP == NULL)
+    return false;
+
+  corTreeChildAdd(attrP, subAttrP);
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // metadataToLd - an NGSIv2 attribute's metadata as the sub-attributes of the NGSI-LD attribute attrP
 //
-// unitCode (a string) is NGSI-LD's unitCode, observedAt (a string) its observedAt - as NGSIv2 shows them
+// unitCode as v2UnitCodeToLd puts it, observedAt (a string) NGSI-LD's observedAt - as NGSIv2 shows them
 // (v2EntityFromLd.c); every other metadata a sub-attribute, made as an attribute is (ldAttrMake).
 //
 static bool metadataToLd(CorNode* attrP, CorNode* metadataP, CorAlloc* allocP)
@@ -255,7 +282,12 @@ static bool metadataToLd(CorNode* attrP, CorNode* metadataP, CorAlloc* allocP)
 
     const char* v2Type = (typeP != NULL) ? typeP->value.s : v2DefaultType(valueP);
 
-    if (((strcmp(mdP->name, "unitCode") == 0) || (strcmp(mdP->name, "observedAt") == 0)) && (valueP->type == CorString))
+    if (strcmp(mdP->name, "unitCode") == 0)
+    {
+      if (v2UnitCodeToLd(attrP, v2Type, valueP, allocP) == false)
+        return false;
+    }
+    else if ((strcmp(mdP->name, "observedAt") == 0) && (valueP->type == CorString))
     {
       ldNodeRename(valueP, mdP->name);
       corTreeChildAdd(attrP, valueP);

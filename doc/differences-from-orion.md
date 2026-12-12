@@ -79,6 +79,7 @@ an NGSI-LD entity can have several types.
 | LanguageProperty | `LanguageProperty`, the language map as value |
 | sub-attributes | metadata, each with its own type and value |
 | `observedAt`, `unitCode` | metadata `observedAt` (`DateTime`) and `unitCode` (`Text`) |
+| the sub-attribute `https://uri.fiware.org/ns/v2#unitCode` | metadata `unitCode` - how an NGSIv2 `unitCode` is kept on an attribute NGSI-LD gives no `unitCode` (any but a Property and a ListProperty) |
 | an attribute with several instances (`datasetId`) | the default instance, else the first |
 | an entity with several types | its first type |
 

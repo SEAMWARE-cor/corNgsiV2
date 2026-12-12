@@ -1,0 +1,303 @@
+#
+# FILE            v2_unitcode.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# NGSIv2's metadata unitCode on any attribute. A string on an attribute stored as an NGSI-LD Property is NGSI-LD's
+# unitCode; on any other (a null value: a JsonProperty, a geo:point: a GeoProperty), or a value no string, it is the
+# sub-attribute https://uri.fiware.org/ns/v2#unitCode - read back as the metadata unitCode either way, kept by an update
+# that changes the attribute's NGSI-LD type (moved between the two forms), and selected by mq attr.unitCode.
+#
+--NAME--
+ngsiv2 - metadata unitCode on every attribute type
+
+--TAGS--
+ngsiv2 create update
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. Create U1: t (Number), nul (null), pos (geo:point), num (unitCode a Number) - each with a unitCode"
+echo "====================================================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:T:U1", "type": "T", "t": { "value": 1, "metadata": { "unitCode": { "value": "CEL" } } }, "nul": { "value": null, "metadata": { "unitCode": { "value": "CEL" } } }, "pos": { "type": "geo:point", "value": "40.4, -3.7", "metadata": { "unitCode": { "value": "MTR" } } }, "num": { "value": 1, "metadata": { "unitCode": { "type": "Number", "value": 7 } } } }'
+echo
+echo
+
+
+echo "02. GET U1 - every unitCode a metadata; GET U1 metadata=unitCode attrs=nul"
+echo "=========================================================================="
+v2Get 'entities/urn:ngsi-ld:T:U1'
+v2Get 'entities/urn:ngsi-ld:T:U1?attrs=nul&metadata=unitCode'
+echo
+echo
+
+
+echo "03. The NGSI-LD entity: t's unitCode the member, the others the sub-attribute"
+echo "============================================================================="
+ldGet 'entities/urn:ngsi-ld:T:U1'
+echo
+echo
+
+
+echo "04. mq: nul.unitCode==CEL, t.unitCode==CEL - U1; nul.unitCode==KEL - none; !nul.unitCode - none; !x.unitCode - U1"
+echo "=================================================================================================================="
+v2Get 'entities?mq=nul.unitCode==CEL&attrs=none'
+v2Get 'entities?mq=t.unitCode==CEL&attrs=none'
+v2Get 'entities?mq=nul.unitCode==KEL&attrs=none'
+v2Get 'entities?mq=!nul.unitCode&attrs=none'
+v2Get 'entities?mq=!x.unitCode&attrs=none'
+echo
+echo
+
+
+echo "05. PATCH keyValues: t null (a JsonProperty now), nul 5 (a Property now) - 204; both keep their unitCode"
+echo "========================================================================================================"
+v2Send PATCH 'entities/urn:ngsi-ld:T:U1/attrs?options=keyValues' '{ "t": null, "nul": 5 }'
+v2Get 'entities/urn:ngsi-ld:T:U1?attrs=t,nul'
+ldGet 'entities/urn:ngsi-ld:T:U1?pick=t,nul'
+echo
+echo
+
+
+echo "06. PATCH nul with its own unitCode KEL - 204; GET nul"
+echo "======================================================"
+v2Send PATCH 'entities/urn:ngsi-ld:T:U1/attrs' '{ "nul": { "value": 6, "metadata": { "unitCode": { "value": "KEL" } } } }'
+v2Get 'entities/urn:ngsi-ld:T:U1?attrs=nul'
+ldGet 'entities/urn:ngsi-ld:T:U1?pick=nul'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. Create U1: t (Number), nul (null), pos (geo:point), num (unitCode a Number) - each with a unitCode
+=====================================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:T:U1?type=T
+
+
+02. GET U1 - every unitCode a metadata; GET U1 metadata=unitCode attrs=nul
+==========================================================================
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:U1",
+  "nul": {
+    "metadata": {
+      "unitCode": {
+        "type": "Text",
+        "value": "CEL"
+      }
+    },
+    "type": "None",
+    "value": null
+  },
+  "num": {
+    "metadata": {
+      "unitCode": {
+        "type": "Number",
+        "value": 7
+      }
+    },
+    "type": "Number",
+    "value": 1
+  },
+  "pos": {
+    "metadata": {
+      "unitCode": {
+        "type": "Text",
+        "value": "MTR"
+      }
+    },
+    "type": "geo:point",
+    "value": "40.4, -3.7"
+  },
+  "t": {
+    "metadata": {
+      "unitCode": {
+        "type": "Text",
+        "value": "CEL"
+      }
+    },
+    "type": "Number",
+    "value": 1
+  },
+  "type": "T"
+}
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:U1",
+  "nul": {
+    "metadata": {
+      "unitCode": {
+        "type": "Text",
+        "value": "CEL"
+      }
+    },
+    "type": "None",
+    "value": null
+  },
+  "type": "T"
+}
+
+
+03. The NGSI-LD entity: t's unitCode the member, the others the sub-attribute
+=============================================================================
+200
+{
+  "id": "urn:ngsi-ld:T:U1",
+  "nul": {
+    "https://uri.fiware.org/ns/v2#unitCode": {
+      "type": "Property",
+      "value": "CEL"
+    },
+    "json": null,
+    "type": "JsonProperty"
+  },
+  "num": {
+    "https://uri.fiware.org/ns/v2#unitCode": {
+      "type": "Property",
+      "value": 7
+    },
+    "type": "Property",
+    "value": 1
+  },
+  "pos": {
+    "https://uri.fiware.org/ns/v2#unitCode": {
+      "type": "Property",
+      "value": "MTR"
+    },
+    "type": "GeoProperty",
+    "value": {
+      "coordinates": [
+        -3.7,
+        40.4
+      ],
+      "type": "Point"
+    },
+    "valueType": "geo:point"
+  },
+  "t": {
+    "type": "Property",
+    "unitCode": "CEL",
+    "value": 1
+  },
+  "type": "T"
+}
+
+
+04. mq: nul.unitCode==CEL, t.unitCode==CEL - U1; nul.unitCode==KEL - none; !nul.unitCode - none; !x.unitCode - U1
+==================================================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:T:U1",
+    "type": "T"
+  }
+]
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:T:U1",
+    "type": "T"
+  }
+]
+200
+Content-Type: application/json
+[]
+200
+Content-Type: application/json
+[]
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:T:U1",
+    "type": "T"
+  }
+]
+
+
+05. PATCH keyValues: t null (a JsonProperty now), nul 5 (a Property now) - 204; both keep their unitCode
+========================================================================================================
+204
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:U1",
+  "nul": {
+    "metadata": {
+      "unitCode": {
+        "type": "Text",
+        "value": "CEL"
+      }
+    },
+    "type": "Number",
+    "value": 5
+  },
+  "t": {
+    "metadata": {
+      "unitCode": {
+        "type": "Text",
+        "value": "CEL"
+      }
+    },
+    "type": "None",
+    "value": null
+  },
+  "type": "T"
+}
+200
+{
+  "nul": {
+    "type": "Property",
+    "unitCode": "CEL",
+    "value": 5
+  },
+  "t": {
+    "https://uri.fiware.org/ns/v2#unitCode": {
+      "type": "Property",
+      "value": "CEL"
+    },
+    "json": null,
+    "type": "JsonProperty"
+  }
+}
+
+
+06. PATCH nul with its own unitCode KEL - 204; GET nul
+======================================================
+204
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:U1",
+  "nul": {
+    "metadata": {
+      "unitCode": {
+        "type": "Text",
+        "value": "KEL"
+      }
+    },
+    "type": "Number",
+    "value": 6
+  },
+  "type": "T"
+}
+200
+{
+  "nul": {
+    "type": "Property",
+    "unitCode": "KEL",
+    "value": 6
+  }
+}
+
+
