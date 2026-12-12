@@ -8,7 +8,7 @@
 //
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
-#include <string.h>                                     // strcmp, strncmp
+#include <string.h>                                     // strcmp, strncmp, strstr, strpbrk
 
 #include "corAlloc/CorAlloc.h"                          // CorAlloc
 #include "corTree/CorNode.h"                            // CorNode, Cor*
@@ -16,6 +16,7 @@
 #include "corTree/corTreeChildReplace.h"                // corTreeChildReplace
 #include "corTree/corTreeLookup.h"                      // corTreeLookup
 #include "corNgsild/ldError.h"                          // ldError
+#include "corNgsild/ldNameContentCheck.h"               // ldIsValidName
 #include "corNgsild/LdProblem.h"                        // LD_ERROR_*
 #include "corNgsild/ldCheckUri.h"                       // ldUriValid
 #include "corNgsild/ldTermId.h"                         // ldNodeRename
@@ -195,6 +196,23 @@ static CorNode* ldAttrMake(const char* name, const char* v2Type, CorNode* valueP
 
 // -----------------------------------------------------------------------------
 //
+// nameValid - a name an NGSIv2 write may give (entity type, attribute, metadata): an NGSI-LD name (ldIsValidName) with
+//             no '.' and no '-', or an IRI. The broker tolerates the two (TS 104 175 5.2.2.3 is a SHOULD); NGSIv2 may
+//             not: in its q a '.' is a path, and the migration renames such names (orionExport.py validName) - the
+//             same rule on both roads into the database.
+//
+static bool nameValid(const char* name)
+{
+  if (ldIsValidName(name) == false)
+    return false;
+
+  return (strstr(name, "://") != NULL) || (strpbrk(name, ".-") == NULL);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2UnitCodeToLd -
 //
 bool v2UnitCodeToLd(CorNode* attrP, const char* v2Type, CorNode* valueP, CorAlloc* allocP)
@@ -244,6 +262,12 @@ static bool metadataToLd(CorNode* attrP, CorNode* metadataP, CorAlloc* allocP)
     if (reservedIs(mdP->name, reservedMetadataNameV) == true)
     {
       ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "'%s': metadata name '%s' is reserved", attrP->name, mdP->name);
+      return false;
+    }
+
+    if (nameValid(mdP->name) == false)
+    {
+      ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "'%s': metadata name '%s': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI", attrP->name, mdP->name);
       return false;
     }
 
@@ -321,6 +345,12 @@ CorNode* v2AttrToLd(CorNode* v2AttrP, bool keyValues, CorAlloc* allocP)
   if (reservedIs(name, reservedAttrNameV) == true)
   {
     ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "attribute name '%s' is reserved", name);
+    return NULL;
+  }
+
+  if (nameValid(name) == false)
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "attribute name '%s': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI", name);
     return NULL;
   }
 
@@ -501,6 +531,11 @@ bool v2EntityToLd(CorNode* entityP, bool keyValues, CorAlloc* allocP)
   else if ((typeP->type != CorString) || (typeP->value.s[0] == 0))
   {
     ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "entity type must be a non-empty string");
+    return false;
+  }
+  else if (nameValid(typeP->value.s) == false)
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "entity type '%s': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI", typeP->value.s);
     return false;
   }
 
