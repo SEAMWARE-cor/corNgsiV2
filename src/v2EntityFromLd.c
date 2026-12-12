@@ -180,15 +180,60 @@ static bool metadataAsked(V2Projection* projP, const char* name)
 
 // -----------------------------------------------------------------------------
 //
+// dateTimeMillis - a builtin DateTime (the broker's times, an entity's expiresAt) in Orion's form: the fraction exactly
+//                  three digits, "2026-12-12T19:33:27.935Z" - cut or padded with zeros. Not an ISO DateTime string: as it is
+//
+static void dateTimeMillis(CorNode* nodeP, CorAlloc* allocP)
+{
+  if ((nodeP == NULL) || (nodeP->type != CorString))
+    return;
+
+  const char* s   = nodeP->value.s;
+  int         len = strlen(s);
+
+  if ((len < 20) || (s[len - 1] != 'Z') || (s[10] != 'T'))
+    return;
+
+  const char* dotP  = strchr(s, '.');
+  int         whole = (dotP != NULL) ? (int) (dotP - s) : len - 1;   // up to the seconds
+  char*       out   = corAlloc(allocP, whole + sizeof(".000Z"));
+  int         ix    = whole;
+
+  memcpy(out, s, whole);
+  out[ix++] = '.';
+
+  for (int dIx = 0; dIx < 3; dIx++)
+  {
+    char c = '0';
+
+    if ((dotP != NULL) && (dotP + 1 + dIx < &s[len - 1]))
+      c = dotP[1 + dIx];
+
+    out[ix++] = c;
+  }
+
+  out[ix++] = 'Z';
+  out[ix]   = 0;
+
+  nodeP->value.s = out;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // builtinAttr - an NGSIv2 builtin attribute (DateTime) named 'name', from an entity member (createdAt, ...) already
 // out of the entity; NULL: not asked for
 //
 // keyValues: the attribute is its value.
 //
-static CorNode* builtinAttr(CorNode* memberP, bool asked, const char* name, bool keyValues, CorAlloc* allocP)
+static CorNode* builtinAttr(CorNode* memberP, bool asked, const char* name, const char* type, bool keyValues, CorAlloc* allocP)
 {
   if (asked == false)
     return NULL;
+
+  if (strcmp(type, "DateTime") == 0)
+    dateTimeMillis(memberP, allocP);
 
   if (keyValues)
   {
@@ -196,7 +241,7 @@ static CorNode* builtinAttr(CorNode* memberP, bool asked, const char* name, bool
     return memberP;
   }
 
-  CorNode* attrP = metadataItem(allocP, name, "DateTime", memberP);
+  CorNode* attrP = metadataItem(allocP, name, type, memberP);
 
   corTreeChildAdd(attrP, corTreeObject(allocP, "metadata"));
 
@@ -351,9 +396,15 @@ static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, V2Projection* projP,
     if (isMetadata == false)
     {
       if ((termId == CorTermCreatedAt) && (projP->mdDateCreated == true))
+      {
+        dateTimeMillis(memberP, allocP);
         corTreeChildAdd(metadataP, metadataItem(allocP, "dateCreated", "DateTime", memberP));
+      }
       else if ((termId == CorTermModifiedAt) && (projP->mdDateModified == true))
+      {
+        dateTimeMillis(memberP, allocP);
         corTreeChildAdd(metadataP, metadataItem(allocP, "dateModified", "DateTime", memberP));
+      }
       else if (previousKeyIs(termId))
       {
         if (projP->mdPreviousValue == true)
@@ -447,7 +498,8 @@ void v2EntityFromLd(CorNode* entityP, bool keyValues, V2Projection* projP, CorAl
   if ((entityP == NULL) || (entityP->type != CorObject))
     return;
 
-  CorNode* builtinV[3] = { NULL, NULL, NULL };   // dateCreated, dateModified, dateExpires: after the attributes
+  CorNode* builtinV[5] = { NULL, NULL, NULL, NULL, NULL };   // dateCreated, dateModified, dateExpires, servicePath,
+                                                              // alterationType: after the attributes
   CorNode* memberP     = entityP->value.head;
 
   while (memberP != NULL)
@@ -484,18 +536,37 @@ void v2EntityFromLd(CorNode* entityP, bool keyValues, V2Projection* projP, CorAl
       corTreeChildRemove(entityP, memberP);
 
       if (termId == CorTermCreatedAt)
-        builtinV[0] = builtinAttr(memberP, projP->dateCreated, "dateCreated", keyValues, allocP);
+        builtinV[0] = builtinAttr(memberP, projP->dateCreated, "dateCreated", "DateTime", keyValues, allocP);
       else if (termId == CorTermModifiedAt)
-        builtinV[1] = builtinAttr(memberP, projP->dateModified, "dateModified", keyValues, allocP);
+        builtinV[1] = builtinAttr(memberP, projP->dateModified, "dateModified", "DateTime", keyValues, allocP);
       else
-        builtinV[2] = builtinAttr(memberP, projP->dateExpires, "dateExpires", keyValues, allocP);
+        builtinV[2] = builtinAttr(memberP, projP->dateExpires, "dateExpires", "DateTime", keyValues, allocP);
 
       memberP = nextP;
       continue;
     }
 
     //
-    // Not an attribute: scope (Fiware-ServicePath is to come), @context, ...
+    // The builtin attributes servicePath (the Scope, the first of several) and, in a notification, alterationType
+    //
+    if ((termId == CorTermScope) && (projP->servicePath == true))
+    {
+      CorNode* pathP = ((memberP->type == CorArray) && (memberP->value.head != NULL)) ? memberP->value.head : memberP;
+
+      if (pathP->type == CorString)
+        builtinV[3] = builtinAttr(corTreeString(allocP, NULL, pathP->value.s), true, "servicePath", "Text", keyValues, allocP);
+    }
+
+    if ((memberP->name != NULL) && (strcmp(memberP->name, "x-ngsiv2-alterationType") == 0))
+    {
+      corTreeChildRemove(entityP, memberP);
+      builtinV[4] = builtinAttr(memberP, projP->alterationType, "alterationType", "Text", keyValues, allocP);
+      memberP = nextP;
+      continue;
+    }
+
+    //
+    // Not an attribute: scope, @context, ...
     //
     if ((memberP->name[0] == '@') || (termId == CorTermScope) || ((memberP->type != CorObject) && (memberP->type != CorArray)))
     {
@@ -544,7 +615,10 @@ void v2EntityFromLd(CorNode* entityP, bool keyValues, V2Projection* projP, CorAl
     memberP = nextP;
   }
 
-  for (int ix = 0; ix < 3; ix++)
+  if ((projP->servicePath == true) && (builtinV[3] == NULL))   // no Scope: the root
+    builtinV[3] = builtinAttr(corTreeString(allocP, NULL, "/"), true, "servicePath", "Text", keyValues, allocP);
+
+  for (int ix = 0; ix < 5; ix++)
   {
     if (builtinV[ix] != NULL)
       corTreeChildAdd(entityP, builtinV[ix]);

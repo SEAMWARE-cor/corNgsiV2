@@ -305,11 +305,15 @@ Ngsiv2-AttrsFormat: normalized
             "value": 1013
           }
         },
-        "type": "Text",
-        "value": "urn:ngsi-ld:null"
+        "type": "Number",
+        "value": 1013
       },
       "temperature": {
         "metadata": {
+          "accuracy": {
+            "type": "Number",
+            "value": 0.6
+          },
           "actionType": {
             "type": "Text",
             "value": "delete"
@@ -319,8 +323,8 @@ Ngsiv2-AttrsFormat: normalized
             "value": 22
           }
         },
-        "type": "Text",
-        "value": "urn:ngsi-ld:null"
+        "type": "Number",
+        "value": 22
       },
       "type": "Room"
     }
@@ -343,11 +347,11 @@ Ngsiv2-AttrsFormat: normalized
         "metadata": {
           "dateCreated": {
             "type": "DateTime",
-            "value": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)"
+            "value": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z)"
           },
           "dateModified": {
             "type": "DateTime",
-            "value": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)"
+            "value": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z)"
           }
         },
         "type": "Number",
@@ -366,11 +370,11 @@ Ngsiv2-AttrsFormat: normalized
           },
           "dateCreated": {
             "type": "DateTime",
-            "value": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)"
+            "value": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z)"
           },
           "dateModified": {
             "type": "DateTime",
-            "value": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)"
+            "value": "REGEX(20[23][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z)"
           }
         },
         "type": "Number",

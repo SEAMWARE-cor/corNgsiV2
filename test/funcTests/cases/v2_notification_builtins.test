@@ -1,0 +1,348 @@
+#
+# FILE            v2_notification_builtins.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# NGSIv2's builtin attributes in a notification - shown when notification.attrs names them: alterationType (the kind
+# of change: entityCreate, entityChange, entityUpdate - written again, nothing changed - entityDelete), dateCreated,
+# dateModified, dateExpires (Orion's DateTime form, three decimals), servicePath (the Scope, "/" with none). An entity
+# deleted is notified as it was. attrs naming builtins only: the entity's id and type and those. GET takes the builtin
+# servicePath too. The broker's times are shown as <time> - the pattern, 202x and three decimals, is the check; the
+# subscription ids as <subId>.
+#
+--NAME--
+ngsiv2 - builtin attributes in notifications: alterationType, dateCreated, dateModified, dateExpires, servicePath
+
+--TAGS--
+ngsiv2 subscription notification
+
+--INIT--
+brokerStart
+receiverStart
+
+--RUN--
+timesMasked() {
+  sed -E 's/202[0-9]-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z/<time>/g; s/"[0-9a-f]{8}:[0-9]{4}"/"<subId>"/g'
+}
+
+v2sub() {
+  curl -s -D "$V2_TEST_DIR/sub.h" -o /dev/null -w '%{http_code}\n' "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -H 'Fiware-ServicePath: /#' -d "$1"
+  SUB_ID=$(grep -i '^Location:' "$V2_TEST_DIR/sub.h" | tr -d '\r' | sed 's|.*/||')
+}
+
+notified() {
+  receiverWait 1
+  receiverDump | timesMasked
+}
+
+echo "01. S1: Rooms, alterationTypes create, update, delete; attrs temperature + every builtin - 201"
+echo "============================================================================================="
+v2sub '{ "subject": { "entities": [ { "idPattern": ".*", "type": "Room" } ], "condition": { "alterationTypes": [ "entityCreate", "entityUpdate", "entityDelete" ] } }, "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/s1" }, "attrs": [ "temperature", "alterationType", "dateCreated", "dateModified", "dateExpires", "servicePath" ] } }'
+S1=$SUB_ID
+echo
+echo
+
+
+echo "02. Create R1 in /Madrid, with dateExpires - entityCreate, the builtins"
+echo "======================================================================="
+curl -s -o /dev/null -w '%{http_code}\n' "localhost:$V2_PORT/v2/entities" -H 'Content-Type: application/json' -H 'Fiware-ServicePath: /Madrid' -d '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "value": 20 }, "humidity": { "value": 40 }, "dateExpires": { "value": "2040-01-01T00:00:00Z" } }'
+notified
+echo
+echo
+
+
+echo "03. PATCH R1 temperature 21 - entityChange"
+echo "=========================================="
+v2Send PATCH entities/urn:ngsi-ld:Room:R1/attrs '{ "temperature": { "value": 21 } }'
+notified
+echo
+echo
+
+
+echo "04. PATCH R1 temperature 21 again - entityUpdate (nothing changed)"
+echo "=================================================================="
+v2Send PATCH entities/urn:ngsi-ld:Room:R1/attrs '{ "temperature": { "value": 21 } }'
+notified
+echo
+echo
+
+
+echo "05. DELETE R1 - entityDelete, the entity as it was"
+echo "=================================================="
+v2Delete entities/urn:ngsi-ld:Room:R1
+notified
+echo
+echo
+
+
+echo "06. S1 deleted; S2: keyValues, attrs alterationType and servicePath only; create R2 (no service path) - id, type and the two"
+echo "==========================================================================================================================="
+v2Delete "subscriptions/$S1"
+v2sub '{ "subject": { "entities": [ { "idPattern": ".*", "type": "Room" } ] }, "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/s2" }, "attrs": [ "alterationType", "servicePath" ], "attrsFormat": "keyValues" } }'
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "temperature": { "value": 18 } }'
+notified
+echo
+echo
+
+
+echo "07. GET R2 attrs=servicePath,dateCreated (normalized, keyValues); alterationType is notifications only"
+echo "======================================================================================================"
+v2Get 'entities/urn:ngsi-ld:Room:R2?attrs=servicePath,dateCreated' | timesMasked
+v2Get 'entities/urn:ngsi-ld:Room:R2?attrs=servicePath,alterationType&options=keyValues'
+echo
+echo
+
+
+--TEARDOWN--
+receiverStop
+brokerStop
+
+--EXPECT--
+01. S1: Rooms, alterationTypes create, update, delete; attrs temperature + every builtin - 201
+=============================================================================================
+201
+
+
+02. Create R1 in /Madrid, with dateExpires - entityCreate, the builtins
+=======================================================================
+201
+POST /s1
+Content-Type: application/json
+Fiware-ServicePath: /Madrid
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "alterationType": {
+        "metadata": {},
+        "type": "Text",
+        "value": "entityCreate"
+      },
+      "dateCreated": {
+        "metadata": {},
+        "type": "DateTime",
+        "value": "<time>"
+      },
+      "dateExpires": {
+        "metadata": {},
+        "type": "DateTime",
+        "value": "2040-01-01T00:00:00.000Z"
+      },
+      "dateModified": {
+        "metadata": {},
+        "type": "DateTime",
+        "value": "<time>"
+      },
+      "id": "urn:ngsi-ld:Room:R1",
+      "servicePath": {
+        "metadata": {},
+        "type": "Text",
+        "value": "/Madrid"
+      },
+      "temperature": {
+        "metadata": {},
+        "type": "Number",
+        "value": 20
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+03. PATCH R1 temperature 21 - entityChange
+==========================================
+204
+POST /s1
+Content-Type: application/json
+Fiware-ServicePath: /Madrid
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "alterationType": {
+        "metadata": {},
+        "type": "Text",
+        "value": "entityChange"
+      },
+      "dateCreated": {
+        "metadata": {},
+        "type": "DateTime",
+        "value": "<time>"
+      },
+      "dateExpires": {
+        "metadata": {},
+        "type": "DateTime",
+        "value": "2040-01-01T00:00:00.000Z"
+      },
+      "dateModified": {
+        "metadata": {},
+        "type": "DateTime",
+        "value": "<time>"
+      },
+      "id": "urn:ngsi-ld:Room:R1",
+      "servicePath": {
+        "metadata": {},
+        "type": "Text",
+        "value": "/Madrid"
+      },
+      "temperature": {
+        "metadata": {},
+        "type": "Number",
+        "value": 21
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+04. PATCH R1 temperature 21 again - entityUpdate (nothing changed)
+==================================================================
+204
+POST /s1
+Content-Type: application/json
+Fiware-ServicePath: /Madrid
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "alterationType": {
+        "metadata": {},
+        "type": "Text",
+        "value": "entityUpdate"
+      },
+      "dateCreated": {
+        "metadata": {},
+        "type": "DateTime",
+        "value": "<time>"
+      },
+      "dateExpires": {
+        "metadata": {},
+        "type": "DateTime",
+        "value": "2040-01-01T00:00:00.000Z"
+      },
+      "dateModified": {
+        "metadata": {},
+        "type": "DateTime",
+        "value": "<time>"
+      },
+      "id": "urn:ngsi-ld:Room:R1",
+      "servicePath": {
+        "metadata": {},
+        "type": "Text",
+        "value": "/Madrid"
+      },
+      "temperature": {
+        "metadata": {},
+        "type": "Number",
+        "value": 21
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+05. DELETE R1 - entityDelete, the entity as it was
+==================================================
+204
+POST /s1
+Content-Type: application/json
+Fiware-ServicePath: /Madrid
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "alterationType": {
+        "metadata": {},
+        "type": "Text",
+        "value": "entityDelete"
+      },
+      "dateCreated": {
+        "metadata": {},
+        "type": "DateTime",
+        "value": "<time>"
+      },
+      "dateExpires": {
+        "metadata": {},
+        "type": "DateTime",
+        "value": "2040-01-01T00:00:00.000Z"
+      },
+      "dateModified": {
+        "metadata": {},
+        "type": "DateTime",
+        "value": "<time>"
+      },
+      "id": "urn:ngsi-ld:Room:R1",
+      "servicePath": {
+        "metadata": {},
+        "type": "Text",
+        "value": "/Madrid"
+      },
+      "temperature": {
+        "metadata": {},
+        "type": "Number",
+        "value": 21
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+06. S1 deleted; S2: keyValues, attrs alterationType and servicePath only; create R2 (no service path) - id, type and the two
+===========================================================================================================================
+204
+201
+201
+Location: /v2/entities/urn:ngsi-ld:Room:R2?type=Room
+POST /s2
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: keyValues
+{
+  "data": [
+    {
+      "alterationType": "entityCreate",
+      "id": "urn:ngsi-ld:Room:R2",
+      "servicePath": "/",
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+07. GET R2 attrs=servicePath,dateCreated (normalized, keyValues); alterationType is notifications only
+======================================================================================================
+200
+Content-Type: application/json
+{
+  "dateCreated": {
+    "metadata": {},
+    "type": "DateTime",
+    "value": "<time>"
+  },
+  "id": "urn:ngsi-ld:Room:R2",
+  "servicePath": {
+    "metadata": {},
+    "type": "Text",
+    "value": "/"
+  },
+  "type": "Room"
+}
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:R2",
+  "servicePath": "/",
+  "type": "Room"
+}
+
+

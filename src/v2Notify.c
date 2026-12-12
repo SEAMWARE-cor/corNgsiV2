@@ -634,6 +634,22 @@ static void notifyProjection(LdSubCacheItem* itemP, CorLdContext* contextP, V2Pr
 {
   memset(projP, 0, sizeof(V2Projection));
 
+  //
+  // The builtin attributes notification.attributes names (expanded as the broker expanded them, with the
+  // subscription's @context - an NGSIv2 subscription's is the default user @context)
+  //
+  for (int ix = 0; (itemP->notifAttrsV != NULL) && (itemP->notifAttrsV[ix] != NULL); ix++)
+  {
+    const char* name     = itemP->notifAttrsV[ix];
+    CorLdContext* ctxP   = (contextP != NULL) ? contextP : corLdCoreContext();
+
+    if      (strcmp(name, corLdExpand(ctxP, "dateCreated",    allocP, NULL, NULL)) == 0)  projP->dateCreated    = true;
+    else if (strcmp(name, corLdExpand(ctxP, "dateModified",   allocP, NULL, NULL)) == 0)  projP->dateModified   = true;
+    else if (strcmp(name, corLdExpand(ctxP, "dateExpires",    allocP, NULL, NULL)) == 0)  projP->dateExpires    = true;
+    else if (strcmp(name, corLdExpand(ctxP, "servicePath",    allocP, NULL, NULL)) == 0)  projP->servicePath    = true;
+    else if (strcmp(name, corLdExpand(ctxP, "alterationType", allocP, NULL, NULL)) == 0)  projP->alterationType = true;
+  }
+
   if (itemP->v2MetadataV == NULL)
   {
     projP->mdAll = true;

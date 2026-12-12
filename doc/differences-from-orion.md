@@ -231,8 +231,7 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 
 `options=forcedUpdate` on the write routes (a 400: an update that changes nothing notifies
 the subscriptions that ask for every update, not those that ask for changes only); JEXL expressions
-in custom notifications; `mqttCustom` and `mqtt.retain` true (a 400); registrations; the builtin metadata of notifications (`previousValue`,
-`actionType`).
+in custom notifications; `mqttCustom` and `mqtt.retain` true (a 400).
 
 `GET /v2/types` and `GET /v2/types/{entityType}` answer 501 `NotImplemented`:
 
