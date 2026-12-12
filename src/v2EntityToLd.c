@@ -341,28 +341,31 @@ CorNode* v2AttrToLd(CorNode* v2AttrP, bool keyValues, CorAlloc* allocP)
 
 // -----------------------------------------------------------------------------
 //
-// v2EntityToLd -
+// membersToLd - the members of an NGSIv2 entity (isEntity) or of a set of its attributes (an update's), made NGSI-LD's
+// in place: each attribute v2AttrToLd'd, dateExpires the entity's expiresAt. The entity's id and type are given back in
+// *idPP and *typePP; an update has neither.
 //
-bool v2EntityToLd(CorNode* entityP, bool keyValues, CorAlloc* allocP)
+static bool membersToLd(CorNode* containerP, bool keyValues, bool isEntity, CorNode** idPP, CorNode** typePP, CorAlloc* allocP)
 {
-  if ((entityP == NULL) || (entityP->type != CorObject))
-  {
-    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "the entity must be a JSON object");
-    return false;
-  }
-
-  CorNode* idP   = NULL;
-  CorNode* typeP = NULL;
-  CorNode* attrP = entityP->value.head;
+  CorNode* attrP = containerP->value.head;
 
   while (attrP != NULL)
   {
     CorNode* nextP = attrP->next;
 
-    if (strcmp(attrP->name, "id") == 0)
-      idP = attrP;
-    else if (strcmp(attrP->name, "type") == 0)
-      typeP = attrP;
+    if ((strcmp(attrP->name, "id") == 0) || (strcmp(attrP->name, "type") == 0))
+    {
+      if (isEntity == false)
+      {
+        ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "'%s' is not allowed in an update: an entity's id and type do not change", attrP->name);
+        return false;
+      }
+
+      if (attrP->name[0] == 'i')
+        *idPP = attrP;
+      else
+        *typePP = attrP;
+    }
     else if (strcmp(attrP->name, "dateExpires") == 0)
     {
       //
@@ -379,7 +382,7 @@ bool v2EntityToLd(CorNode* entityP, bool keyValues, CorAlloc* allocP)
       if (valueP != attrP)
       {
         corTreeChildRemove(attrP, valueP);
-        corTreeChildReplace(entityP, attrP, valueP);
+        corTreeChildReplace(containerP, attrP, valueP);
       }
 
       ldNodeRename(valueP, "expiresAt");
@@ -387,14 +390,14 @@ bool v2EntityToLd(CorNode* entityP, bool keyValues, CorAlloc* allocP)
     else
     {
       //
-      // keyValues: the attribute is its value, and the value goes into the NGSI-LD attribute - out of the entity first
+      // keyValues: the attribute is its value, and the value goes into the NGSI-LD attribute - out of the container first
       //
       CorNode* holeP = attrP;
 
       if (keyValues == true)
       {
         holeP = corTreeNull(allocP, NULL);
-        corTreeChildReplace(entityP, attrP, holeP);
+        corTreeChildReplace(containerP, attrP, holeP);
       }
 
       CorNode* ldAttrP = v2AttrToLd(attrP, keyValues, allocP);
@@ -402,11 +405,51 @@ bool v2EntityToLd(CorNode* entityP, bool keyValues, CorAlloc* allocP)
       if (ldAttrP == NULL)
         return false;
 
-      corTreeChildReplace(entityP, holeP, ldAttrP);
+      corTreeChildReplace(containerP, holeP, ldAttrP);
     }
 
     attrP = nextP;
   }
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2AttrsToLd -
+//
+bool v2AttrsToLd(CorNode* attrsP, bool keyValues, CorAlloc* allocP)
+{
+  if ((attrsP == NULL) || (attrsP->type != CorObject))
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "the attributes must be a JSON object");
+    return false;
+  }
+
+  return membersToLd(attrsP, keyValues, false, NULL, NULL, allocP);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2EntityToLd -
+//
+bool v2EntityToLd(CorNode* entityP, bool keyValues, CorAlloc* allocP)
+{
+  if ((entityP == NULL) || (entityP->type != CorObject))
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "the entity must be a JSON object");
+    return false;
+  }
+
+  CorNode* idP   = NULL;
+  CorNode* typeP = NULL;
+
+  if (membersToLd(entityP, keyValues, true, &idP, &typeP, allocP) == false)
+    return false;
 
   if ((idP == NULL) || (idP->type != CorString) || (idP->value.s[0] == 0))
   {

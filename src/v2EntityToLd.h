@@ -32,6 +32,15 @@ extern CorNode* v2AttrToLd(CorNode* v2AttrP, bool keyValues, CorAlloc* allocP);
 
 // -----------------------------------------------------------------------------
 //
+// v2AttrsToLd - the attributes of an update (an object, its members the attributes - no id, no type) made NGSI-LD's,
+//               in place, as v2EntityToLd makes an entity's. false: the 400 is set
+//
+extern bool v2AttrsToLd(CorNode* attrsP, bool keyValues, CorAlloc* allocP);
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2EntityToLd - an NGSIv2 entity made the NGSI-LD entity it is stored as, in place: every attribute v2AttrToLd'd,
 //                dateExpires the entity's expiresAt, type Thing when it has none (NGSIv2's default)
 //

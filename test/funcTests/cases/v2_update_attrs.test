@@ -1,0 +1,397 @@
+#
+# FILE            v2_update_attrs.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# POST, PATCH and PUT /v2/entities/{id}/attrs. POST updates or appends; options=append is strict: an attribute that
+# exists is the error, after the others are appended - PartialUpdate, or Unprocessable when none was. PATCH updates; an
+# attribute that does not exist is the error, the same way. An update keeps the metadata it does not name, unless
+# options=overrideMetadata. PUT replaces every attribute, the entity's type and service path kept. id or type in the
+# body is a 400; an entity that does not exist, or outside the service path, a 404.
+#
+--NAME--
+ngsiv2 - POST, PATCH and PUT /v2/entities/{id}/attrs
+
+--TAGS--
+ngsiv2 update
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. Create E1: t (Number, metadata acc and unitCode) and n"
+echo "=========================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:T:E1", "type": "T", "t": { "type": "Number", "value": 1, "metadata": { "acc": { "type": "Number", "value": 0.5 }, "unitCode": { "type": "Text", "value": "CEL" } } }, "n": { "value": 5 } }'
+echo
+echo
+
+
+echo "02. POST /attrs: t updated (its metadata kept), s appended - 204; GET E1"
+echo "========================================================================"
+v2Send POST 'entities/urn:ngsi-ld:T:E1/attrs' '{ "t": { "type": "Number", "value": 2 }, "s": { "value": "x" } }'
+v2Get 'entities/urn:ngsi-ld:T:E1'
+echo
+echo
+
+
+echo "03. POST /attrs?options=append: n exists, a is new - 422 PartialUpdate, a appended; GET E1"
+echo "=========================================================================================="
+v2Send POST 'entities/urn:ngsi-ld:T:E1/attrs?options=append' '{ "n": { "value": 6 }, "a": { "value": true } }'
+v2Get 'entities/urn:ngsi-ld:T:E1?attrs=n,a'
+echo
+echo
+
+
+echo "04. POST /attrs?options=append&type=T: n and a exist - 422 Unprocessable, the type in the description"
+echo "====================================================================================================="
+v2Send POST 'entities/urn:ngsi-ld:T:E1/attrs?options=append&type=T' '{ "n": { "value": 7 }, "a": { "value": false } }'
+v2Get 'entities/urn:ngsi-ld:T:E1?attrs=n,a'
+echo
+echo
+
+
+echo "05. PATCH /attrs: n updated, x and y do not exist - 422 PartialUpdate; GET E1"
+echo "============================================================================="
+v2Send PATCH 'entities/urn:ngsi-ld:T:E1/attrs' '{ "n": { "value": 8 }, "x": { "value": 1 }, "y": { "value": 2 } }'
+v2Get 'entities/urn:ngsi-ld:T:E1?attrs=n,x,y'
+echo
+echo
+
+
+echo "06. PATCH /attrs: x does not exist - 422 Unprocessable, nothing written"
+echo "======================================================================="
+v2Send PATCH 'entities/urn:ngsi-ld:T:E1/attrs' '{ "x": { "value": 1 } }'
+echo
+echo
+
+
+echo "07. PATCH /attrs?options=keyValues: t 3 (its type and metadata kept), s 'y' - 204; GET E1"
+echo "=========================================================================================="
+v2Send PATCH 'entities/urn:ngsi-ld:T:E1/attrs?options=keyValues' '{ "t": 3, "s": "y" }'
+v2Get 'entities/urn:ngsi-ld:T:E1?attrs=t,s'
+echo
+echo
+
+
+echo "08. PATCH /attrs?options=overrideMetadata: t with metadata m only - 204; GET t; the NGSI-LD entity"
+echo "=================================================================================================="
+v2Send PATCH 'entities/urn:ngsi-ld:T:E1/attrs?options=overrideMetadata' '{ "t": { "value": 4, "metadata": { "m": { "value": "new" } } } }'
+v2Get 'entities/urn:ngsi-ld:T:E1?attrs=t'
+ldGet 'entities/urn:ngsi-ld:T:E1?pick=t'
+echo
+echo
+
+
+echo "09. POST /attrs: dateExpires - the entity's expiresAt; GET E1 attrs=dateExpires"
+echo "================================================================================"
+v2Send POST 'entities/urn:ngsi-ld:T:E1/attrs' '{ "dateExpires": { "type": "DateTime", "value": "2040-01-01T00:00:00.000Z" } }'
+v2Get 'entities/urn:ngsi-ld:T:E1?attrs=dateExpires'
+echo
+echo
+
+
+echo "10. PUT /attrs: only z left - 204; GET E1"
+echo "========================================="
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs' '{ "z": { "type": "Text", "value": "only" } }'
+v2Get 'entities/urn:ngsi-ld:T:E1'
+echo
+echo
+
+
+echo "11. id or type in the body - 400; E9 does not exist - 404; ?type=Other - 404"
+echo "============================================================================"
+v2Send POST 'entities/urn:ngsi-ld:T:E1/attrs' '{ "id": "urn:ngsi-ld:T:E2", "z": { "value": 1 } }'
+v2Send PATCH 'entities/urn:ngsi-ld:T:E1/attrs' '{ "type": "U", "z": { "value": 1 } }'
+v2Send POST 'entities/urn:ngsi-ld:T:E9/attrs' '{ "z": { "value": 1 } }'
+v2Send PATCH 'entities/urn:ngsi-ld:T:E1/attrs?type=Other' '{ "z": { "value": 1 } }'
+echo
+echo
+
+
+echo "12. S1 on tenant acme in /Madrid: PATCH from /Paris - 404; from /Madrid - 204; PUT /attrs keeps /Madrid"
+echo "======================================================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:T:S1", "type": "T", "t": { "value": 1 } }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Send PATCH 'entities/urn:ngsi-ld:T:S1/attrs' '{ "t": { "value": 2 } }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Paris'
+v2Send PATCH 'entities/urn:ngsi-ld:T:S1/attrs' '{ "t": { "value": 2 } }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Send PUT 'entities/urn:ngsi-ld:T:S1/attrs' '{ "u": { "value": 3 } }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Get 'entities/urn:ngsi-ld:T:S1' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. Create E1: t (Number, metadata acc and unitCode) and n
+==========================================================
+201
+Location: /v2/entities/urn:ngsi-ld:T:E1?type=T
+
+
+02. POST /attrs: t updated (its metadata kept), s appended - 204; GET E1
+========================================================================
+204
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:E1",
+  "n": {
+    "metadata": {},
+    "type": "Number",
+    "value": 5
+  },
+  "s": {
+    "metadata": {},
+    "type": "Text",
+    "value": "x"
+  },
+  "t": {
+    "metadata": {
+      "acc": {
+        "type": "Number",
+        "value": 0.5
+      },
+      "unitCode": {
+        "type": "Text",
+        "value": "CEL"
+      }
+    },
+    "type": "Number",
+    "value": 2
+  },
+  "type": "T"
+}
+
+
+03. POST /attrs?options=append: n exists, a is new - 422 PartialUpdate, a appended; GET E1
+==========================================================================================
+422
+Content-Type: application/json
+{
+  "description": "one or more of the attributes in the request already exist: urn:ngsi-ld:T:E1 - [ n ]",
+  "error": "PartialUpdate"
+}
+200
+Content-Type: application/json
+{
+  "a": {
+    "metadata": {},
+    "type": "Boolean",
+    "value": true
+  },
+  "id": "urn:ngsi-ld:T:E1",
+  "n": {
+    "metadata": {},
+    "type": "Number",
+    "value": 5
+  },
+  "type": "T"
+}
+
+
+04. POST /attrs?options=append&type=T: n and a exist - 422 Unprocessable, the type in the description
+=====================================================================================================
+422
+Content-Type: application/json
+{
+  "description": "one or more of the attributes in the request already exist: urn:ngsi-ld:T:E1/T - [ n, a ]",
+  "error": "Unprocessable"
+}
+200
+Content-Type: application/json
+{
+  "a": {
+    "metadata": {},
+    "type": "Boolean",
+    "value": true
+  },
+  "id": "urn:ngsi-ld:T:E1",
+  "n": {
+    "metadata": {},
+    "type": "Number",
+    "value": 5
+  },
+  "type": "T"
+}
+
+
+05. PATCH /attrs: n updated, x and y do not exist - 422 PartialUpdate; GET E1
+=============================================================================
+422
+Content-Type: application/json
+{
+  "description": "do not exist: urn:ngsi-ld:T:E1 - [ x, y ]",
+  "error": "PartialUpdate"
+}
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:E1",
+  "n": {
+    "metadata": {},
+    "type": "Number",
+    "value": 8
+  },
+  "type": "T"
+}
+
+
+06. PATCH /attrs: x does not exist - 422 Unprocessable, nothing written
+=======================================================================
+422
+Content-Type: application/json
+{
+  "description": "do not exist: urn:ngsi-ld:T:E1 - [ x ]",
+  "error": "Unprocessable"
+}
+
+
+07. PATCH /attrs?options=keyValues: t 3 (its type and metadata kept), s 'y' - 204; GET E1
+==========================================================================================
+204
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:E1",
+  "s": {
+    "metadata": {},
+    "type": "Text",
+    "value": "y"
+  },
+  "t": {
+    "metadata": {
+      "acc": {
+        "type": "Number",
+        "value": 0.5
+      },
+      "unitCode": {
+        "type": "Text",
+        "value": "CEL"
+      }
+    },
+    "type": "Number",
+    "value": 3
+  },
+  "type": "T"
+}
+
+
+08. PATCH /attrs?options=overrideMetadata: t with metadata m only - 204; GET t; the NGSI-LD entity
+==================================================================================================
+204
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:E1",
+  "t": {
+    "metadata": {
+      "m": {
+        "type": "Text",
+        "value": "new"
+      }
+    },
+    "type": "Number",
+    "value": 4
+  },
+  "type": "T"
+}
+200
+{
+  "t": {
+    "m": {
+      "type": "Property",
+      "value": "new"
+    },
+    "type": "Property",
+    "value": 4
+  }
+}
+
+
+09. POST /attrs: dateExpires - the entity's expiresAt; GET E1 attrs=dateExpires
+================================================================================
+204
+200
+Content-Type: application/json
+{
+  "dateExpires": {
+    "metadata": {},
+    "type": "DateTime",
+    "value": "2040-01-01T00:00:00Z"
+  },
+  "id": "urn:ngsi-ld:T:E1",
+  "type": "T"
+}
+
+
+10. PUT /attrs: only z left - 204; GET E1
+=========================================
+204
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:E1",
+  "type": "T",
+  "z": {
+    "metadata": {},
+    "type": "Text",
+    "value": "only"
+  }
+}
+
+
+11. id or type in the body - 400; E9 does not exist - 404; ?type=Other - 404
+============================================================================
+400
+Content-Type: application/json
+{
+  "description": "'id' is not allowed in an update: an entity's id and type do not change",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "'type' is not allowed in an update: an entity's id and type do not change",
+  "error": "BadRequest"
+}
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:T:E9' not found",
+  "error": "NotFound"
+}
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:T:E1' not found",
+  "error": "NotFound"
+}
+
+
+12. S1 on tenant acme in /Madrid: PATCH from /Paris - 404; from /Madrid - 204; PUT /attrs keeps /Madrid
+=======================================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:T:S1?type=T
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:T:S1' not found",
+  "error": "NotFound"
+}
+204
+204
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:S1",
+  "type": "T",
+  "u": {
+    "metadata": {},
+    "type": "Number",
+    "value": 3
+  }
+}
+
+
