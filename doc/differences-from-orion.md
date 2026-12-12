@@ -5,8 +5,7 @@ difference from Orion follows from that. NGSI-LD's version of a feature is offer
 routes wherever it does more. A few NGSIv2 freedoms are restricted, so that one entity can be served
 correctly through both APIs.
 
-State: this repository's `main`, 2026-12-12. The routes served are in the [README](../README.md#what-it-serves-today);
-the [last section](#not-served-yet) lists what is not served yet.
+State: this repository's `main`, 2026-12-12. The routes served are in the [README](../README.md#what-it-serves-today).
 
 ## What coraine adds
 
