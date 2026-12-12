@@ -229,9 +229,7 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 
 ## Not served yet
 
-`options=forcedUpdate` on the write routes (a 400: an update that changes nothing notifies
-the subscriptions that ask for every update, not those that ask for changes only); JEXL expressions
-in custom notifications.
+JEXL expressions in custom notifications.
 
 `GET /v2/types` and `GET /v2/types/{entityType}` answer 501 `NotImplemented`:
 

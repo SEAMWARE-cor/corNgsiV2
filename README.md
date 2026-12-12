@@ -20,13 +20,13 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 | `POST /v2/op/query` | payload: `entities` (`id` or `idPattern`, and `type`), `attrs`, `metadata`, `expression` (`q`, `mq`, `georel`, `geometry`, `coords`); URL: `limit`, `offset`, `orderBy`, `options` (`keyValues`, `values`, `unique`, `count`) |
 | `POST /v2/entities` | `options` (`keyValues`, `upsert`) |
 | `DELETE /v2/entities/{entityId}` | `type` |
-| `POST /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `append`, `overrideMetadata`, `flowControl`) |
-| `PATCH /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `overrideMetadata`, `flowControl`) |
-| `PUT /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `flowControl`) |
-| `PUT /v2/entities/{entityId}/attrs/{attrName}` | `type`, `options` (`overrideMetadata`, `flowControl`) |
-| `PUT /v2/entities/{entityId}/attrs/{attrName}/value` | `type`, `options` (`flowControl`); the value as JSON (an object or an array) or `text/plain` |
+| `POST /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `append`, `overrideMetadata`, `flowControl`, `forcedUpdate`) |
+| `PATCH /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `overrideMetadata`, `flowControl`, `forcedUpdate`) |
+| `PUT /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `flowControl`, `forcedUpdate`) |
+| `PUT /v2/entities/{entityId}/attrs/{attrName}` | `type`, `options` (`overrideMetadata`, `flowControl`, `forcedUpdate`) |
+| `PUT /v2/entities/{entityId}/attrs/{attrName}/value` | `type`, `options` (`flowControl`, `forcedUpdate`); the value as JSON (an object or an array) or `text/plain` |
 | `DELETE /v2/entities/{entityId}/attrs/{attrName}` | `type` |
-| `POST /v2/op/update` | payload: `actionType` (`append`, `appendStrict`, `update`, `delete`, `replace`), `entities`; URL: `options` (`keyValues`, `overrideMetadata`, `flowControl`) |
+| `POST /v2/op/update` | payload: `actionType` (`append`, `appendStrict`, `update`, `delete`, `replace`), `entities`; URL: `options` (`keyValues`, `overrideMetadata`, `flowControl`, `forcedUpdate`) |
 | `GET /v2` | the entry point: `entities_url`, `types_url`, `subscriptions_url`, `registrations_url` |
 | `/v2/registrations`, `/v2/registrations/{registrationId}` | every verb a 501: NGSI-LD's registrations (`/ngsi-ld/v1/csourceRegistrations`) serve the NGSIv2 routes |
 | `POST /v2/op/notify` | payload: an NGSIv2 notification (`subscriptionId`, `data`); URL: `options` (`keyValues`) |
@@ -132,6 +132,10 @@ by NGSI-LD's Append Entity Attributes: two operations, as in Orion - two concurr
 the last one written. `dateExpires` in an update is the entity's `expiresAt`. `id` or `type` in the body is a 400.
 `options=flowControl` (Orion's back-pressure on updates) is taken and changes nothing: an update is answered when it
 is written.
+
+`options=forcedUpdate` makes the request's updates notify as changes, whatever they changed: a subscription for
+changes only (`alterationTypes` `entityChange`, the default) is notified of an update that wrote the same values,
+`alterationType` `entityChange`, and `onlyChangedAttrs` keeps the attributes the update wrote.
 
 ## /v2/subscriptions
 

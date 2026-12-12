@@ -1,0 +1,198 @@
+#
+# FILE            v2_forced_update.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# options=forcedUpdate: an update notifies as a change whatever it changed - a subscription for changes only
+# (alterationTypes entityChange, the default) is notified for an update that wrote the same value, its builtin
+# alterationType entityChange, onlyChangedAttrs keeping what the update wrote. Without it, the same update notifies
+# nothing. On PATCH /v2/entities/{id}/attrs, POST /v2/entities/{id}/attrs and POST /v2/op/update.
+#
+--NAME--
+ngsiv2 - options=forcedUpdate: an update that changes nothing notifies as a change
+
+--TAGS--
+ngsiv2 subscription notification
+
+--INIT--
+brokerStart
+receiverStart
+
+--RUN--
+timesMasked() {
+  sed -E 's/"[0-9a-f]{8}:[0-9]{4}"/"<subId>"/g'
+}
+
+# notified <n> - the n notifications, then the receiver emptied
+notified() {
+  receiverWait "$1"
+  receiverDump | timesMasked
+}
+
+# nothing - half a second, and the receiver has nothing
+nothing() {
+  sleep 0.5
+  curl -s "localhost:$V2_RCV_PORT/dump" | python3 -c 'import sys, json; print(len(json.load(sys.stdin)), "notifications")'
+}
+
+echo "01. Create R1 (temperature 20, humidity 40); S1: Rooms, changes only (the default), onlyChangedAttrs, attrs + alterationType - 201"
+echo "=================================================================================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "value": 20, "type": "Number" }, "humidity": { "value": 40, "type": "Number" } }'
+curl -s -o /dev/null -w '%{http_code}\n' "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -d '{ "subject": { "entities": [ { "idPattern": ".*", "type": "Room" } ] }, "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/s1" }, "attrs": [ "temperature", "humidity", "alterationType" ], "onlyChangedAttrs": true } }'
+echo
+echo
+
+
+echo "02. PATCH R1 temperature 20 (the same value) - 204, no notification"
+echo "==================================================================="
+v2Send PATCH entities/urn:ngsi-ld:Room:R1/attrs '{ "temperature": { "value": 20, "type": "Number" } }'
+nothing
+echo
+echo
+
+
+echo "03. The same with options=forcedUpdate - 204, notified: temperature only, alterationType entityChange"
+echo "====================================================================================================="
+v2Send PATCH 'entities/urn:ngsi-ld:Room:R1/attrs?options=forcedUpdate' '{ "temperature": { "value": 20, "type": "Number" } }'
+notified 1
+echo
+echo
+
+
+echo "04. POST R1/attrs humidity 40 (the same), options=forcedUpdate - 204, notified: humidity, entityChange"
+echo "======================================================================================================"
+v2Send POST 'entities/urn:ngsi-ld:Room:R1/attrs?options=forcedUpdate' '{ "humidity": { "value": 40, "type": "Number" } }'
+notified 1
+echo
+echo
+
+
+echo "05. POST /v2/op/update update R1 temperature 20: without - nothing; with options=forcedUpdate - notified"
+echo "========================================================================================================"
+v2Post op/update '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "value": 20, "type": "Number" } } ] }'
+nothing
+v2Post 'op/update?options=forcedUpdate' '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "value": 20, "type": "Number" } } ] }'
+notified 1
+echo
+echo
+
+
+echo "06. PATCH R1 temperature 20 again, no option - nothing (forcedUpdate is per request)"
+echo "===================================================================================="
+v2Send PATCH entities/urn:ngsi-ld:Room:R1/attrs '{ "temperature": { "value": 20, "type": "Number" } }'
+nothing
+echo
+echo
+
+
+--TEARDOWN--
+receiverStop
+brokerStop
+
+--EXPECT--
+01. Create R1 (temperature 20, humidity 40); S1: Rooms, changes only (the default), onlyChangedAttrs, attrs + alterationType - 201
+==================================================================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:R1?type=Room
+201
+
+
+02. PATCH R1 temperature 20 (the same value) - 204, no notification
+===================================================================
+204
+0 notifications
+
+
+03. The same with options=forcedUpdate - 204, notified: temperature only, alterationType entityChange
+=====================================================================================================
+204
+POST /s1
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "alterationType": {
+        "metadata": {},
+        "type": "Text",
+        "value": "entityChange"
+      },
+      "id": "urn:ngsi-ld:Room:R1",
+      "temperature": {
+        "metadata": {},
+        "type": "Number",
+        "value": 20
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+04. POST R1/attrs humidity 40 (the same), options=forcedUpdate - 204, notified: humidity, entityChange
+======================================================================================================
+204
+POST /s1
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "alterationType": {
+        "metadata": {},
+        "type": "Text",
+        "value": "entityChange"
+      },
+      "humidity": {
+        "metadata": {},
+        "type": "Number",
+        "value": 40
+      },
+      "id": "urn:ngsi-ld:Room:R1",
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+05. POST /v2/op/update update R1 temperature 20: without - nothing; with options=forcedUpdate - notified
+========================================================================================================
+204
+0 notifications
+204
+POST /s1
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "alterationType": {
+        "metadata": {},
+        "type": "Text",
+        "value": "entityChange"
+      },
+      "id": "urn:ngsi-ld:Room:R1",
+      "temperature": {
+        "metadata": {},
+        "type": "Number",
+        "value": 20
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+06. PATCH R1 temperature 20 again, no option - nothing (forcedUpdate is per request)
+====================================================================================
+204
+0 notifications
+
+
