@@ -5,8 +5,8 @@ difference from Orion follows from that. NGSI-LD's version of a feature is offer
 routes wherever it does more. A few NGSIv2 freedoms are restricted, so that one entity can be served
 correctly through both APIs.
 
-State: this repository's `main`, 2026-12-08. Two routes are served: `GET /v2/entities` and
-`GET /v2/entities/{entityId}`. The [last section](#not-served-yet) lists what is not served yet.
+State: this repository's `main`, 2026-12-12. The routes served are in the [README](../README.md#what-it-serves-today);
+the [last section](#not-served-yet) lists what is not served yet.
 
 ## What coraine adds
 
@@ -145,6 +145,8 @@ Each restriction is what lets one entity be the same entity through both APIs.
 | A query with no selector | forwarded to the Context Providers | answered from the broker's own entities | NGSI-LD does not forward a query that selects nothing (too wide, TS 104 175 § 10.4.3.4) |
 | `typePattern` in `POST /v2/op/query` | a regular expression on the type | a 400 | an entity type is an NGSI-LD type (an IRI): NGSI-LD queries select types by name, no store takes a pattern. A subscription has one: `x-ngsiv2-typePattern` ([type patterns](../README.md#type-patterns)) |
 | An item of `entities` with no `type` in `POST /v2/op/query` | any type, forwarded | any type, answered from the broker's own entities | an NGSI-LD EntitySelector of any type (`"*"`) implies local scope (TS 104 175 § 5.2.6.6.3) |
+| A `geo:point`, `geo:line`, `geo:polygon`, `geo:box` value read back | the strings as written | the points as the broker writes numbers (`40.4168000` reads `40.4168`); a box its south-west and north-east corners; a polygon closed | stored as GeoJSON, a GeoProperty, so NGSI-LD geo-queries and clients see a geometry |
+| `Fiware-ServicePath` of a creation | one path | one path; the root `/` is no Scope | the service path is the entity's NGSI-LD Scope |
 
 ## Names
 
@@ -188,6 +190,10 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
   `mq`, `georel`, `geometry`, `coords`) in the payload, and `limit`, `offset`, `orderBy` and `options` in the URL.
   An entity is returned when one item of `entities` matches it: its `id` (or `idPattern`) and its `type`; an item
   with no `type` is any type. An item has `id` or `idPattern`, one of them.
+- `POST /v2/entities`, with `options=keyValues` and `options=upsert`: 201 and `Location`, 422 `Already Exists`,
+  upsert 204; an attribute or metadata with no type typed by its value, no entity type `Thing`; the builtin names
+  refused as attribute and metadata names (README, "NGSIv2 attributes as NGSI-LD's").
+- `DELETE /v2/entities/{entityId}`, with `type`, in the service path given.
 - `GET /v2/types` with `options=values` (the type names) or `options=noAttrDetail` (each type's attribute names,
   each with `"types": []`, and its entity count), `count`, `limit` (default 20) and `offset`; types and attributes
   sorted by name. `GET /v2/types/{entityType}` with `options=noAttrDetail`; a type no entity has is 404
@@ -195,7 +201,7 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 
 ## Not served yet
 
-Write operations (create, update, delete, batch); the `/v2/subscriptions` routes (an NGSI-LD Subscription notifies
+The other write operations (the attribute routes, `POST /v2/op/update`); the `/v2/subscriptions` routes (an NGSI-LD Subscription notifies
 in NGSIv2's formats, custom notifications included - README, "Notifications in NGSIv2's formats"); JEXL expressions
 in custom notifications; `mqttCustom`; registrations; the builtin metadata of notifications (`previousValue`,
 `actionType`).

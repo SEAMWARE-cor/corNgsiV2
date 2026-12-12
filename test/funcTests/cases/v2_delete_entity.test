@@ -1,0 +1,160 @@
+#
+# FILE            v2_delete_entity.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# DELETE /v2/entities/{id}: NGSI-LD's Delete Entity. ?type selects, as in NGSI-LD: another type is a 404. On a
+# tenant (Fiware-Service), and in a service path (Fiware-ServicePath): an entity outside it is not found - "/#" is
+# every path. A tenant that does not exist has no entities: 404.
+#
+--NAME--
+ngsiv2 - DELETE /v2/entities/{id}: type, tenant and service path select
+
+--TAGS--
+ngsiv2 delete
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. Create D1 and D2 (Room) on the default tenant, S1 on tenant acme in /Madrid"
+echo "==============================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:Room:D1", "type": "Room" }'
+v2Post entities '{ "id": "urn:ngsi-ld:Room:D2", "type": "Room" }'
+v2Post entities '{ "id": "urn:ngsi-ld:Room:S1", "type": "Room" }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+echo
+echo
+
+
+echo "02. DELETE D1 ?type=Building - 404; ?type=Room - 204; D1 again - 404; GET D1 - 404"
+echo "==================================================================================="
+v2Delete 'entities/urn:ngsi-ld:Room:D1?type=Building'
+v2Delete 'entities/urn:ngsi-ld:Room:D1?type=Room'
+v2Delete 'entities/urn:ngsi-ld:Room:D1'
+v2Get 'entities/urn:ngsi-ld:Room:D1'
+echo
+echo
+
+
+echo "03. DELETE D2 - 204"
+echo "==================="
+v2Delete 'entities/urn:ngsi-ld:Room:D2'
+echo
+echo
+
+
+echo "04. DELETE S1: no Fiware-Service - 404; acme /Paris - 404; acme /Madrid - 204; GET S1 on acme - 404"
+echo "===================================================================================================="
+v2Delete 'entities/urn:ngsi-ld:Room:S1'
+v2Delete 'entities/urn:ngsi-ld:Room:S1' 'Fiware-Service: acme' 'Fiware-ServicePath: /Paris'
+v2Delete 'entities/urn:ngsi-ld:Room:S1' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Get 'entities/urn:ngsi-ld:Room:S1' 'Fiware-Service: acme'
+echo
+echo
+
+
+echo "05. S2 on acme in /Paris: DELETE with Fiware-ServicePath /# - 204"
+echo "================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:Room:S2", "type": "Room" }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Paris'
+v2Delete 'entities/urn:ngsi-ld:Room:S2' 'Fiware-Service: acme' 'Fiware-ServicePath: /#'
+echo
+echo
+
+
+echo "06. A tenant that does not exist - 404; an id no URI - 400"
+echo "=========================================================="
+v2Delete 'entities/urn:ngsi-ld:Room:S1' 'Fiware-Service: nosuch'
+v2Delete 'entities/R1'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. Create D1 and D2 (Room) on the default tenant, S1 on tenant acme in /Madrid
+===============================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:D1?type=Room
+201
+Location: /v2/entities/urn:ngsi-ld:Room:D2?type=Room
+201
+Location: /v2/entities/urn:ngsi-ld:Room:S1?type=Room
+
+
+02. DELETE D1 ?type=Building - 404; ?type=Room - 204; D1 again - 404; GET D1 - 404
+===================================================================================
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:D1' not found",
+  "error": "NotFound"
+}
+204
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:D1' not found",
+  "error": "NotFound"
+}
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:D1' not found",
+  "error": "NotFound"
+}
+
+
+03. DELETE D2 - 204
+===================
+204
+
+
+04. DELETE S1: no Fiware-Service - 404; acme /Paris - 404; acme /Madrid - 204; GET S1 on acme - 404
+====================================================================================================
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:S1' not found",
+  "error": "NotFound"
+}
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:S1' not found",
+  "error": "NotFound"
+}
+204
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:S1' not found",
+  "error": "NotFound"
+}
+
+
+05. S2 on acme in /Paris: DELETE with Fiware-ServicePath /# - 204
+=================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:S2?type=Room
+204
+
+
+06. A tenant that does not exist - 404; an id no URI - 400
+==========================================================
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:S1' not found",
+  "error": "NotFound"
+}
+400
+Content-Type: application/json
+{
+  "description": "'R1' is not a valid URI",
+  "error": "BadRequest"
+}
+
+

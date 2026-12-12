@@ -1,0 +1,710 @@
+#
+# FILE            v2_create_entity.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# POST /v2/entities: the NGSIv2 entity made the NGSI-LD entity it is stored as - as the migration converts an Orion
+# deployment - and created by NGSI-LD's Create Entity. Each NGSIv2 attribute type reads back as written, through
+# GET /v2, and is the NGSI-LD attribute the conversion says through GET /ngsi-ld/v1: Number, Text, Boolean,
+# StructuredValue a Property; null, an empty array inside, an array of one a JsonProperty; Relationship a
+# Relationship (a URI), a ListRelationship (URIs), else a Property; DateTime a TemporalProperty; the geo types a
+# GeoProperty, its value GeoJSON; any other type a valueType. Metadata are sub-attributes, unitCode NGSI-LD's.
+# 201 and Location /v2/entities/{id}?type={type}; an entity that exists is a 422, or with options=upsert its
+# attributes appended (204). Fiware-Service is the tenant (created), Fiware-ServicePath the Scope. dateExpires is
+# the entity's expiresAt.
+#
+--NAME--
+ngsiv2 - POST /v2/entities: NGSIv2 attributes stored as NGSI-LD's, read back as written
+
+--TAGS--
+ngsiv2 create
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. Create R1, an attribute of each NGSIv2 kind"
+echo "==============================================="
+v2Post entities '{
+  "id": "urn:ngsi-ld:Room:R1",
+  "type": "Room",
+  "temperature": { "type": "Number", "value": 23.5, "metadata": { "accuracy": { "type": "Number", "value": 0.5 }, "unitCode": { "type": "Text", "value": "CEL" }, "TimeInstant": { "type": "DateTime", "value": "2026-12-12T10:00:00Z" } } },
+  "name":        { "value": "Room 1" },
+  "open":        { "type": "Boolean", "value": true },
+  "address":     { "type": "StructuredValue", "value": { "city": "Madrid", "floors": [ 1, 2 ] } },
+  "tags":        { "value": [ "one" ] },
+  "empty":       { "type": "StructuredValue", "value": [] },
+  "nothing":     { "value": null },
+  "noValue":     { "type": "Text" },
+  "isIn":        { "type": "Relationship", "value": "urn:ngsi-ld:Building:B1" },
+  "near":        { "type": "Relationship", "value": [ "urn:ngsi-ld:Room:R2", "urn:ngsi-ld:Room:R3" ] },
+  "label":       { "type": "Relationship", "value": "not a URI" },
+  "builtAt":     { "type": "DateTime", "value": "2020-01-01T00:00:00Z" },
+  "location":    { "type": "geo:point", "value": "40.4168, -3.7038" },
+  "pressure":    { "type": "Pascal", "value": 101325 }
+}'
+echo
+echo
+
+
+echo "02. GET R1 - every attribute as written (noValue: null, type Text)"
+echo "=================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R1'
+echo
+echo
+
+
+echo "03. GET R1 through NGSI-LD - the NGSI-LD attributes"
+echo "==================================================="
+ldGet 'entities/urn:ngsi-ld:Room:R1'
+echo
+echo
+
+
+echo "04. Create R2 keyValues, no type - type Thing; GET it"
+echo "====================================================="
+v2Post 'entities?options=keyValues' '{ "id": "urn:ngsi-ld:Room:R2", "temperature": 21, "name": "Room 2", "open": false, "tags": [ "a", "b" ], "nothing": null }'
+v2Get 'entities/urn:ngsi-ld:Room:R2'
+echo
+echo
+
+
+echo "05. Create R1 again - 422"
+echo "========================="
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "value": 1 } }'
+echo
+echo
+
+
+echo "06. upsert R1 (exists: temperature replaced, humidity appended - 204) and R4 (new - 201); GET both keyValues"
+echo "============================================================================================================="
+v2Post 'entities?options=upsert' '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "value": 24 }, "humidity": { "value": 40 } }'
+v2Post 'entities?options=upsert,keyValues' '{ "id": "urn:ngsi-ld:Room:R4", "type": "Room", "temperature": 19 }'
+v2Get 'entities/urn:ngsi-ld:Room:R1?options=keyValues&attrs=temperature,humidity,name'
+v2Get 'entities/urn:ngsi-ld:Room:R4?options=keyValues'
+echo
+echo
+
+
+echo "07. Create S1 with Fiware-Service acme (a new tenant) and Fiware-ServicePath /Madrid - its Scope"
+echo "================================================================================================"
+v2Post entities '{ "id": "urn:ngsi-ld:Room:S1", "type": "Room", "temperature": { "value": 18 } }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Get 'entities/urn:ngsi-ld:Room:S1?options=keyValues' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+ldGet 'entities/urn:ngsi-ld:Room:S1' acme
+v2Get 'entities/urn:ngsi-ld:Room:S1'
+echo
+echo
+
+
+echo "07b. Create S2 with NGSILD-Tenant naming a tenant that does not exist (no Fiware-Service) - created too"
+echo "========================================================================================================"
+v2Post entities '{ "id": "urn:ngsi-ld:Room:S2", "type": "Room" }' 'NGSILD-Tenant: beta'
+v2Get 'entities/urn:ngsi-ld:Room:S2' 'Fiware-Service: beta'
+echo
+echo
+
+
+echo "08. Create E1 with dateExpires - its expiresAt; GET attrs=dateExpires"
+echo "====================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:Room:E1", "type": "Room", "dateExpires": { "type": "DateTime", "value": "2099-01-01T00:00:00.000Z" } }'
+v2Get 'entities/urn:ngsi-ld:Room:E1?attrs=dateExpires'
+echo
+echo
+
+
+echo "09. The geo types: line, polygon (not closed - closed), box (corners in any order), json; GET through both APIs"
+echo "==============================================================================================================="
+v2Post entities '{
+  "id": "urn:ngsi-ld:Room:G1",
+  "type": "Room",
+  "route":  { "type": "geo:line",    "value": [ "40.4, -3.7", "41, -3" ] },
+  "area":   { "type": "geo:polygon", "value": [ "0, 0", "0, 1", "1, 1" ] },
+  "box":    { "type": "geo:box",     "value": [ "41, -3", "40.4, -3.7" ] },
+  "shape":  { "type": "geo:json",    "value": { "type": "Point", "coordinates": [ -3.7, 40.4 ] } }
+}'
+v2Get 'entities/urn:ngsi-ld:Room:G1'
+ldGet 'entities/urn:ngsi-ld:Room:G1'
+echo
+echo
+
+
+echo "10. 400s: not an object, no id, an id no URI, a reserved name, an attribute no object (normalized), an unknown"
+echo "    attribute member, a reserved metadata name, no geo:point, two service paths, '#', an unknown option"
+echo "=============================================================================================================="
+v2Post entities '[ 1 ]'
+v2Post entities '{ "type": "Room" }'
+v2Post entities '{ "id": "R9", "type": "Room" }'
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R9", "dateModified": { "value": "2020-01-01T00:00:00Z" } }'
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R9", "name": "Room 9" }'
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R9", "name": { "value": "Room 9", "unit": "x" } }'
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R9", "name": { "value": "Room 9", "metadata": { "actionType": { "value": "update" } } } }'
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R9", "location": { "type": "geo:point", "value": "95, 1" } }'
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R9" }' 'Fiware-ServicePath: /a,/b'
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R9" }' 'Fiware-ServicePath: /a/#'
+v2Post 'entities?options=bogus' '{ "id": "urn:ngsi-ld:Room:R9" }'
+v2Get 'entities/urn:ngsi-ld:Room:R9'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. Create R1, an attribute of each NGSIv2 kind
+===============================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:R1?type=Room
+
+
+02. GET R1 - every attribute as written (noValue: null, type Text)
+==================================================================
+200
+Content-Type: application/json
+{
+  "address": {
+    "metadata": {},
+    "type": "StructuredValue",
+    "value": {
+      "city": "Madrid",
+      "floors": [
+        1,
+        2
+      ]
+    }
+  },
+  "builtAt": {
+    "metadata": {},
+    "type": "DateTime",
+    "value": "2020-01-01T00:00:00Z"
+  },
+  "empty": {
+    "metadata": {},
+    "type": "StructuredValue",
+    "value": []
+  },
+  "id": "urn:ngsi-ld:Room:R1",
+  "isIn": {
+    "metadata": {},
+    "type": "Relationship",
+    "value": "urn:ngsi-ld:Building:B1"
+  },
+  "label": {
+    "metadata": {},
+    "type": "Relationship",
+    "value": "not a URI"
+  },
+  "location": {
+    "metadata": {},
+    "type": "geo:point",
+    "value": "40.4168, -3.7038"
+  },
+  "name": {
+    "metadata": {},
+    "type": "Text",
+    "value": "Room 1"
+  },
+  "near": {
+    "metadata": {},
+    "type": "Relationship",
+    "value": [
+      "urn:ngsi-ld:Room:R2",
+      "urn:ngsi-ld:Room:R3"
+    ]
+  },
+  "noValue": {
+    "metadata": {},
+    "type": "Text",
+    "value": null
+  },
+  "nothing": {
+    "metadata": {},
+    "type": "None",
+    "value": null
+  },
+  "open": {
+    "metadata": {},
+    "type": "Boolean",
+    "value": true
+  },
+  "pressure": {
+    "metadata": {},
+    "type": "Pascal",
+    "value": 101325
+  },
+  "tags": {
+    "metadata": {},
+    "type": "StructuredValue",
+    "value": [
+      "one"
+    ]
+  },
+  "temperature": {
+    "metadata": {
+      "TimeInstant": {
+        "type": "DateTime",
+        "value": "2026-12-12T10:00:00Z"
+      },
+      "accuracy": {
+        "type": "Number",
+        "value": 0.5
+      },
+      "unitCode": {
+        "type": "Text",
+        "value": "CEL"
+      }
+    },
+    "type": "Number",
+    "value": 23.5
+  },
+  "type": "Room"
+}
+
+
+03. GET R1 through NGSI-LD - the NGSI-LD attributes
+===================================================
+200
+{
+  "address": {
+    "type": "Property",
+    "value": {
+      "city": "Madrid",
+      "floors": [
+        1,
+        2
+      ]
+    }
+  },
+  "builtAt": {
+    "dateTimeValue": "2020-01-01T00:00:00Z",
+    "type": "TemporalProperty"
+  },
+  "empty": {
+    "json": [],
+    "type": "JsonProperty"
+  },
+  "id": "urn:ngsi-ld:Room:R1",
+  "isIn": {
+    "object": "urn:ngsi-ld:Building:B1",
+    "type": "Relationship"
+  },
+  "label": {
+    "type": "Property",
+    "value": "not a URI",
+    "valueType": "Relationship"
+  },
+  "location": {
+    "type": "GeoProperty",
+    "value": {
+      "coordinates": [
+        -3.7038,
+        40.4168
+      ],
+      "type": "Point"
+    },
+    "valueType": "geo:point"
+  },
+  "name": {
+    "type": "Property",
+    "value": "Room 1"
+  },
+  "near": {
+    "objectList": [
+      {
+        "object": "urn:ngsi-ld:Room:R2"
+      },
+      {
+        "object": "urn:ngsi-ld:Room:R3"
+      }
+    ],
+    "type": "ListRelationship"
+  },
+  "noValue": {
+    "json": null,
+    "type": "JsonProperty",
+    "valueType": "Text"
+  },
+  "nothing": {
+    "json": null,
+    "type": "JsonProperty"
+  },
+  "open": {
+    "type": "Property",
+    "value": true
+  },
+  "pressure": {
+    "type": "Property",
+    "value": 101325,
+    "valueType": "Pascal"
+  },
+  "tags": {
+    "json": [
+      "one"
+    ],
+    "type": "JsonProperty"
+  },
+  "temperature": {
+    "TimeInstant": {
+      "dateTimeValue": "2026-12-12T10:00:00Z",
+      "type": "TemporalProperty"
+    },
+    "accuracy": {
+      "type": "Property",
+      "value": 0.5
+    },
+    "type": "Property",
+    "unitCode": "CEL",
+    "value": 23.5
+  },
+  "type": "Room"
+}
+
+
+04. Create R2 keyValues, no type - type Thing; GET it
+=====================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:R2?type=Thing
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:R2",
+  "name": {
+    "metadata": {},
+    "type": "Text",
+    "value": "Room 2"
+  },
+  "nothing": {
+    "metadata": {},
+    "type": "None",
+    "value": null
+  },
+  "open": {
+    "metadata": {},
+    "type": "Boolean",
+    "value": false
+  },
+  "tags": {
+    "metadata": {},
+    "type": "StructuredValue",
+    "value": [
+      "a",
+      "b"
+    ]
+  },
+  "temperature": {
+    "metadata": {},
+    "type": "Number",
+    "value": 21
+  },
+  "type": "Thing"
+}
+
+
+05. Create R1 again - 422
+=========================
+422
+Content-Type: application/json
+{
+  "description": "Already Exists",
+  "error": "Unprocessable"
+}
+
+
+06. upsert R1 (exists: temperature replaced, humidity appended - 204) and R4 (new - 201); GET both keyValues
+=============================================================================================================
+204
+201
+Location: /v2/entities/urn:ngsi-ld:Room:R4?type=Room
+200
+Content-Type: application/json
+{
+  "humidity": 40,
+  "id": "urn:ngsi-ld:Room:R1",
+  "name": "Room 1",
+  "temperature": 24,
+  "type": "Room"
+}
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:R4",
+  "temperature": 19,
+  "type": "Room"
+}
+
+
+07. Create S1 with Fiware-Service acme (a new tenant) and Fiware-ServicePath /Madrid - its Scope
+================================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:S1?type=Room
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:S1",
+  "temperature": 18,
+  "type": "Room"
+}
+200
+{
+  "id": "urn:ngsi-ld:Room:S1",
+  "scope": "/Madrid",
+  "temperature": {
+    "type": "Property",
+    "value": 18
+  },
+  "type": "Room"
+}
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:S1' not found",
+  "error": "NotFound"
+}
+
+
+07b. Create S2 with NGSILD-Tenant naming a tenant that does not exist (no Fiware-Service) - created too
+========================================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:S2?type=Room
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:S2",
+  "type": "Room"
+}
+
+
+08. Create E1 with dateExpires - its expiresAt; GET attrs=dateExpires
+=====================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:E1?type=Room
+200
+Content-Type: application/json
+{
+  "dateExpires": {
+    "metadata": {},
+    "type": "DateTime",
+    "value": "2099-01-01T00:00:00Z"
+  },
+  "id": "urn:ngsi-ld:Room:E1",
+  "type": "Room"
+}
+
+
+09. The geo types: line, polygon (not closed - closed), box (corners in any order), json; GET through both APIs
+===============================================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:G1?type=Room
+200
+Content-Type: application/json
+{
+  "area": {
+    "metadata": {},
+    "type": "geo:polygon",
+    "value": [
+      "0, 0",
+      "0, 1",
+      "1, 1",
+      "0, 0"
+    ]
+  },
+  "box": {
+    "metadata": {},
+    "type": "geo:box",
+    "value": [
+      "40.4, -3.7",
+      "41, -3"
+    ]
+  },
+  "id": "urn:ngsi-ld:Room:G1",
+  "route": {
+    "metadata": {},
+    "type": "geo:line",
+    "value": [
+      "40.4, -3.7",
+      "41, -3"
+    ]
+  },
+  "shape": {
+    "metadata": {},
+    "type": "geo:json",
+    "value": {
+      "coordinates": [
+        -3.7,
+        40.4
+      ],
+      "type": "Point"
+    }
+  },
+  "type": "Room"
+}
+200
+{
+  "area": {
+    "type": "GeoProperty",
+    "value": {
+      "coordinates": [
+        [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      ],
+      "type": "Polygon"
+    },
+    "valueType": "geo:polygon"
+  },
+  "box": {
+    "type": "GeoProperty",
+    "value": {
+      "coordinates": [
+        [
+          [
+            -3.7,
+            40.4
+          ],
+          [
+            -3,
+            40.4
+          ],
+          [
+            -3,
+            41
+          ],
+          [
+            -3.7,
+            41
+          ],
+          [
+            -3.7,
+            40.4
+          ]
+        ]
+      ],
+      "type": "Polygon"
+    },
+    "valueType": "geo:box"
+  },
+  "id": "urn:ngsi-ld:Room:G1",
+  "route": {
+    "type": "GeoProperty",
+    "value": {
+      "coordinates": [
+        [
+          -3.7,
+          40.4
+        ],
+        [
+          -3,
+          41
+        ]
+      ],
+      "type": "LineString"
+    },
+    "valueType": "geo:line"
+  },
+  "shape": {
+    "type": "GeoProperty",
+    "value": {
+      "coordinates": [
+        -3.7,
+        40.4
+      ],
+      "type": "Point"
+    }
+  },
+  "type": "Room"
+}
+
+
+10. 400s: not an object, no id, an id no URI, a reserved name, an attribute no object (normalized), an unknown
+    attribute member, a reserved metadata name, no geo:point, two service paths, '#', an unknown option
+==============================================================================================================
+400
+Content-Type: application/json
+{
+  "description": "the entity must be a JSON object",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "entity id: a non-empty string is mandatory",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "Not a valid URI: 'R9'",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "attribute name 'dateModified' is reserved",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "attribute 'name' must be a JSON object, unless keyValues option is used",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "attribute 'name': unrecognized property 'unit'",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "'name': metadata name 'actionType' is reserved",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "'location': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "Fiware-ServicePath '/a,/b': an update names one absolute service path, no '#'",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "Fiware-ServicePath '/a/#': an update names one absolute service path, no '#'",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "Invalid value for URI param /options/: bogus",
+  "error": "BadRequest"
+}
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:R9' not found",
+  "error": "NotFound"
+}
+
+

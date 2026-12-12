@@ -11,6 +11,8 @@
 //
 #include <stdbool.h>                                    // bool
 
+#include "corTree/CorNode.h"                            // CorNode
+
 
 
 // -----------------------------------------------------------------------------
@@ -29,6 +31,22 @@ extern const char* v2HeaderValue(const char* name);
 // service with no entities: an empty array (query), 404 (retrieve).
 //
 extern bool v2TenantSet(bool retrieve);
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2TenantCreateSet - Fiware-Service for a creation: a tenant that does not exist is created. false: the 400/500 is set
+//
+extern bool v2TenantCreateSet(void);
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2ScopeCreateSet - Fiware-ServicePath for a creation: the entity's Scope, none for "/". false: the 400 is set
+//
+extern bool v2ScopeCreateSet(CorNode* entityP);
 
 
 

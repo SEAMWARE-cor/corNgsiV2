@@ -185,7 +185,8 @@ ldPost() {
 
 # -----------------------------------------------------------------------------
 #
-# v2Post <path and query> <JSON> [header...] - an NGSIv2 POST, with the request headers given: printed as v2Get prints
+# v2Post <path and query> <JSON> [header...] - an NGSIv2 POST, with the request headers given: printed as v2Get prints, and
+#                                             its Location
 #
 v2Post() {
   local hdr="$V2_TEST_DIR/v2Post.headers" body="$V2_TEST_DIR/v2Post.body" code path="$1" payload="$2" h
@@ -196,10 +197,45 @@ v2Post() {
 
   code=$(curl -s -o "$body" -D "$hdr" -w '%{http_code}' -X POST -H 'Content-Type: application/json' "${hV[@]}" -d "$payload" "localhost:$V2_PORT/v2/$path")
   echo "$code"
-  tr -d '\r' < "$hdr" | command grep -i '^Content-Type:\|^Fiware-Total-Count:\|^NGSILD-Results-Count:' | sort
+  tr -d '\r' < "$hdr" | command grep -i '^Content-Type:\|^Fiware-Total-Count:\|^NGSILD-Results-Count:\|^Location:' | sort
   python3 -c 'import sys, json
 print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' "$body" 2>/dev/null || cat "$body"
 }
+
+
+# -----------------------------------------------------------------------------
+#
+# v2Delete <path and query> [header...] - an NGSIv2 DELETE, with the request headers given: printed as v2Get prints
+#
+v2Delete() {
+  local hdr="$V2_TEST_DIR/v2Delete.headers" body="$V2_TEST_DIR/v2Delete.body" code path="$1" h
+  local -a hV=()
+
+  shift
+  for h in "$@"; do hV+=(-H "$h"); done
+
+  code=$(curl -s -o "$body" -D "$hdr" -w '%{http_code}' -X DELETE "${hV[@]}" "localhost:$V2_PORT/v2/$path")
+  echo "$code"
+  tr -d '\r' < "$hdr" | command grep -i '^Content-Type:' | sort
+  python3 -c 'import sys, json
+print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' "$body" 2>/dev/null || cat "$body"
+}
+
+
+
+# -----------------------------------------------------------------------------
+#
+# ldGet <path and query> [tenant] - an NGSI-LD GET (no Link: the default user @context), its body printed as v2Get
+#                                   prints it
+#
+ldGet() {
+  local body="$V2_TEST_DIR/ldGet.body"
+
+  curl -s -o "$body" -w '%{http_code}\n' "localhost:$V2_PORT/ngsi-ld/v1/$1" ${2:+-H "NGSILD-Tenant: $2"}
+  python3 -c 'import sys, json
+print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' "$body" 2>/dev/null || cat "$body"
+}
+
 
 
 # -----------------------------------------------------------------------------
