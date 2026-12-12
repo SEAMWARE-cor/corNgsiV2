@@ -1,0 +1,276 @@
+#
+# FILE            v2_notification_jexl.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# JEXL in the macros of custom notifications (src/v2Jexl.c): Orion's usage example (split, parseInt, member access,
+# ||, ?:, an object literal), evalPriority (an ngsi attribute evaluated before another that uses it; the directive not
+# notified), the metadata context key (a metadata value, previousValue), a text payload with an object literal in its
+# macro, the url, and the failsafe (an unknown transformation, == on an undefined identifier: null).
+#
+--NAME--
+ngsiv2 - JEXL in custom notification macros
+
+--TAGS--
+ngsiv2 subscription notification
+
+--INIT--
+brokerStart
+receiverStart
+
+--RUN--
+subIdMasked() {
+  sed -E 's/"[0-9a-f]{8}:[0-9]{4}"/"<subId>"/g'
+}
+
+notified() {
+  receiverWait "$1"
+  receiverDump | subIdMasked
+}
+
+v2sub() {
+  curl -s -o /dev/null -w '%{http_code}\n' "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -d "$1"
+}
+
+URL="http://localhost:$V2_RCV_PORT"
+
+echo "01. S1: Orion's JEXL usage example - an ngsi template on entity E1, attrs speed, ratio, code, alert, count - 201"
+echo "================================================================================================================"
+v2sub '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:T:E1", "type": "T" } ] }, "notification": { "httpCustom": { "url": "'$URL'/s1", "ngsi": {
+  "speed": { "value": "${(speed|split('"' '"'))[0]|parseInt}", "type": "Calculated" },
+  "ratio": { "value": "${count.sum/count.count}", "type": "Calculated" },
+  "code":  { "value": "${code||'"'invalid'"'}", "type": "Calculated" },
+  "alert": { "value": "${(value>max)?'"'nok':'ok'"'}", "type": "Calculated" },
+  "count": { "value": "${{count:count.count+1, sum:count.sum+((speed|split('"' '"'))[0]|parseInt)}}", "type": "Calculated" } } },
+  "attrs": [ "speed", "ratio", "code", "alert", "count" ] } }'
+echo
+echo
+
+
+echo "02. Create E1 (speed 10 m/s, count 5/100, code null, value 14, max 50) - speed 10, ratio 20, code invalid, alert ok, count 6/110"
+echo "================================================================================================================================"
+v2Post entities '{ "id": "urn:ngsi-ld:T:E1", "type": "T", "speed": { "value": "10 m/s", "type": "Text" }, "count": { "value": { "count": 5, "sum": 100 }, "type": "StructuredValue" }, "code": { "value": null, "type": "Number" }, "value": { "value": 14, "type": "Number" }, "max": { "value": 50, "type": "Number" } }'
+notified 1
+echo
+echo
+
+
+echo "03. Update E1 (speed 30 m/s, count 5/500, code 456, value 75) - speed 30, ratio 100, code 456, alert nok, count 6/530"
+echo "====================================================================================================================="
+v2Send PATCH entities/urn:ngsi-ld:T:E1/attrs '{ "speed": { "value": "30 m/s", "type": "Text" }, "count": { "value": { "count": 5, "sum": 500 }, "type": "StructuredValue" }, "code": { "value": 456, "type": "Number" }, "value": { "value": 75, "type": "Number" } }'
+notified 1
+echo
+echo
+
+
+echo "04. S2: evalPriority - B (default priority, uses A) and A (evalPriority 1); json payload with both, the url with a JEXL macro - 201"
+echo "==================================================================================================================================="
+v2sub '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:T:E2", "type": "T" } ] }, "notification": { "httpCustom": { "url": "'$URL'/s2/${type|lowercase}", "ngsi": {
+  "B": { "value": "${A/100}", "type": "Calculated" },
+  "A": { "value": "${16|sqrt}", "type": "Calculated", "metadata": { "evalPriority": { "value": 1, "type": "Number" }, "unit": { "value": "m", "type": "Text" } } } } },
+  "attrs": [ "A", "B" ] } }'
+echo
+echo
+
+
+echo "05. Create E2 - POST /s2/t: A 4 (its metadata unit, not evalPriority), B 0.04"
+echo "============================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:T:E2", "type": "T", "x": { "value": 1, "type": "Number" } }'
+notified 1
+echo
+echo
+
+
+echo "06. S3: a text payload - an object literal, metadata.temperature.accuracy, the change (temperature - previousValue), the failsafe - 201"
+echo "======================================================================================================================================="
+v2sub '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:T:E3", "type": "T" } ], "condition": { "attrs": [ "temperature" ] } }, "notification": { "httpCustom": { "url": "'$URL'/s3",
+  "payload": "o=${{t: temperature, ok: temperature < 30}} acc=${metadata.temperature.accuracy} d=${temperature-metadata.temperature.previousValue} u=${temperature|nope} n=${(missing==null)?0:1} m=${missing||-1} x=${missing}" },
+  "metadata": [ "previousValue", "accuracy" ] } }'
+echo
+echo
+
+
+echo "07. Create E3 temperature 20 (accuracy 0.5), update to 25 - the second notification: o {t 25, ok true}, acc 0.5, d 5, u null, n null, m -1, x empty"
+echo "==================================================================================================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:T:E3", "type": "T", "temperature": { "value": 20, "type": "Number", "metadata": { "accuracy": { "value": 0.5, "type": "Number" } } } }'
+receiverWait 1
+receiverDump > /dev/null
+v2Send PATCH entities/urn:ngsi-ld:T:E3/attrs '{ "temperature": { "value": 25, "type": "Number", "metadata": { "accuracy": { "value": 0.5, "type": "Number" } } } }'
+notified 1
+echo
+echo
+
+
+echo "08. 400: evalPriority 0"
+echo "========================="
+curl -s -w '\n%{http_code}\n' "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -d '{ "subject": { "entities": [ { "idPattern": ".*" } ] }, "notification": { "httpCustom": { "url": "'$URL'/s4", "ngsi": { "A": { "value": 1, "metadata": { "evalPriority": { "value": 0 } } } } } } }'
+echo
+echo
+
+
+--TEARDOWN--
+receiverStop
+brokerStop
+
+--EXPECT--
+01. S1: Orion's JEXL usage example - an ngsi template on entity E1, attrs speed, ratio, code, alert, count - 201
+================================================================================================================
+201
+
+
+02. Create E1 (speed 10 m/s, count 5/100, code null, value 14, max 50) - speed 10, ratio 20, code invalid, alert ok, count 6/110
+================================================================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:T:E1?type=T
+POST /s1
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "alert": {
+        "metadata": {},
+        "type": "Calculated",
+        "value": "ok"
+      },
+      "code": {
+        "metadata": {},
+        "type": "Calculated",
+        "value": "invalid"
+      },
+      "count": {
+        "metadata": {},
+        "type": "Calculated",
+        "value": {
+          "count": 6,
+          "sum": 110
+        }
+      },
+      "id": "urn:ngsi-ld:T:E1",
+      "ratio": {
+        "metadata": {},
+        "type": "Calculated",
+        "value": 20
+      },
+      "speed": {
+        "metadata": {},
+        "type": "Calculated",
+        "value": 10
+      },
+      "type": "T"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+03. Update E1 (speed 30 m/s, count 5/500, code 456, value 75) - speed 30, ratio 100, code 456, alert nok, count 6/530
+=====================================================================================================================
+204
+POST /s1
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "alert": {
+        "metadata": {},
+        "type": "Calculated",
+        "value": "nok"
+      },
+      "code": {
+        "metadata": {},
+        "type": "Calculated",
+        "value": 456
+      },
+      "count": {
+        "metadata": {},
+        "type": "Calculated",
+        "value": {
+          "count": 6,
+          "sum": 530
+        }
+      },
+      "id": "urn:ngsi-ld:T:E1",
+      "ratio": {
+        "metadata": {},
+        "type": "Calculated",
+        "value": 100
+      },
+      "speed": {
+        "metadata": {},
+        "type": "Calculated",
+        "value": 30
+      },
+      "type": "T"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+04. S2: evalPriority - B (default priority, uses A) and A (evalPriority 1); json payload with both, the url with a JEXL macro - 201
+===================================================================================================================================
+201
+
+
+05. Create E2 - POST /s2/t: A 4 (its metadata unit, not evalPriority), B 0.04
+=============================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:T:E2?type=T
+POST /s2/t
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "A": {
+        "metadata": {
+          "unit": {
+            "type": "Text",
+            "value": "m"
+          }
+        },
+        "type": "Calculated",
+        "value": 4
+      },
+      "B": {
+        "metadata": {},
+        "type": "Calculated",
+        "value": 0.04
+      },
+      "id": "urn:ngsi-ld:T:E2",
+      "type": "T"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+06. S3: a text payload - an object literal, metadata.temperature.accuracy, the change (temperature - previousValue), the failsafe - 201
+=======================================================================================================================================
+201
+
+
+07. Create E3 temperature 20 (accuracy 0.5), update to 25 - the second notification: o {t 25, ok true}, acc 0.5, d 5, u null, n null, m -1, x empty
+===================================================================================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:T:E3?type=T
+204
+POST /s3
+Content-Type: text/plain
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: custom
+o={"t":25,"ok":true} acc=0.5 d=5 u=null n=null m=-1 x=
+
+
+08. 400: evalPriority 0
+=========================
+{"error":"BadRequest","description":"'notification.endpoint.x-ngsiv2-httpCustom': ngsi: metadata evalPriority must be a number from 1 to 100000"}
+400
+
+
