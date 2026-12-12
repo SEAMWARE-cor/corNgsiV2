@@ -219,7 +219,7 @@ Ngsiv2-AttrsFormat: custom
 ======================================================================================================================
 {"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.endpoint.x-ngsiv2-httpCustom' needs an NGSIv2 'notification.format' (x-ngsiv2-normalized, ...)"}
 400
-{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.endpoint.x-ngsiv2-httpCustom': unknown member - url, headers, qs, method, payload, json, ngsi, timeout"}
+{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.endpoint.x-ngsiv2-httpCustom': unknown member - url, headers, qs, method, payload, json, ngsi, timeout, contextReferences"}
 400
 {"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Subscription","status":400,"detail":"'notification.endpoint.x-ngsiv2-httpCustom': payload, json and ngsi: one of them"}
 400

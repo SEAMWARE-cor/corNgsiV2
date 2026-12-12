@@ -57,6 +57,7 @@
 #include "corNgsild/LdSubCache.h"                       // LdSubCacheItem
 #include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
 #include "corNgsild/ldTypes.h"                          // ldFormatToString
+#include "corNgsild/ldNotifyEntityRead.h"                // ldNotifyEntityRead
 #include "corNgsild/ldNotifyV2.h"                       // LdNotifyBody
 
 #include "v2EntityFromLd.h"                             // v2EntityFromLd, V2Projection
@@ -220,18 +221,23 @@ typedef struct Macros
   CorAlloc*    allocP;
   CorNode*     evaluatedP;    // the ngsi template's attributes evaluated so far that the entity has not (name: value)
   CorNode*     metadataP;     // the JEXL context's 'metadata' (attribute: { metadata: value }), made when first named
+  CorNode*     referencesP;   // the JEXL context's 'contextReferences' (referencesOf); NULL: the template has none
 } Macros;
 
 
 
 // -----------------------------------------------------------------------------
 //
-// macroLookup - the JEXL context: id, type, service, servicePath, authToken (none: ""), metadata, else an attribute's
-//               value (an evaluated ngsi template attribute first); NULL for a name it has not
+// macroLookup - the JEXL context: contextReferences (over an attribute of that name, as in Orion), id, type, service,
+//               servicePath, authToken (none: ""), metadata, else an attribute's value (an evaluated ngsi template
+//               attribute first); NULL for a name it has not
 //
 static CorNode* macroLookup(void* lookupCtx, const char* name)
 {
   Macros* macrosP = (Macros*) lookupCtx;
+
+  if ((macrosP->referencesP != NULL) && (strcmp(name, "contextReferences") == 0))
+    return macrosP->referencesP;
 
   if (macrosP->evaluatedP != NULL)
   {
@@ -692,6 +698,62 @@ static CorNode* payloadOf(CorNode* hcP)
 
 // -----------------------------------------------------------------------------
 //
+// referencesOf - a custom template's contextReferences, for one entity notified: for each item, the entity its id and
+//                type name (their macros replaced in the context of the entity notified, contextReferences not in it
+//                yet), keyValues, its names compacted - null when there is none in the service path of the entity
+//                notified, or a macro gives nothing. Each one read from the broker (ldNotifyEntityRead) - the tenant
+//                of the notification
+//
+static CorNode* referencesOf(Macros* macrosP, CorNode* referencesTplP, CorLdContext* contextP)
+{
+  CorAlloc* allocP      = macrosP->allocP;
+  CorNode*  referencesP = corTreeArray(allocP, NULL);
+
+  for (CorNode* refP = referencesTplP->value.head; refP != NULL; refP = refP->next)
+  {
+    CorNode*    idP     = corTreeLookup(refP, "id");
+    CorNode*    typeP   = corTreeLookup(refP, "type");
+    const char* id      = macroText(macrosP, idP->value.s);
+    const char* type    = macroText(macrosP, typeP->value.s);
+    CorNode*    entityP = ((id[0] != 0) && (type[0] != 0)) ? ldNotifyEntityRead(id) : NULL;
+
+    if ((entityP != NULL) && (strcmp(servicePathOf(entityP), macrosP->servicePath) != 0))
+      entityP = NULL;
+
+    if (entityP != NULL)
+    {
+      V2Projection projection;
+
+      memset(&projection, 0, sizeof(projection));
+      v2EntityFromLd(entityP, true, &projection, allocP);
+
+      if (contextP != NULL)
+        corLdCompactTreeWith(entityP, contextP, allocP);
+      else
+        corLdCompactTree(entityP, allocP);
+
+      CorNode* entityTypeP = corTreeLookup(entityP, "type");
+
+      if ((entityTypeP == NULL) || (entityTypeP->type != CorString) || (strcmp(entityTypeP->value.s, type) != 0))
+        entityP = NULL;
+    }
+
+    if (entityP != NULL)
+    {
+      ldNodeRename(entityP, NULL);
+      corTreeChildAdd(referencesP, entityP);
+    }
+    else
+      corTreeChildAdd(referencesP, corTreeNull(allocP, NULL));
+  }
+
+  return referencesP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // customRender - one custom notification (x-ngsiv2-httpCustom, x-ngsiv2-mqttCustom), of one entity (NGSIv2 normalized,
 //                compacted)
 //
@@ -699,9 +761,9 @@ static CorNode* payloadOf(CorNode* hcP)
 // "custom". Else the notification of the format (subscriptionId + data, the entity alone for a simplified one), the
 // entity patched by ngsi when there is one. The headers of the template over NGSIv2's own (a Content-Type in them is
 // the body's); qs added to the URL - the template's url, else the endpoint's uri; method and timeout. MQTT: the topic
-// rendered, in the endpoint's uri.
+// rendered, in the endpoint's uri. contextReferences: the entities its items name, in the macros' context.
 //
-static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* entityP, CorNode* macroEntityP, const char* tenant, const char* servicePath, char** attrsV, CorAlloc* allocP)
+static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* entityP, CorNode* macroEntityP, CorLdContext* contextP, const char* tenant, const char* servicePath, char** attrsV, CorAlloc* allocP)
 {
   bool        mqtt        = (itemP->v2HttpCustom == NULL);                  // x-ngsiv2-mqttCustom
   CorNode*    hcP         = (mqtt == false) ? itemP->v2HttpCustom : itemP->v2MqttCustom;
@@ -717,7 +779,11 @@ static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* en
   LdFormat    format      = itemP->format;
   const char* attrsFormat = ((payloadP != NULL) || (jsonP != NULL)) ? "custom" : &ldFormatToString(format)[sizeof("x-ngsiv2-") - 1];
   int         headers     = 0;
-  Macros      macros      = { macroEntityP, (tenant != NULL) ? tenant : "", servicePath, allocP, NULL, NULL };
+  Macros      macros      = { macroEntityP, (tenant != NULL) ? tenant : "", servicePath, allocP, NULL, NULL, NULL };
+  CorNode*    refsTplP    = corTreeLookup(hcP, "contextReferences");
+
+  if (refsTplP != NULL)
+    macros.referencesP = referencesOf(&macros, refsTplP, contextP);
 
   if (headersP != NULL)
   {
@@ -1061,7 +1127,7 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
     corTreeChildRemove(dataP, entityP);
 
     if (custom == true)
-      customRender(&bodyV[ix], itemP, entityP, (contextV[ix] != NULL) ? contextV[ix] : entityP, tenant, servicePathV[ix], attrsV, allocP);
+      customRender(&bodyV[ix], itemP, entityP, (contextV[ix] != NULL) ? contextV[ix] : entityP, contextP, tenant, servicePathV[ix], attrsV, allocP);
     else
     {
       bodyInit(&bodyV[ix], 0, attrsFormat, tenant, servicePathV[ix], allocP);
@@ -1118,8 +1184,26 @@ const char* v2NotifyCustomCheck(CorNode* hcP)
         return "topic must be a non-empty string";
       topic = true;
     }
+    else if (strcmp(name, "contextReferences") == 0)
+    {
+      if ((memberP->type != CorArray) || (memberP->value.head == NULL))
+        return "contextReferences must be a non-empty array of { id, type }";
+
+      for (CorNode* refP = memberP->value.head; refP != NULL; refP = refP->next)
+      {
+        CorNode* idP   = (refP->type == CorObject) ? corTreeLookup(refP, "id")   : NULL;
+        CorNode* typeP = (refP->type == CorObject) ? corTreeLookup(refP, "type") : NULL;
+        int      n     = 0;
+
+        for (CorNode* mP = (refP->type == CorObject) ? refP->value.head : NULL; mP != NULL; mP = mP->next)
+          ++n;
+
+        if ((idP == NULL) || (typeP == NULL) || (n != 2) || (idP->type != CorString) || (typeP->type != CorString) || (idP->value.s[0] == 0) || (typeP->value.s[0] == 0))
+          return "contextReferences: each item an object of two non-empty strings, id and type";
+      }
+    }
     else if (mqtt && (strcmp(name, "payload") != 0) && (strcmp(name, "json") != 0) && (strcmp(name, "ngsi") != 0))
-      return "unknown member - topic, payload, json, ngsi";
+      return "unknown member - topic, payload, json, ngsi, contextReferences";
     else if (strcmp(name, "url") == 0)
     {
       if ((memberP->type != CorString) || ((strncmp(memberP->value.s, "http://", 7) != 0) && (strncmp(memberP->value.s, "https://", 8) != 0)))
@@ -1198,7 +1282,7 @@ const char* v2NotifyCustomCheck(CorNode* hcP)
         return "timeout must be a positive integer (milliseconds)";
     }
     else
-      return "unknown member - url, headers, qs, method, payload, json, ngsi, timeout";
+      return "unknown member - url, headers, qs, method, payload, json, ngsi, timeout, contextReferences";
   }
 
   if (bodies > 1)

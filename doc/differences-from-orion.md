@@ -237,8 +237,6 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 
 ## Not served yet
 
-`contextReferences` in custom notifications (a 400).
-
 `GET /v2/types` and `GET /v2/types/{entityType}` answer 501 `NotImplemented`:
 
 - without `options=noAttrDetail` (or `values`): the attribute types. An NGSIv2 attribute type is a value's

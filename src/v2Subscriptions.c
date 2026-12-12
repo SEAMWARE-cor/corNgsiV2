@@ -508,7 +508,8 @@ static CorNode* mqttEndpoint(CorNode* mqttP, bool custom)
       }
       retain = memberP->value.b;
     }
-    else if ((custom == true) && ((strcmp(memberP->name, "payload") == 0) || (strcmp(memberP->name, "json") == 0) || (strcmp(memberP->name, "ngsi") == 0)))
+    else if ((custom == true) && ((strcmp(memberP->name, "payload") == 0) || (strcmp(memberP->name, "json") == 0) || (strcmp(memberP->name, "ngsi") == 0) ||
+                                   (strcmp(memberP->name, "contextReferences") == 0)))
       add(templateP, renamed(memberP, memberP->name));    // checked by the broker (v2NotifyCustomCheck)
     else
     {
@@ -653,7 +654,8 @@ static CorNode* httpEndpoint(CorNode* httpP, bool custom)
       add((custom == true) ? templateP : endpointP, renamed(memberP, "timeout"));
     }
     else if ((custom == true) && ((strcmp(memberP->name, "headers") == 0) || (strcmp(memberP->name, "qs") == 0) || (strcmp(memberP->name, "method") == 0) ||
-                                   (strcmp(memberP->name, "payload") == 0) || (strcmp(memberP->name, "json") == 0) || (strcmp(memberP->name, "ngsi") == 0)))
+                                   (strcmp(memberP->name, "payload") == 0) || (strcmp(memberP->name, "json") == 0) || (strcmp(memberP->name, "ngsi") == 0) ||
+                                   (strcmp(memberP->name, "contextReferences") == 0)))
       add(templateP, renamed(memberP, memberP->name));    // checked by the broker (ldNotifyV2CustomCheck)
     else
     {
