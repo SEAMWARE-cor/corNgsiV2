@@ -43,4 +43,12 @@ extern bool v2PostOpUpdate(void);
 
 
 
+// -----------------------------------------------------------------------------
+//
+// v2PostOpNotify - POST /v2/op/notify
+//
+extern bool v2PostOpNotify(void);
+
+
+
 #endif  // V2_ENTITIES_WRITE_H_

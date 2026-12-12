@@ -852,12 +852,13 @@ typedef enum V2Action
 
 // -----------------------------------------------------------------------------
 //
-// V2BatchItem - one entity of POST /v2/op/update: its id, its type as the request gives it (NULL: none), its body made
+// V2BatchItem - one entity of POST /v2/op/update or /v2/op/notify: what to do with it, its id, its type as the request gives it (NULL: none), its body made
 //               NGSI-LD's - and, after it ran, what failed: the attributes it names (nameN), or the entity itself
 //               (notFound)
 //
 typedef struct V2BatchItem
 {
+  V2Action    action;
   const char* id;
   const char* type;
   CorNode*    treeP;
@@ -994,6 +995,7 @@ static bool batchEntityToLd(CorNode* entityP, V2Action action, bool keyValues, V
     return false;
   }
 
+  itemP->action   = action;
   itemP->id       = idP->value.s;
   itemP->type     = (typeP != NULL) ? typeP->value.s : NULL;
   itemP->treeP    = entityP;
@@ -1141,6 +1143,160 @@ static void batchError(V2Action action, V2BatchItem* itemV, int itemN, bool writ
 
 // -----------------------------------------------------------------------------
 //
+// batchRun - the entities of entitiesP (itemN of them, non-empty) checked and made NGSI-LD's first - a 400 writes
+//            nothing - then run in order, each as the single-entity request its action stands for (V2Action); an
+//            entity that fails does not stop the others, and the failures are named together at the end (batchError).
+//            Else successStatus.
+//
+//            actionOf (NULL: every entity is action) gives an entity's own action. notify (POST /v2/op/notify): an
+//            entity to delete that is not there is no failure - the copy already has it gone
+//
+static void batchRun(V2Action action, V2Action (*actionOf)(CorNode* entityP), CorNode* entitiesP, int itemN, int successStatus, bool notify)
+{
+  bool         keyValues = v2OptionIs("keyValues");
+  V2BatchItem* itemV     = (V2BatchItem*) corAlloc(corRest.kallocP, itemN * sizeof(V2BatchItem));
+  int          ix        = 0;
+  bool         creates   = false;
+
+  for (CorNode* entityP = entitiesP->value.head; entityP != NULL; entityP = entityP->next, ix++)
+  {
+    V2Action a = (actionOf != NULL) ? actionOf(entityP) : action;
+
+    if (batchEntityToLd(entityP, a, keyValues, &itemV[ix]) == false)
+      return;
+
+    if ((a == V2ActionAppend) || (a == V2ActionAppendStrict))
+      creates = true;
+  }
+
+  corNgsild.format = LdFormatNormalized;                       // keyValues was NGSIv2's: the bodies are normalized now
+
+  for (ix = 0; ix < itemN; ix++)
+  {
+    if (itemV[ix].action != V2ActionDelete)
+      corNgsild.contextP = corLdExpandTree(itemV[ix].treeP, corNgsild.contextP, corRest.kallocP);
+  }
+
+  //
+  // The tenant: an append creates it; else one that does not exist has none of the entities
+  //
+  corRest.in.wildcard[0] = (char*) itemV[0].id;
+
+  if (creates == true)
+  {
+    if (v2TenantCreateSet() == false)
+      return;
+  }
+  else if (v2TenantSet(true) == false)
+  {
+    if (corRest.out.httpStatusCode != 404)
+      return;
+
+    outReset(corRest.out.headerCount);
+
+    if (notify == true)                                        // nothing to delete
+    {
+      corRest.out.httpStatusCode = successStatus;
+      return;
+    }
+
+    for (ix = 0; ix < itemN; ix++)
+      itemV[ix].notFound = true;
+
+    batchError(action, itemV, itemN, false);
+    return;
+  }
+
+  //
+  // Each entity in order
+  //
+  int  headerCount = corRest.out.headerCount;
+  bool written     = false;
+  bool failed      = false;
+
+  for (ix = 0; ix < itemN; ix++)
+  {
+    V2BatchItem*   iP     = &itemV[ix];
+    V2Action       a      = iP->action;
+    V2UpdateResult result = { NULL, 0, false };
+    bool           ok     = true;
+
+    corRest.in.wildcard[0] = (char*) iP->id;
+    typeSelect(iP->type);
+
+    if ((a == V2ActionAppend) || (a == V2ActionAppendStrict))
+    {
+      CorNode* attrsP = corTreeClone(corRest.kallocP, iP->treeP);   // for an entity that exists: its attributes
+
+      corRest.in.requestTree = iP->treeP;
+      postEntities();
+
+      if (corRest.out.httpStatusCode == 201)
+        result.written = true;
+      else if ((corRest.out.problemType != NULL) && (strcmp(corRest.out.problemType, LD_ERROR_ALREADY_EXISTS) == 0))
+      {
+        CorNode* scopeP = corTreeLookup(attrsP, "scope");
+
+        corTreeChildRemove(attrsP, corTreeLookup(attrsP, "id"));
+        corTreeChildRemove(attrsP, corTreeLookup(attrsP, "type"));
+        if (scopeP != NULL)
+          corTreeChildRemove(attrsP, scopeP);
+
+        outReset(headerCount);
+        ok = attrsUpdateRun((a == V2ActionAppend) ? V2AttrsUpsert : V2AttrsAppend, attrsP, &result);
+      }
+      else
+        ok = false;
+    }
+    else if (a == V2ActionUpdate)
+      ok = attrsUpdateRun(V2AttrsUpdate, iP->treeP, &result);
+    else if (a == V2ActionReplace)
+      ok = result.written = attrsReplaceRun(iP->treeP);
+    else if (iP->treeP->value.head == NULL)                       // delete, no attributes: the entity
+    {
+      entityDeleteRun();
+      ok = result.written = (corRest.out.problemType == NULL);
+    }
+    else
+      ok = attrsDeleteRun(iP->treeP, &result);
+
+    if ((ok == false) && (corRest.out.problemType != NULL))
+    {
+      if (corRest.out.httpStatusCode != 404)                       // no NGSIv2 batch error for it: as it is
+        return;
+
+      if ((notify == false) || (a != V2ActionDelete))
+      {
+        iP->notFound = true;
+        failed       = true;
+      }
+    }
+
+    if (result.nameN > 0)
+    {
+      iP->namesV = result.namesV;
+      iP->nameN  = result.nameN;
+      failed     = true;
+    }
+
+    if (result.written == true)
+      written = true;
+
+    outReset(headerCount);
+  }
+
+  typeSelect(NULL);
+
+  if (failed == true)
+    batchError(action, itemV, itemN, written);
+  else
+    corRest.out.httpStatusCode = successStatus;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2PostOpUpdate - POST /v2/op/update
 //
 // { "actionType": "append" | "appendStrict" | "update" | "delete" | "replace", "entities": [ ... ] }
@@ -1216,133 +1372,147 @@ bool v2PostOpUpdate(void)
     return true;
   }
 
-  //
-  // Every entity checked and made NGSI-LD's, then expanded - nothing written yet
-  //
-  bool         keyValues = v2OptionIs("keyValues");
-  V2BatchItem* itemV     = (V2BatchItem*) corAlloc(corRest.kallocP, itemN * sizeof(V2BatchItem));
-  int          ix        = 0;
+  batchRun(action, NULL, entitiesP, itemN, 204, false);
+  return true;
+}
 
-  for (CorNode* entityP = entitiesP->value.head; entityP != NULL; entityP = entityP->next, ix++)
+
+
+// -----------------------------------------------------------------------------
+//
+// builtinNameV - the builtin attributes (notifyAttrBuiltinV) and metadata (notifyMdBuiltinV) a notification may carry,
+//                which no write takes: the broker's own, of the entity notified
+//
+static const char* notifyAttrBuiltinV[] = { "dateCreated", "dateModified", "alterationType", NULL };
+static const char* notifyMdBuiltinV[]   = { "dateCreated", "dateModified", "previousValue", "actionType", NULL };
+
+static bool nameIn(const char* name, const char** nameV)
+{
+  for (int ix = 0; nameV[ix] != NULL; ix++)
   {
-    if (batchEntityToLd(entityP, action, keyValues, &itemV[ix]) == false)
+    if (strcmp(name, nameV[ix]) == 0)
       return true;
   }
 
-  corNgsild.format = LdFormatNormalized;                       // keyValues was NGSIv2's: the bodies are normalized now
+  return false;
+}
 
-  if (action != V2ActionDelete)
+
+
+// -----------------------------------------------------------------------------
+//
+// notifyEntityAction - the action of an entity of a notification's data, and the entity readied for it:
+//
+//   - its builtin alterationType entityDelete (normalized, or keyValues: the string): delete - the entity keeps its id
+//     and type only, so the entity itself is deleted
+//   - else append (an upsert, the attributes it has not kept), the builtin attributes and metadata taken out
+//
+static V2Action notifyEntityAction(CorNode* entityP)
+{
+  if (entityP->type != CorObject)
+    return V2ActionAppend;                                     // batchEntityToLd refuses it
+
+  CorNode* altP  = corTreeLookup(entityP, "alterationType");
+  CorNode* valueP = altP;
+
+  if ((altP != NULL) && (altP->type == CorObject))
+    valueP = corTreeLookup(altP, "value");
+
+  bool del = (valueP != NULL) && (valueP->type == CorString) && (strcmp(valueP->value.s, "entityDelete") == 0);
+
+  CorNode* nextP;
+
+  for (CorNode* attrP = entityP->value.head; attrP != NULL; attrP = nextP)
   {
-    for (ix = 0; ix < itemN; ix++)
-      corNgsild.contextP = corLdExpandTree(itemV[ix].treeP, corNgsild.contextP, corRest.kallocP);
+    nextP = attrP->next;
+
+    if ((strcmp(attrP->name, "id") == 0) || (strcmp(attrP->name, "type") == 0))
+      continue;
+
+    if ((del == true) || (nameIn(attrP->name, notifyAttrBuiltinV) == true))
+    {
+      corTreeChildRemove(entityP, attrP);
+      continue;
+    }
+
+    CorNode* mdP = (attrP->type == CorObject) ? corTreeLookup(attrP, "metadata") : NULL;
+    CorNode* mdNextP;
+
+    for (CorNode* itemP = ((mdP != NULL) && (mdP->type == CorObject)) ? mdP->value.head : NULL; itemP != NULL; itemP = mdNextP)
+    {
+      mdNextP = itemP->next;
+
+      if (nameIn(itemP->name, notifyMdBuiltinV) == true)
+        corTreeChildRemove(mdP, itemP);
+    }
   }
 
-  //
-  // The tenant: append and appendStrict create it; for the others one that does not exist has none of the entities
-  //
-  bool creates = (action == V2ActionAppend) || (action == V2ActionAppendStrict);
+  return (del == true) ? V2ActionDelete : V2ActionAppend;
+}
 
-  corRest.in.wildcard[0] = (char*) itemV[0].id;
 
-  if (creates == true)
+
+// -----------------------------------------------------------------------------
+//
+// v2PostOpNotify - POST /v2/op/notify
+//
+// { "subscriptionId": "...", "data": [ ... ] } - an NGSIv2 notification (normalized, or keyValues with
+// options=keyValues), as another broker's subscription sends it: each entity of data is upserted as POST /v2/op/update
+// with actionType append does it (created, or its attributes added and overwritten; the attributes it has not are
+// kept), so this broker keeps a copy of the other one's entities. An entity whose builtin alterationType is
+// entityDelete is deleted (already gone: no failure). The builtin attributes and metadata are not written.
+// subscriptionId is not used. 200.
+//
+bool v2PostOpNotify(void)
+{
+  if (v2FeaturesCheck() == false)
+    return true;
+
+  CorNode* bodyP = corRest.in.requestTree;
+  CorNode* dataP = NULL;
+
+  if ((bodyP == NULL) || (bodyP->type != CorObject) || ((dataP = corTreeLookup(bodyP, "data")) == NULL))
   {
-    if (v2TenantCreateSet() == false)
-      return true;
-  }
-  else if (v2TenantSet(true) == false)
-  {
-    if (corRest.out.httpStatusCode != 404)
-      return true;
-
-    outReset(corRest.out.headerCount);
-
-    for (ix = 0; ix < itemN; ix++)
-      itemV[ix].notFound = true;
-
-    batchError(action, itemV, itemN, false);
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "Invalid JSON payload, mandatory field /data/ not found");
     return true;
   }
 
-  //
-  // Each entity in order
-  //
-  int  headerCount = corRest.out.headerCount;
-  bool written     = false;
-  bool failed      = false;
-
-  for (ix = 0; ix < itemN; ix++)
+  for (CorNode* memberP = bodyP->value.head; memberP != NULL; memberP = memberP->next)
   {
-    V2BatchItem*   iP     = &itemV[ix];
-    V2UpdateResult result = { NULL, 0, false };
-    bool           ok     = true;
-
-    corRest.in.wildcard[0] = (char*) iP->id;
-    typeSelect(iP->type);
-
-    if (creates == true)
+    if (strcmp(memberP->name, "data") == 0)
     {
-      CorNode* attrsP = corTreeClone(corRest.kallocP, iP->treeP);   // for an entity that exists: its attributes
-
-      corRest.in.requestTree = iP->treeP;
-      postEntities();
-
-      if (corRest.out.httpStatusCode == 201)
-        result.written = true;
-      else if ((corRest.out.problemType != NULL) && (strcmp(corRest.out.problemType, LD_ERROR_ALREADY_EXISTS) == 0))
+      if (memberP->type != CorArray)
       {
-        CorNode* scopeP = corTreeLookup(attrsP, "scope");
-
-        corTreeChildRemove(attrsP, corTreeLookup(attrsP, "id"));
-        corTreeChildRemove(attrsP, corTreeLookup(attrsP, "type"));
-        if (scopeP != NULL)
-          corTreeChildRemove(attrsP, scopeP);
-
-        outReset(headerCount);
-        ok = attrsUpdateRun((action == V2ActionAppend) ? V2AttrsUpsert : V2AttrsAppend, attrsP, &result);
+        ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "/data/ must be a JSON array");
+        return true;
       }
-      else
-        ok = false;
     }
-    else if (action == V2ActionUpdate)
-      ok = attrsUpdateRun(V2AttrsUpdate, iP->treeP, &result);
-    else if (action == V2ActionReplace)
-      ok = result.written = attrsReplaceRun(iP->treeP);
-    else if (iP->treeP->value.head == NULL)                       // delete, no attributes: the entity
+    else if (strcmp(memberP->name, "subscriptionId") == 0)
     {
-      entityDeleteRun();
-      ok = result.written = (corRest.out.problemType == NULL);
+      if (memberP->type != CorString)
+      {
+        ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "/subscriptionId/ must be a string");
+        return true;
+      }
     }
     else
-      ok = attrsDeleteRun(iP->treeP, &result);
-
-    if ((ok == false) && (corRest.out.problemType != NULL))
     {
-      if (corRest.out.httpStatusCode != 404)                       // no NGSIv2 batch error for it: as it is
-        return true;
-
-      iP->notFound = true;
-      failed       = true;
+      ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "Unrecognized field in JSON payload: /%s/", memberP->name);
+      return true;
     }
-
-    if (result.nameN > 0)
-    {
-      iP->namesV = result.namesV;
-      iP->nameN  = result.nameN;
-      failed     = true;
-    }
-
-    if (result.written == true)
-      written = true;
-
-    outReset(headerCount);
   }
 
-  typeSelect(NULL);
+  int itemN = 0;
 
-  if (failed == true)
-    batchError(action, itemV, itemN, written);
-  else
-    corRest.out.httpStatusCode = 204;
+  for (CorNode* entityP = dataP->value.head; entityP != NULL; entityP = entityP->next)
+    itemN++;
 
+  if (itemN == 0)
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "empty entities vector");
+    return true;
+  }
+
+  batchRun(V2ActionAppend, notifyEntityAction, dataP, itemN, 200, true);
   return true;
 }

@@ -38,6 +38,7 @@ Orion in [differences-from-orion.md](differences-from-orion.md). A decision mark
 |---|---|---|
 | 2026-12-12 | An NGSIv2 write is converted to the NGSI-LD body it is stored as (the exact inverse of the read side and of the migration) and run by the NGSI-LD operation. | One conversion rule set for the plugin and the migration. |
 | 2026-12-12 | An attribute update keeps the metadata it does not name (`options=overrideMetadata` replaces them); errors carry Orion's texts (`PartialUpdate`, `Unprocessable`, `The entity does not have such an attribute`). | Existing NGSIv2 clients see Orion's behaviour. |
+| 2026-12-12 | `POST /v2/op/notify` is an upsert that keeps the attributes the notification has not (Orion's `append`; NGSI-LD's Batch Upsert with `options=update`), 200. An entity with the builtin `alterationType` `entityDelete` is deleted, idempotently; the notification's builtin attributes and metadata are not written. | The route exists for a broker to keep a copy of another's entities through subscriptions: a partial notification (`attrs`, `onlyChangedAttrs`) must not drop the rest, and a delete must not re-create the entity. |
 
 ## Queries
 

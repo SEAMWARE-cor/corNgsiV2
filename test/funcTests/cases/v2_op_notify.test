@@ -1,0 +1,270 @@
+#
+# FILE            v2_op_notify.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# POST /v2/op/notify: a broker keeping a copy of another's entities. Each entity of a notification's data is upserted
+# as /v2/op/update's append does it: created, or its attributes added and overwritten, the attributes the notification
+# has not kept. An entity whose builtin alterationType is entityDelete is deleted (already gone: no failure); the
+# builtin attributes and metadata are not written. 200.
+#
+# The source is the broker on V2_PORT; the copy the broker on V2_CP_PORT, with the plugin. Steps 01-03 are the source's
+# subscription notifying the copy; steps 04-07 post Orion-shaped notifications to the copy directly.
+#
+--NAME--
+ngsiv2 - POST /v2/op/notify: a copy of another broker's entities
+
+--TAGS--
+ngsiv2 subscription notification
+
+--INIT--
+brokerStart
+cpStart --apiPlugins "$V2_PLUGIN"
+
+--RUN--
+COPY="localhost:$V2_CP_PORT/v2"
+
+# copyGet <entityId> - the entity on the copy, sorted; the status if it is not there
+copyGet() {
+  curl -s -w '\n%{http_code}' "$COPY/entities/$1" | python3 -c 'import sys, json
+text = sys.stdin.read()
+body, code = text.rsplit("\n", 1)
+print(code)
+print(json.dumps(json.loads(body), indent=2, sort_keys=True))'
+}
+
+# copyWait <entityId> <attr> <value> - until the copy's entity has attr == value (5 seconds at most)
+copyWait() {
+  for i in $(seq 1 50); do
+    [ "$(curl -s "$COPY/entities/$1/attrs/$2/value")" == "$3" ] && return 0
+    sleep 0.1
+  done
+}
+
+# notify [url parameters] <body> - POST /v2/op/notify on the copy: the status, the body if any
+notify() {
+  local params=""
+  [ $# -eq 2 ] && params="?$1" && shift
+  curl -s -w '\n%{http_code}' -X POST "$COPY/op/notify$params" -H 'Content-Type: application/json' -d "$1" | python3 -c 'import sys, json
+text = sys.stdin.read()
+body, code = text.rsplit("\n", 1)
+print(code)
+if body:
+  print(json.dumps(json.loads(body), indent=2, sort_keys=True))'
+}
+
+echo "01. Source: a subscription to Rooms notifying the copy's /v2/op/notify, onlyChangedAttrs - 201"
+echo "==========================================================================================="
+curl -s -o /dev/null -w '%{http_code}\n' "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -d '{ "subject": { "entities": [ { "idPattern": ".*", "type": "Room" } ] }, "notification": { "http": { "url": "http://localhost:'$V2_CP_PORT'/v2/op/notify" }, "onlyChangedAttrs": true } }'
+echo
+echo
+
+
+echo "02. Source: create Room R1 (temperature 21, humidity 40) - the copy has R1"
+echo "=========================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "value": 21, "type": "Number" }, "humidity": { "value": 40, "type": "Number" } }'
+copyWait urn:ngsi-ld:Room:R1 temperature 21
+copyGet urn:ngsi-ld:Room:R1
+echo
+echo
+
+
+echo "03. Source: PATCH R1 temperature 25 - the notification has temperature only; the copy keeps humidity"
+echo "====================================================================================================="
+v2Send PATCH entities/urn:ngsi-ld:Room:R1/attrs '{ "temperature": { "value": 25, "type": "Number" } }'
+copyWait urn:ngsi-ld:Room:R1 temperature 25
+copyGet urn:ngsi-ld:Room:R1
+echo
+echo
+
+
+echo "04. An Orion notification: R2 with the builtins dateModified and alterationType entityUpdate, metadata previousValue and accuracy - 200; R2 without the builtins"
+echo "==========================================================================================================================================================="
+notify '{ "subscriptionId": "5aeb0ee97d4ef10a12a0262f", "data": [ { "id": "urn:ngsi-ld:Room:R2", "type": "Room", "temperature": { "type": "Number", "value": 30, "metadata": { "previousValue": { "type": "Number", "value": 29 }, "accuracy": { "type": "Number", "value": 0.5 } } }, "dateModified": { "type": "DateTime", "value": "2026-12-12T10:00:00.000Z", "metadata": {} }, "alterationType": { "type": "Text", "value": "entityUpdate", "metadata": {} } } ] }'
+copyGet urn:ngsi-ld:Room:R2
+echo
+echo
+
+
+echo "05. keyValues: R3 created, R2 humidity added (R2 temperature kept) - 200"
+echo "========================================================================"
+notify options=keyValues '{ "subscriptionId": "5aeb0ee97d4ef10a12a0262f", "data": [ { "id": "urn:ngsi-ld:Room:R3", "type": "Room", "temperature": 18 }, { "id": "urn:ngsi-ld:Room:R2", "type": "Room", "humidity": 55, "alterationType": "entityChange" } ] }'
+copyGet urn:ngsi-ld:Room:R3
+copyGet urn:ngsi-ld:Room:R2
+echo
+echo
+
+
+echo "06. alterationType entityDelete: R2 deleted - 200, R2 404; again (R2 already gone) - 200; keyValues R3 - 200, R3 404"
+echo "====================================================================================================================="
+notify '{ "subscriptionId": "5aeb0ee97d4ef10a12a0262f", "data": [ { "id": "urn:ngsi-ld:Room:R2", "type": "Room", "temperature": { "type": "Number", "value": 30, "metadata": {} }, "alterationType": { "type": "Text", "value": "entityDelete", "metadata": {} } } ] }'
+curl -s -o /dev/null -w '%{http_code}\n' "$COPY/entities/urn:ngsi-ld:Room:R2"
+notify '{ "subscriptionId": "5aeb0ee97d4ef10a12a0262f", "data": [ { "id": "urn:ngsi-ld:Room:R2", "type": "Room", "alterationType": { "type": "Text", "value": "entityDelete" } } ] }'
+notify options=keyValues '{ "data": [ { "id": "urn:ngsi-ld:Room:R3", "type": "Room", "alterationType": "entityDelete" } ] }'
+curl -s -o /dev/null -w '%{http_code}\n' "$COPY/entities/urn:ngsi-ld:Room:R3"
+echo
+echo
+
+
+echo "07. 400s: no data; data not an array; an unknown member; subscriptionId not a string; empty data; an id that is no URI"
+echo "======================================================================================================================"
+notify '{ "subscriptionId": "S" }'
+notify '{ "data": {} }'
+notify '{ "data": [], "other": 1 }'
+notify '{ "subscriptionId": 5, "data": [] }'
+notify '{ "data": [] }'
+notify '{ "data": [ { "id": "R9", "type": "Room" } ] }'
+echo
+echo
+
+
+--TEARDOWN--
+cpStop
+brokerStop
+
+--EXPECT--
+01. Source: a subscription to Rooms notifying the copy's /v2/op/notify, onlyChangedAttrs - 201
+===========================================================================================
+201
+
+
+02. Source: create Room R1 (temperature 21, humidity 40) - the copy has R1
+==========================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Room:R1?type=Room
+200
+{
+  "humidity": {
+    "metadata": {},
+    "type": "Number",
+    "value": 40
+  },
+  "id": "urn:ngsi-ld:Room:R1",
+  "temperature": {
+    "metadata": {},
+    "type": "Number",
+    "value": 21
+  },
+  "type": "Room"
+}
+
+
+03. Source: PATCH R1 temperature 25 - the notification has temperature only; the copy keeps humidity
+=====================================================================================================
+204
+200
+{
+  "humidity": {
+    "metadata": {},
+    "type": "Number",
+    "value": 40
+  },
+  "id": "urn:ngsi-ld:Room:R1",
+  "temperature": {
+    "metadata": {},
+    "type": "Number",
+    "value": 25
+  },
+  "type": "Room"
+}
+
+
+04. An Orion notification: R2 with the builtins dateModified and alterationType entityUpdate, metadata previousValue and accuracy - 200; R2 without the builtins
+===========================================================================================================================================================
+200
+200
+{
+  "id": "urn:ngsi-ld:Room:R2",
+  "temperature": {
+    "metadata": {
+      "accuracy": {
+        "type": "Number",
+        "value": 0.5
+      }
+    },
+    "type": "Number",
+    "value": 30
+  },
+  "type": "Room"
+}
+
+
+05. keyValues: R3 created, R2 humidity added (R2 temperature kept) - 200
+========================================================================
+200
+200
+{
+  "id": "urn:ngsi-ld:Room:R3",
+  "temperature": {
+    "metadata": {},
+    "type": "Number",
+    "value": 18
+  },
+  "type": "Room"
+}
+200
+{
+  "humidity": {
+    "metadata": {},
+    "type": "Number",
+    "value": 55
+  },
+  "id": "urn:ngsi-ld:Room:R2",
+  "temperature": {
+    "metadata": {
+      "accuracy": {
+        "type": "Number",
+        "value": 0.5
+      }
+    },
+    "type": "Number",
+    "value": 30
+  },
+  "type": "Room"
+}
+
+
+06. alterationType entityDelete: R2 deleted - 200, R2 404; again (R2 already gone) - 200; keyValues R3 - 200, R3 404
+=====================================================================================================================
+200
+404
+200
+200
+404
+
+
+07. 400s: no data; data not an array; an unknown member; subscriptionId not a string; empty data; an id that is no URI
+======================================================================================================================
+400
+{
+  "description": "Invalid JSON payload, mandatory field /data/ not found",
+  "error": "BadRequest"
+}
+400
+{
+  "description": "/data/ must be a JSON array",
+  "error": "BadRequest"
+}
+400
+{
+  "description": "Unrecognized field in JSON payload: /other/",
+  "error": "BadRequest"
+}
+400
+{
+  "description": "/subscriptionId/ must be a string",
+  "error": "BadRequest"
+}
+400
+{
+  "description": "empty entities vector",
+  "error": "BadRequest"
+}
+400
+{
+  "description": "entity id 'R9' is not a URI",
+  "error": "BadRequest"
+}
+
+
