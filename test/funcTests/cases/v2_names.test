@@ -5,8 +5,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The names an NGSIv2 write may give - entity type, attribute, metadata: an NGSI-LD name (a letter, then letters,
-# digits or '_'; prefix:name), or an IRI. A '.', a '-' or a leading digit is a 400, on create and on update, in the
-# normalized and the keyValues form - the names the migration renames.
+# digits or '_'), or a URI - a long name, whatever its characters (urn:ex:temp.in). A short name with a '.', a '-' or a
+# leading digit is a 400, on create and on update, in the normalized and the keyValues form - the names the migration
+# renames.
 #
 --NAME--
 ngsiv2 - entity type, attribute and metadata names are NGSI-LD names
@@ -40,7 +41,15 @@ echo "03. POST /attrs co2-level, keyValues a.b - 400; N2 unchanged"
 echo "==========================================================="
 v2Send POST 'entities/urn:ngsi-ld:T:N2/attrs' '{ "co2-level": { "value": 1 } }'
 v2Send POST 'entities/urn:ngsi-ld:T:N2/attrs?options=keyValues' '{ "a.b": 1 }'
-v2Get 'entities/urn:ngsi-ld:T:N2?attrs=co2-level,a.b'
+v2Get 'entities/urn:ngsi-ld:T:N2'
+echo
+echo
+
+
+echo "04. POST /v2/entities: type urn:ex:Air-Sensor, attributes urn:ex:temp.in, metadata urn:ex:cal-date - long names, 201; GET N3"
+echo "=========================================================================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:T:N3", "type": "urn:ex:Air-Sensor", "urn:ex:temp.in": { "value": 1, "metadata": { "urn:ex:cal-date": { "value": "x" } } } }'
+v2Get 'entities/urn:ngsi-ld:T:N3'
 echo
 echo
 
@@ -126,8 +135,50 @@ Content-Type: application/json
 200
 Content-Type: application/json
 {
+  "a_b": {
+    "metadata": {},
+    "type": "Number",
+    "value": 4
+  },
+  "ex:t": {
+    "metadata": {},
+    "type": "Number",
+    "value": 1
+  },
+  "https://example.org/u.v": {
+    "metadata": {},
+    "type": "Number",
+    "value": 2
+  },
   "id": "urn:ngsi-ld:T:N2",
+  "se\u00f1al": {
+    "metadata": {},
+    "type": "Number",
+    "value": 3
+  },
   "type": "T"
+}
+
+
+04. POST /v2/entities: type urn:ex:Air-Sensor, attributes urn:ex:temp.in, metadata urn:ex:cal-date - long names, 201; GET N3
+==========================================================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:T:N3?type=urn:ex:Air-Sensor
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:N3",
+  "type": "urn:ex:Air-Sensor",
+  "urn:ex:temp.in": {
+    "metadata": {
+      "urn:ex:cal-date": {
+        "type": "Text",
+        "value": "x"
+      }
+    },
+    "type": "Number",
+    "value": 1
+  }
 }
 
 
