@@ -105,6 +105,15 @@ echo
 echo
 
 
+echo "10. Two entities in one request, path /Madrid: append S2 and S3 - 204; update S1, S2 and S3 from /Madrid - 204; GET S3"
+echo "======================================================================================================================"
+v2Send POST op/update '{ "actionType": "append", "entities": [ { "id": "urn:ngsi-ld:T:S2", "type": "T", "t": { "value": 1 } }, { "id": "urn:ngsi-ld:T:S3", "type": "T", "t": { "value": 1 } } ] }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Send POST op/update '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:T:S1", "t": { "value": 5 } }, { "id": "urn:ngsi-ld:T:S2", "t": { "value": 5 } }, { "id": "urn:ngsi-ld:T:S3", "t": { "value": 5 } } ] }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Get 'entities/urn:ngsi-ld:T:S3' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+echo
+echo
+
+
 --TEARDOWN--
 brokerStop
 
@@ -364,6 +373,23 @@ Content-Type: application/json
     "metadata": {},
     "type": "Number",
     "value": 2
+  },
+  "type": "T"
+}
+
+
+10. Two entities in one request, path /Madrid: append S2 and S3 - 204; update S1, S2 and S3 from /Madrid - 204; GET S3
+======================================================================================================================
+204
+204
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:S3",
+  "t": {
+    "metadata": {},
+    "type": "Number",
+    "value": 5
   },
   "type": "T"
 }

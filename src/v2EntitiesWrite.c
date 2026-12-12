@@ -28,6 +28,7 @@
 #include "corNgsild/ldEntityToApi.h"                    // ldEntityToApi
 #include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
 #include "corNgsild/CorTerm.h"                          // CorTermType, CorTermScope, ...
+#include "corNgsild/ldRegCache.h"                       // ldRegCacheItemsTotal
 
 #include "serviceRoutines/postEntities.h"               // postEntities
 #include "serviceRoutines/postEntityAttrs.h"            // postEntityAttrs
@@ -39,7 +40,7 @@
 #include "v2EntityToLd.h"                               // v2EntityToLd, v2AttrsToLd, v2AttrToLd
 #include "v2EntityFromLd.h"                             // v2EntityFromLd, v2LdValueKeyIs
 #include "v2Builtins.h"                                 // V2Projection, v2ProjectionGet
-#include "v2Headers.h"                                  // v2TenantSet, v2TenantCreateSet, v2ScopeSet, v2ScopeCheck, v2ScopeCreateSet, v2HeaderValue
+#include "v2Headers.h"                                  // v2TenantSet, v2TenantCreateSet, v2ScopeSet, v2ScopeCheck, v2ScopeIn, v2ScopeCreateSet, v2HeaderValue
 #include "v2Q.h"                                        // v2FeaturesCheck
 #include "v2Options.h"                                  // v2OptionIs
 #include "v2EntitiesWrite.h"                            // Own interface
@@ -348,24 +349,13 @@ typedef struct V2UpdateResult
 
 // -----------------------------------------------------------------------------
 //
-// attrsUpdateRun - the NGSI-LD attributes attrsP (names expanded) written to the entity {entityId} (wildcard 0)
+// attrsClassify - the attributes attrsP of an update against the entity as it is (entityP, API form, names expanded):
+//                 which exist, and the metadata of each, that an update keeps unless it names them (or
+//                 options=overrideMetadata: the update's replace them). An attribute that may not be written (mode) is
+//                 taken out of attrsP and named in resultP. false: none left to write.
 //
-// The entity retrieved, projected on them: which exist, and the metadata of each, that an update keeps unless it
-// names them (or options=overrideMetadata: the update's replace them). Then the attributes to write written whole
-// (attrsWrite). An attribute that may not be written (mode) is left out and named in resultP.
-// false: the entity is not there (404) or another error - raised.
-//
-static bool attrsUpdateRun(V2AttrsMode mode, CorNode* attrsP, V2UpdateResult* resultP)
+static bool attrsClassify(V2AttrsMode mode, CorNode* entityP, CorNode* attrsP, V2UpdateResult* resultP)
 {
-  resultP->namesV  = NULL;
-  resultP->nameN   = 0;
-  resultP->written = false;
-
-  CorNode* entityP = entityRetrieve(attrNamesOf(attrsP));
-
-  if (entityP == NULL)
-    return false;
-
   bool   overrideMd = v2OptionIs("overrideMetadata");
   int    attrN      = 0;
   int    errorN     = 0;
@@ -399,7 +389,91 @@ static bool attrsUpdateRun(V2AttrsMode mode, CorNode* attrsP, V2UpdateResult* re
   resultP->namesV = errorV;
   resultP->nameN  = errorN;
 
-  if ((errorN > 0) && (errorN == attrN))  // nothing to write
+  return ((errorN == 0) || (errorN < attrN));
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// V2UpdateHookCtx - attrsUpdateHook's: the update's mode, its result, and whether the hook let the write go ahead
+//
+typedef struct V2UpdateHookCtx
+{
+  V2AttrsMode     mode;
+  V2UpdateResult* resultP;
+  bool            write;
+} V2UpdateHookCtx;
+
+
+
+// -----------------------------------------------------------------------------
+//
+// attrsUpdateHook - Append Entity Attributes' word on the update (corNgsild.attrsAppendHook): the entity it read
+//                   (storedP, storage form) within the Fiware-ServicePath, and the attributes classified against it
+//
+static bool attrsUpdateHook(void* ctxP, CorNode* storedP, CorNode* attrsP)
+{
+  V2UpdateHookCtx* cP = (V2UpdateHookCtx*) ctxP;
+
+  if (v2ScopeIn(storedP) == false)
+    return false;
+
+  CorNode* entityP = corTreeClone(corRest.kallocP, storedP);   // the routine goes on with storedP as it is
+
+  ldEntityToApi(entityP, &corRest.kalloc);
+
+  cP->write = attrsClassify(cP->mode, entityP, attrsP, cP->resultP);
+
+  return cP->write;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// attrsUpdateRun - the NGSI-LD attributes attrsP (names expanded) written to the entity {entityId} (wildcard 0)
+//
+// The entity as it is decides which attributes are written and with what metadata (attrsClassify); they are written
+// whole by Append Entity Attributes (attrsWrite). With no registration in the broker, the entity Append Entity
+// Attributes reads is the one classified against (attrsUpdateHook) - one read; else the update's attributes are first
+// retrieved by NGSI-LD's Retrieve Entity, which asks the registrations too.
+// false: the entity is not there (404) or another error - raised.
+//
+static bool attrsUpdateRun(V2AttrsMode mode, CorNode* attrsP, V2UpdateResult* resultP)
+{
+  resultP->namesV  = NULL;
+  resultP->nameN   = 0;
+  resultP->written = false;
+
+  if (ldRegCacheItemsTotal() == 0)
+  {
+    if (v2ScopeSet(true) == false)
+      return false;
+
+    V2UpdateHookCtx ctx = { mode, resultP, false };
+
+    corNgsild.attrsAppendHook    = attrsUpdateHook;
+    corNgsild.attrsAppendHookCtx = &ctx;
+
+    attrsWrite(attrsP);
+
+    corNgsild.attrsAppendHook    = NULL;
+    corNgsild.attrsAppendHookCtx = NULL;
+
+    if (corRest.out.problemType != NULL)
+      return false;
+
+    resultP->written = ctx.write;
+    return true;
+  }
+
+  CorNode* entityP = entityRetrieve(attrNamesOf(attrsP));
+
+  if (entityP == NULL)
+    return false;
+
+  if (attrsClassify(mode, entityP, attrsP, resultP) == false)   // nothing to write
     return true;
 
   attrsWrite(attrsP);
