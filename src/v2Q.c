@@ -632,6 +632,64 @@ void v2QDefaultInstance(LdQNode* nodeP)
 
 // -----------------------------------------------------------------------------
 //
+// unitCodeBoth - mq's attr.unitCode, in a parsed and expanded q: NGSI-LD's unitCode member, or the sub-attribute
+//                https://uri.fiware.org/ns/v2#unitCode where NGSI-LD has none (v2UnitCodeToLd, v2EntityToLd.c) - which
+//                a q cannot name (no '/' in a name): the term made "(term | the same on the sub-attribute)"; for
+//                !attr.unitCode, "(... ; ...)": neither there
+//
+static void unitCodeBoth(LdQNode* nodeP)
+{
+  if (nodeP == NULL)
+    return;
+
+  if (nodeP->type == LdQLinkedNode)
+  {
+    unitCodeBoth(nodeP->linked.subQ);
+    return;
+  }
+
+  if (nodeP->type != LdQTermNode)
+  {
+    for (int ix = 0; ix < nodeP->group.count; ix++)
+      unitCodeBoth(nodeP->group.childV[ix]);
+    return;
+  }
+
+  LdQTerm* termP = &nodeP->term;
+
+  if ((termP->subPathN != 1) || (termP->memberLeaf == false) ||
+      ((strcmp(termP->subPathV[0], "unitCode") != 0) && (strcmp(termP->subPathV[0], "https://uri.etsi.org/ngsi-ld/unitCode") != 0)))
+    return;
+
+  LdQNode* memberP = (LdQNode*) corAlloc(corRest.kallocP, sizeof(LdQNode));
+  LdQNode* subP    = (LdQNode*) corAlloc(corRest.kallocP, sizeof(LdQNode));
+  char**   pathV   = (char**)   corAlloc(corRest.kallocP, sizeof(char*));
+
+  *memberP = *nodeP;
+  *subP    = *nodeP;
+
+  pathV[0]                = (char*) "https://uri.fiware.org/ns/v2#unitCode";
+  subP->term.subPathV     = pathV;
+  subP->term.memberLeaf   = false;
+
+  LdQNode** childV = (LdQNode**) corAlloc(corRest.kallocP, 2 * sizeof(LdQNode*));
+
+  childV[0] = memberP;
+  childV[1] = subP;
+
+  int depth = nodeP->linkedDepth;
+
+  nodeP->type            = (termP->op == LdQNotExists) ? LdQAndNode : LdQOrNode;
+  nodeP->group.childV    = childV;
+  nodeP->group.count     = 2;
+  nodeP->group.allocated = 2;
+  nodeP->linkedDepth     = depth;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2QSet - the query's q from NGSIv2's q and mq, or NGSI-LD's q as is
 //
 // NGSILD-Features: q - the param hook gave q to the broker (parsed, and expanded by the pre-service hook); mq is
@@ -687,5 +745,11 @@ bool v2QSet(void)
 
   v2QDefaultInstance(corNgsild.qExpr);
 
-  return (corNgsild.qExpr != NULL) && ldExpandParamsQ(corRest.kallocP);
+  if ((corNgsild.qExpr == NULL) || (ldExpandParamsQ(corRest.kallocP) == false))
+    return false;
+
+  if (mq != NULL)
+    unitCodeBoth(corNgsild.qExpr);
+
+  return true;
 }

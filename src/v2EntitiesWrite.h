@@ -21,4 +21,18 @@
 extern bool v2PostEntities(void);
 extern bool v2DeleteEntity(void);
 
+
+
+// -----------------------------------------------------------------------------
+//
+// The attribute routes of an entity - POST, PATCH, PUT /v2/entities/{entityId}/attrs, PUT and DELETE
+// /v2/entities/{entityId}/attrs/{attrName}, PUT /v2/entities/{entityId}/attrs/{attrName}/value
+//
+extern bool v2PostEntityAttrs(void);
+extern bool v2PatchEntityAttrs(void);
+extern bool v2PutEntityAttrs(void);
+extern bool v2PutEntityAttr(void);
+extern bool v2PutEntityAttrValue(void);
+extern bool v2DeleteEntityAttr(void);
+
 #endif  // V2_ENTITIES_WRITE_H_

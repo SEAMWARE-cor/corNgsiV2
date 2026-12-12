@@ -79,6 +79,7 @@ an NGSI-LD entity can have several types.
 | LanguageProperty | `LanguageProperty`, the language map as value |
 | sub-attributes | metadata, each with its own type and value |
 | `observedAt`, `unitCode` | metadata `observedAt` (`DateTime`) and `unitCode` (`Text`) |
+| the sub-attribute `https://uri.fiware.org/ns/v2#unitCode` | metadata `unitCode` - how an NGSIv2 `unitCode` is kept on an attribute NGSI-LD gives no `unitCode` (any but a Property and a ListProperty) |
 | an attribute with several instances (`datasetId`) | the default instance, else the first |
 | an entity with several types | its first type |
 
@@ -147,6 +148,7 @@ Each restriction is what lets one entity be the same entity through both APIs.
 | An item of `entities` with no `type` in `POST /v2/op/query` | any type, forwarded | any type, answered from the broker's own entities | an NGSI-LD EntitySelector of any type (`"*"`) implies local scope (TS 104 175 § 5.2.6.6.3) |
 | A `geo:point`, `geo:line`, `geo:polygon`, `geo:box` value read back | the strings as written | the points as the broker writes numbers (`40.4168000` reads `40.4168`); a box its south-west and north-east corners; a polygon closed | stored as GeoJSON, a GeoProperty, so NGSI-LD geo-queries and clients see a geometry |
 | `Fiware-ServicePath` of a creation | one path | one path; the root `/` is no Scope | the service path is the entity's NGSI-LD Scope |
+| A body whose `Content-Type` the route does not take (`text/plain` anywhere but `/attrs/{attrName}/value`) | 415 with an error body | 415, no body | the broker answers it before the route, as NGSI-LD has it (TS 104 176: just a 415 HTTP status code) |
 
 ## Names
 
@@ -194,6 +196,11 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
   upsert 204; an attribute or metadata with no type typed by its value, no entity type `Thing`; the builtin names
   refused as attribute and metadata names (README, "NGSIv2 attributes as NGSI-LD's").
 - `DELETE /v2/entities/{entityId}`, with `type`, in the service path given.
+- The attribute routes - `POST`, `PATCH`, `PUT /v2/entities/{entityId}/attrs`, `PUT` and `DELETE
+  /attrs/{attrName}`, `PUT /attrs/{attrName}/value` (JSON or `text/plain`) - with `type` and the options `keyValues`,
+  `append` (strict append), `overrideMetadata` and `flowControl`: 204; 422 `PartialUpdate` or `Unprocessable` naming
+  the attributes that exist (`append`) or do not (`PATCH`); 404 `The entity does not have such an attribute`;
+  metadata not named in an update kept.
 - `GET /v2/types` with `options=values` (the type names) or `options=noAttrDetail` (each type's attribute names,
   each with `"types": []`, and its entity count), `count`, `limit` (default 20) and `offset`; types and attributes
   sorted by name. `GET /v2/types/{entityType}` with `options=noAttrDetail`; a type no entity has is 404
@@ -201,7 +208,8 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 
 ## Not served yet
 
-The other write operations (the attribute routes, `POST /v2/op/update`); the `/v2/subscriptions` routes (an NGSI-LD Subscription notifies
+`POST /v2/op/update`; `options=forcedUpdate` on the write routes (a 400: an update that changes nothing notifies
+the subscriptions that ask for every update, not those that ask for changes only); the `/v2/subscriptions` routes (an NGSI-LD Subscription notifies
 in NGSIv2's formats, custom notifications included - README, "Notifications in NGSIv2's formats"); JEXL expressions
 in custom notifications; `mqttCustom`; registrations; the builtin metadata of notifications (`previousValue`,
 `actionType`).

@@ -45,6 +45,7 @@
 #define V2_OPQUERY_PARAMS   (LD_PARAM_LIMIT | LD_PARAM_OFFSET | LD_PARAM_OPTIONS | LD_PARAM_ORDER_BY)
 #define V2_CREATE_PARAMS    (LD_PARAM_OPTIONS)
 #define V2_DELETE_PARAMS    (LD_PARAM_TYPE)
+#define V2_UPDATE_PARAMS    (LD_PARAM_TYPE | LD_PARAM_OPTIONS)
 
 
 
@@ -100,7 +101,13 @@ static CorRestServiceSimplified v2Services[] =
   // registrations), as for the NGSI-LD route - its NGSIv2 body made NGSI-LD's by the routine (plainJsonBody)
   //
   { CorVerbPost,   "/v2/entities",   v2PostEntities, V2_CREATE_PARAMS, LdOpCreateEntity, NULL, { .features = { .plainJsonBody = 1, .noLdContext = 1 } },                                v2ProblemRender, v2ParamHook },
-  { CorVerbDelete, "/v2/entities/*", v2DeleteEntity, V2_DELETE_PARAMS, LdOpDeleteEntity, NULL, { .wildcards = { .uriAt0 = 1 }, .features = { .noLdContext = 1 } },                    v2ProblemRender, v2ParamHook }
+  { CorVerbDelete, "/v2/entities/*", v2DeleteEntity, V2_DELETE_PARAMS, LdOpDeleteEntity, NULL, { .wildcards = { .uriAt0 = 1 }, .features = { .noLdContext = 1 } },                    v2ProblemRender, v2ParamHook },
+  { CorVerbPost,   "/v2/entities/*/attrs",         v2PostEntityAttrs,    V2_UPDATE_PARAMS, LdOpAppendAttrs,   NULL, { .wildcards = { .uriAt0 = 1 }, .features = { .plainJsonBody = 1, .noLdContext = 1 } },                                v2ProblemRender, v2ParamHook },
+  { CorVerbPatch,  "/v2/entities/*/attrs",         v2PatchEntityAttrs,   V2_UPDATE_PARAMS, LdOpUpdateAttrs,   NULL, { .wildcards = { .uriAt0 = 1 }, .features = { .plainJsonBody = 1, .noLdContext = 1 } },                                v2ProblemRender, v2ParamHook },
+  { CorVerbPut,    "/v2/entities/*/attrs",         v2PutEntityAttrs,     V2_UPDATE_PARAMS, LdOpReplaceEntity, NULL, { .wildcards = { .uriAt0 = 1 }, .features = { .plainJsonBody = 1, .noLdContext = 1 } },                                v2ProblemRender, v2ParamHook },
+  { CorVerbPut,    "/v2/entities/*/attrs/*",       v2PutEntityAttr,      V2_UPDATE_PARAMS, LdOpReplaceAttr,   NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 }, .features = { .plainJsonBody = 1, .noLdContext = 1 } },                  v2ProblemRender, v2ParamHook },
+  { CorVerbPut,    "/v2/entities/*/attrs/*/value", v2PutEntityAttrValue, V2_UPDATE_PARAMS, LdOpReplaceAttr,   NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 }, .features = { .plainJsonBody = 1, .textBody = 1, .noLdContext = 1 } },   v2ProblemRender, v2ParamHook },
+  { CorVerbDelete, "/v2/entities/*/attrs/*",       v2DeleteEntityAttr,   V2_DELETE_PARAMS, LdOpDeleteAttr,    NULL, { .wildcards = { .uriAt0 = 1, .nameAt1 = 1 }, .features = { .noLdContext = 1 } },                                      v2ProblemRender, v2ParamHook }
 };
 
 

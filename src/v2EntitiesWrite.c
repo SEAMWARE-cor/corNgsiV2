@@ -8,7 +8,8 @@
 //
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
-#include <string.h>                                     // strcmp, strlen, memcpy
+#include <stdlib.h>                                     // strtod
+#include <string.h>                                     // strcmp, strlen, memcpy, strcasecmp
 
 #include "corAlloc/corAllocLib.h"                       // corAlloc
 #include "corTree/CorNode.h"                            // CorNode
@@ -16,17 +17,28 @@
 #include "corTree/corTreeLookup.h"                      // corTreeLookup
 #include "corTree/corTreeClone.h"                       // corTreeClone
 #include "corJsonld/corLdExpandTree.h"                  // corLdExpandTree
+#include "corJsonld/corLdCompact.h"                     // corLdCompact
+#include "corJsonld/corLdInit.h"                        // corLdCoreContext
+#include "corJsonld/corLdExpand.h"                      // corLdExpand
 #include "corRest/CorRestState.h"                       // corRest
 #include "corNgsild/corNgsild.h"                        // corNgsild
 #include "corNgsild/LdFormat.h"                         // LdFormatNormalized
 #include "corNgsild/LdProblem.h"                        // LD_ERROR_*
+#include "corNgsild/ldError.h"                          // ldError
+#include "corNgsild/ldEntityToApi.h"                    // ldEntityToApi
+#include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
+#include "corNgsild/CorTerm.h"                          // CorTermType, CorTermScope, ...
 
 #include "serviceRoutines/postEntities.h"               // postEntities
 #include "serviceRoutines/postEntityAttrs.h"            // postEntityAttrs
 #include "serviceRoutines/getEntity.h"                  // getEntity
 #include "serviceRoutines/deleteEntity.h"               // deleteEntity
+#include "serviceRoutines/deleteEntityAttr.h"           // deleteEntityAttr
+#include "serviceRoutines/replaceEntity.h"              // replaceEntity
 
-#include "v2EntityToLd.h"                               // v2EntityToLd
+#include "v2EntityToLd.h"                               // v2EntityToLd, v2AttrsToLd, v2AttrToLd
+#include "v2EntityFromLd.h"                             // v2EntityFromLd, v2LdValueKeyIs
+#include "v2Builtins.h"                                 // V2Projection, v2ProjectionGet
 #include "v2Headers.h"                                  // v2TenantSet, v2TenantCreateSet, v2ScopeSet, v2ScopeCheck, v2ScopeCreateSet, v2HeaderValue
 #include "v2Q.h"                                        // v2FeaturesCheck
 #include "v2Options.h"                                  // v2OptionIs
@@ -177,6 +189,578 @@ bool v2DeleteEntity(void)
   }
 
   deleteEntity();
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// entityRetrieve - the entity {entityId} an update is about, NGSI-LD API form, names expanded; NULL after the error
+//
+// attrsV: the attributes it is projected on (NULL: all). Fiware-ServicePath selects as in a retrieve: an entity outside
+// the path is a 404. The answer of the retrieve is forgotten: the update gives its own.
+//
+static CorNode* entityRetrieve(char** attrsV)
+{
+  int headerCount = corRest.out.headerCount;
+
+  if (v2ScopeSet() == false)
+    return NULL;
+
+  corNgsild.attrsV = attrsV;
+  getEntity();
+  v2ScopeCheck();
+  corNgsild.attrsV = NULL;
+
+  if ((corRest.out.problemType != NULL) || (corRest.out.responseTree == NULL))
+    return NULL;
+
+  CorNode* entityP = corRest.out.responseTree;
+
+  ldEntityToApi(entityP, &corRest.kalloc);
+  outReset(headerCount);
+
+  return entityP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// attrNamesOf - the names of the attributes of an update (expanded), for entityRetrieve to project on
+//
+static char** attrNamesOf(CorNode* attrsP)
+{
+  int n = 0;
+
+  for (CorNode* attrP = attrsP->value.head; attrP != NULL; attrP = attrP->next)
+    n++;
+
+  char** namesV = (char**) corAlloc(corRest.kallocP, (n + 1) * sizeof(char*));
+
+  n = 0;
+  for (CorNode* attrP = attrsP->value.head; attrP != NULL; attrP = attrP->next)
+    namesV[n++] = attrP->name;
+
+  namesV[n] = NULL;
+
+  return namesV;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// metadataKeep - NGSIv2's update leaves the metadata it does not name: those of the attribute as stored (oldAttrP)
+//                that the new one (newAttrP) has not, moved into it - its sub-attributes, unitCode and observedAt. The
+//                metadata unitCode is NGSI-LD's unitCode or the sub-attribute v2UnitCodeToLd makes: one metadata, and
+//                moved as v2UnitCodeToLd puts it on the new attribute's type.
+//
+static void metadataKeep(CorNode* newAttrP, CorNode* oldAttrP)
+{
+  bool     newHasUnit = (corTreeLookup(newAttrP, "unitCode") != NULL) || (corTreeLookup(newAttrP, "https://uri.fiware.org/ns/v2#unitCode") != NULL);
+  CorNode* memberP    = oldAttrP->value.head;
+
+  while (memberP != NULL)
+  {
+    CorNode* nextP  = memberP->next;
+    int      termId = ldTermId(memberP);
+    bool     isUnit = (termId == CorTermUnitCode) || ((memberP->name != NULL) && (strcmp(memberP->name, "https://uri.fiware.org/ns/v2#unitCode") == 0));
+    bool     isMd   = isUnit || (termId == CorTermObservedAt) || ((memberP->type == CorObject) && (v2LdValueKeyIs(memberP) == false));
+
+    if ((isMd == false) || ((isUnit == true) && (newHasUnit == true)) || ((isUnit == false) && (corTreeLookup(newAttrP, memberP->name) != NULL)))
+    {
+      memberP = nextP;
+      continue;
+    }
+
+    corTreeChildRemove(oldAttrP, memberP);
+
+    if (isUnit == true)
+    {
+      //
+      // The unitCode's value (and NGSIv2 type) as the update would have written it: v2UnitCodeToLd decides where it goes
+      //
+      CorNode* valueP = memberP;
+      CorNode* vtP    = NULL;
+
+      if (memberP->type == CorObject)
+      {
+        valueP = corTreeLookup(memberP, "value");
+        vtP    = corTreeLookup(memberP, "valueType");
+        if (valueP != NULL)
+          corTreeChildRemove(memberP, valueP);
+      }
+
+      if (valueP != NULL)
+      {
+        const char* v2Type = ((vtP != NULL) && (vtP->type == CorString)) ? corLdCompact(corLdCoreContext(), vtP->value.s, corRest.kallocP) : v2TypeOf("Property", valueP);
+
+        v2UnitCodeToLd(newAttrP, v2Type, valueP, corRest.kallocP);
+      }
+    }
+    else
+      corTreeChildAdd(newAttrP, memberP);
+
+    memberP = nextP;
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// nameListError - NGSIv2's 422 naming attributes: "<what>: E/T - [ A, B ]" (the type only if the request has one).
+//                 Some of the update written: PartialUpdate, none: Unprocessable.
+//
+static void nameListError(const char* what, char** namesV, int nameN, bool partial)
+{
+  const char* entityId = corRest.in.wildcard[0];
+  const char* type     = corNgsild.type;
+  int         len      = strlen(what) + strlen(entityId) + ((type != NULL) ? strlen(type) : 0) + sizeof(": / - [  ]");
+
+  for (int ix = 0; ix < nameN; ix++)
+    len += strlen(namesV[ix]) + 2;
+
+  char* detail = corAlloc(corRest.kallocP, len);
+  int   dIx    = 0;
+  int   n      = strlen(what);
+
+  memcpy(detail, what, n);                                  dIx += n;
+  memcpy(&detail[dIx], ": ", 2);                             dIx += 2;
+  n = strlen(entityId);
+  memcpy(&detail[dIx], entityId, n);                         dIx += n;
+
+  if (type != NULL)
+  {
+    detail[dIx++] = '/';
+    n = strlen(type);
+    memcpy(&detail[dIx], type, n);                           dIx += n;
+  }
+
+  memcpy(&detail[dIx], " - [ ", 5);                         dIx += 5;
+
+  for (int ix = 0; ix < nameN; ix++)
+  {
+    if (ix > 0)
+    {
+      memcpy(&detail[dIx], ", ", 2);
+      dIx += 2;
+    }
+
+    n = strlen(namesV[ix]);
+    memcpy(&detail[dIx], namesV[ix], n);                     dIx += n;
+  }
+
+  memcpy(&detail[dIx], " ]", 3);
+
+  ldError(422, (partial == true) ? "PartialUpdate" : LD_ERROR_BAD_REQUEST_DATA, "Unprocessable", "%s", detail);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// attrsWrite - the NGSI-LD attributes attrsP (an object, names expanded) written to the entity {entityId}, by NGSI-LD's
+//              Append Entity Attributes, overwriting: each replaces the attribute of its name, whole. 204.
+//
+static void attrsWrite(CorNode* attrsP)
+{
+  corRest.in.requestTree = attrsP;
+  corNgsild.noOverwrite  = false;
+
+  postEntityAttrs();
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// V2AttrsMode - what an update does with the attributes it names that the entity has, and those it has not
+//
+typedef enum V2AttrsMode
+{
+  V2AttrsUpsert,     // POST /attrs:                  updated or appended
+  V2AttrsAppend,     // POST /attrs?options=append:   appended; one that exists is an error
+  V2AttrsUpdate      // PATCH /attrs:                 updated; one that does not exist is an error
+} V2AttrsMode;
+
+
+
+// -----------------------------------------------------------------------------
+//
+// attrsUpdate - POST and PATCH /v2/entities/{entityId}/attrs
+//
+// The body's attributes made NGSI-LD's (v2AttrsToLd), and the entity retrieved, projected on them: which exist, and
+// the metadata of each, that an update keeps unless it names them (or options=overrideMetadata: the update's replace
+// them). Then the attributes to write written whole (attrsWrite). An attribute that may not be written is the error,
+// after the others are written: PartialUpdate - or, none written, Unprocessable.
+//
+static bool attrsUpdate(V2AttrsMode mode)
+{
+  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false))
+    return true;
+
+  CorNode* attrsP = corRest.in.requestTree;
+
+  if (v2AttrsToLd(attrsP, v2OptionIs("keyValues"), corRest.kallocP) == false)
+    return true;
+
+  corNgsild.format   = LdFormatNormalized;                     // keyValues was NGSIv2's: the body is normalized now
+  corNgsild.contextP = corLdExpandTree(attrsP, corNgsild.contextP, corRest.kallocP);
+
+  CorNode* entityP = entityRetrieve(attrNamesOf(attrsP));
+
+  if (entityP == NULL)
+    return true;
+
+  bool   overrideMd = v2OptionIs("overrideMetadata");
+  int    attrN      = 0;
+  int    errorN     = 0;
+  char** errorV;
+
+  for (CorNode* attrP = attrsP->value.head; attrP != NULL; attrP = attrP->next)
+    attrN++;
+
+  errorV = (char**) corAlloc(corRest.kallocP, (attrN + 1) * sizeof(char*));
+
+  CorNode* attrP = attrsP->value.head;
+
+  while (attrP != NULL)
+  {
+    CorNode* nextP  = attrP->next;
+    CorNode* oldP   = (ldTermId(attrP) == CorTermExpiresAt) ? NULL : corTreeLookup(entityP, attrP->name);
+    bool     exists = (oldP != NULL);
+
+    if ((ldTermId(attrP) != CorTermExpiresAt) &&
+        (((mode == V2AttrsAppend) && (exists == true)) || ((mode == V2AttrsUpdate) && (exists == false))))
+    {
+      errorV[errorN++] = (char*) corLdCompact(corNgsild.contextP, attrP->name, corRest.kallocP);
+      corTreeChildRemove(attrsP, attrP);
+    }
+    else if ((exists == true) && (overrideMd == false) && (oldP->type == CorObject))
+      metadataKeep(attrP, oldP);
+
+    attrP = nextP;
+  }
+
+  if ((errorN > 0) && (errorN == attrN))  // nothing to write
+  {
+    nameListError((mode == V2AttrsAppend) ? "one or more of the attributes in the request already exist" : "do not exist", errorV, errorN, false);
+    return true;
+  }
+
+  attrsWrite(attrsP);
+
+  if ((errorN > 0) && (corRest.out.problemType == NULL))
+    nameListError((mode == V2AttrsAppend) ? "one or more of the attributes in the request already exist" : "do not exist", errorV, errorN, true);
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2PostEntityAttrs - POST /v2/entities/{entityId}/attrs
+//
+bool v2PostEntityAttrs(void)
+{
+  return attrsUpdate(v2OptionIs("append") ? V2AttrsAppend : V2AttrsUpsert);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2PatchEntityAttrs - PATCH /v2/entities/{entityId}/attrs
+//
+bool v2PatchEntityAttrs(void)
+{
+  return attrsUpdate(V2AttrsUpdate);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2PutEntityAttrs - PUT /v2/entities/{entityId}/attrs
+//
+// The entity's attributes replaced by the body's: NGSI-LD's Replace Entity, the entity's id, type and scope (its
+// Fiware-ServicePath) those it has.
+//
+bool v2PutEntityAttrs(void)
+{
+  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false))
+    return true;
+
+  CorNode* attrsP = corRest.in.requestTree;
+
+  if (v2AttrsToLd(attrsP, v2OptionIs("keyValues"), corRest.kallocP) == false)
+    return true;
+
+  corNgsild.format   = LdFormatNormalized;
+  corNgsild.contextP = corLdExpandTree(attrsP, corNgsild.contextP, corRest.kallocP);
+
+  char*    noAttrsV[2] = { (char*) "@none", NULL };          // the id, type and scope only
+  CorNode* entityP     = entityRetrieve(noAttrsV);
+
+  if (entityP == NULL)
+    return true;
+
+  CorNode* scopeP = corTreeLookup(entityP, "scope");
+  CorNode* typeP  = corTreeLookup(entityP, "type");
+
+  if (scopeP != NULL)
+  {
+    corTreeChildRemove(entityP, scopeP);
+    corTreeChildAdd(attrsP, scopeP);
+  }
+
+  corTreeChildRemove(entityP, typeP);
+  typeP->next = attrsP->value.head;                           // id, type, then the attributes
+  attrsP->value.head = typeP;
+  if (attrsP->value.tail == NULL)
+    attrsP->value.tail = typeP;
+
+  CorNode* idP = corTreeString(corRest.kallocP, "id", corRest.in.wildcard[0]);
+
+  idP->next = attrsP->value.head;
+  attrsP->value.head = idP;
+
+  corRest.in.requestTree = attrsP;
+  replaceEntity();
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// attrReplace - the attribute {attrName} of the entity {entityId} replaced by the NGSI-LD attribute ldAttrP (not yet
+//               expanded), its metadata kept unless keepMd is false; the attribute must exist (else NGSIv2's 404).
+//               entityP: the entity as retrieved, projected on the attribute - NULL: retrieved here.
+//
+static void attrReplace(CorNode* ldAttrP, bool keepMd, CorNode* entityP)
+{
+  CorNode* attrsP = corTreeObject(corRest.kallocP, NULL);
+
+  ldNodeRename(ldAttrP, corRest.in.wildcard[1]);
+  corTreeChildAdd(attrsP, ldAttrP);
+
+  corNgsild.format   = LdFormatNormalized;
+  corNgsild.contextP = corLdExpandTree(attrsP, corNgsild.contextP, corRest.kallocP);
+
+  ldAttrP = attrsP->value.head;
+
+  if ((entityP == NULL) && ((entityP = entityRetrieve(attrNamesOf(attrsP))) == NULL))
+    return;
+
+  CorNode* oldP = corTreeLookup(entityP, ldAttrP->name);
+
+  if (oldP == NULL)
+  {
+    ldError(404, LD_ERROR_RESOURCE_NOT_FOUND, "Not Found", "The entity does not have such an attribute");
+    return;
+  }
+
+  if ((keepMd == true) && (oldP->type == CorObject))
+    metadataKeep(ldAttrP, oldP);
+
+  attrsWrite(attrsP);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2PutEntityAttr - PUT /v2/entities/{entityId}/attrs/{attrName}
+//
+bool v2PutEntityAttr(void)
+{
+  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false))
+    return true;
+
+  CorNode* v2AttrP = corRest.in.requestTree;
+
+  if ((v2AttrP == NULL) || (v2AttrP->type != CorObject))
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "the attribute must be a JSON object");
+    return true;
+  }
+
+  ldNodeRename(v2AttrP, corRest.in.wildcard[1]);
+
+  CorNode* ldAttrP = v2AttrToLd(v2AttrP, false, corRest.kallocP);
+
+  if (ldAttrP != NULL)
+    attrReplace(ldAttrP, v2OptionIs("overrideMetadata") == false, NULL);
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// textValue - a text/plain attribute value, as NGSIv2 reads one: "..." a string, true/false, null (also capitalized
+//             or upper case), a number; anything else a 400
+//
+static CorNode* textValue(void)
+{
+  char* text = corRest.in.payload;
+  int   len  = corRest.in.payloadSize;
+
+  if (text[0] == '"')
+  {
+    if ((len < 2) || (text[len - 1] != '"'))
+    {
+      ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "Missing citation-mark at end of string");
+      return NULL;
+    }
+
+    char* s = corAlloc(corRest.kallocP, len - 1);
+
+    memcpy(s, &text[1], len - 2);
+    s[len - 2] = 0;
+
+    return corTreeString(corRest.kallocP, "value", s);
+  }
+
+  if ((strcmp(text, "true") == 0) || (strcmp(text, "True") == 0) || (strcmp(text, "TRUE") == 0))
+    return corTreeBoolean(corRest.kallocP, "value", true);
+
+  if ((strcmp(text, "false") == 0) || (strcmp(text, "False") == 0) || (strcmp(text, "FALSE") == 0))
+    return corTreeBoolean(corRest.kallocP, "value", false);
+
+  if ((strcmp(text, "null") == 0) || (strcmp(text, "Null") == 0) || (strcmp(text, "NULL") == 0))
+    return corTreeNull(corRest.kallocP, "value");
+
+  char*  endP = NULL;
+  double d    = strtod(text, &endP);
+
+  if ((endP == text) || (*endP != 0))
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "attribute value type not recognized");
+    return NULL;
+  }
+
+  return corTreeFloat(corRest.kallocP, "value", d);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2PutEntityAttrValue - PUT /v2/entities/{entityId}/attrs/{attrName}/value
+//
+// The new value, as JSON (an object or an array) or as text/plain (textValue). The attribute keeps its NGSIv2 type and
+// its metadata: it is retrieved, made NGSIv2's for its type, and written again with the new value.
+//
+bool v2PutEntityAttrValue(void)
+{
+  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false))
+    return true;
+
+  CorNode* valueP = corRest.in.requestTree;
+
+  if (valueP == NULL)
+  {
+    if ((corRest.in.payload == NULL) || (corRest.in.payloadSize == 0) || ((valueP = textValue()) == NULL))
+    {
+      if (corRest.out.problemType == NULL)
+        ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "the value is missing");
+      return true;
+    }
+  }
+  else if ((valueP->type != CorObject) && (valueP->type != CorArray))
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "Neither JSON Object nor JSON Array for attribute::value");
+    return true;
+  }
+
+  ldNodeRename(valueP, "value");
+
+  //
+  // The attribute's NGSIv2 type: the stored attribute made NGSIv2's (a copy)
+  //
+  char*  attrName  = corLdExpand(corNgsild.contextP, corRest.in.wildcard[1], corRest.kallocP, NULL, NULL);
+  char*  attrsV[2] = { (attrName != NULL) ? attrName : corRest.in.wildcard[1], NULL };
+
+  corNgsild.format = LdFormatNormalized;
+
+  CorNode* entityP = entityRetrieve(attrsV);
+
+  if (entityP == NULL)
+    return true;
+
+  CorNode* oldP = corTreeLookup(entityP, attrsV[0]);
+
+  if (oldP == NULL)
+  {
+    ldError(404, LD_ERROR_RESOURCE_NOT_FOUND, "Not Found", "The entity does not have such an attribute");
+    return true;
+  }
+
+  V2Projection projection;
+  CorNode*     copyP = corTreeObject(corRest.kallocP, NULL);
+
+  v2ProjectionGet(&projection, corRest.kallocP);
+  corTreeChildAdd(copyP, corTreeClone(corRest.kallocP, oldP));
+  v2EntityFromLd(copyP, false, &projection, corRest.kallocP);
+
+  CorNode* v2TypeP = corTreeLookup(copyP->value.head, "type");    // the copy: oldP keeps its metadata for attrReplace
+  CorNode* v2AttrP = corTreeObject(corRest.kallocP, corRest.in.wildcard[1]);
+
+  if ((v2TypeP != NULL) && (v2TypeP->type == CorString))
+    corTreeChildAdd(v2AttrP, corTreeString(corRest.kallocP, "type", v2TypeP->value.s));
+
+  corTreeChildAdd(v2AttrP, valueP);
+
+  CorNode* ldAttrP = v2AttrToLd(v2AttrP, false, corRest.kallocP);
+
+  if (ldAttrP == NULL)
+    return true;
+
+  //
+  // Written as PUT /attrs/{attrName} writes, keeping the metadata
+  //
+  attrReplace(ldAttrP, true, entityP);
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2DeleteEntityAttr - DELETE /v2/entities/{entityId}/attrs/{attrName}
+//
+// NGSI-LD's Delete Attribute; an attribute the entity has not is NGSIv2's 404 "The entity does not have such an
+// attribute". With a Fiware-ServicePath (but "/#"), the entity must be in it (a retrieve first, as v2DeleteEntity).
+//
+bool v2DeleteEntityAttr(void)
+{
+  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false))
+    return true;
+
+  const char* servicePath = v2HeaderValue("Fiware-ServicePath");
+
+  if ((servicePath != NULL) && (servicePath[0] != 0) && (strcmp(servicePath, "/#") != 0))
+  {
+    char* noAttrsV[2] = { (char*) "@none", NULL };
+
+    if (entityRetrieve(noAttrsV) == NULL)
+      return true;
+  }
+
+  deleteEntityAttr();
+
+  if ((corRest.out.httpStatusCode == 404) && (corRest.out.problemTitle != NULL) && (strncmp(corRest.out.problemTitle, "Attribute", 9) == 0))
+    ldError(404, LD_ERROR_RESOURCE_NOT_FOUND, "Not Found", "The entity does not have such an attribute");
 
   return true;
 }

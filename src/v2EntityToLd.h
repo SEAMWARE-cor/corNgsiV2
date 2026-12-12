@@ -32,6 +32,27 @@ extern CorNode* v2AttrToLd(CorNode* v2AttrP, bool keyValues, CorAlloc* allocP);
 
 // -----------------------------------------------------------------------------
 //
+// v2UnitCodeToLd - NGSIv2's metadata unitCode (its type v2Type, its value valueP - out of any list) into the NGSI-LD
+//                  attribute attrP: a string on a Property or a ListProperty is NGSI-LD's unitCode; any other (an
+//                  attribute type NGSI-LD gives no unitCode, or a value no string) the sub-attribute
+//                  https://uri.fiware.org/ns/v2#unitCode, shown as the metadata unitCode again (v2EntityFromLd).
+//                  false: the 400 is set
+//
+extern bool v2UnitCodeToLd(CorNode* attrP, const char* v2Type, CorNode* valueP, CorAlloc* allocP);
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2AttrsToLd - the attributes of an update (an object, its members the attributes - no id, no type) made NGSI-LD's,
+//               in place, as v2EntityToLd makes an entity's. false: the 400 is set
+//
+extern bool v2AttrsToLd(CorNode* attrsP, bool keyValues, CorAlloc* allocP);
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2EntityToLd - an NGSIv2 entity made the NGSI-LD entity it is stored as, in place: every attribute v2AttrToLd'd,
 //                dateExpires the entity's expiresAt, type Thing when it has none (NGSIv2's default)
 //

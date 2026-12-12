@@ -31,9 +31,9 @@
 
 // -----------------------------------------------------------------------------
 //
-// valueKeyIs - is this the member that holds an NGSI-LD attribute's value (one name per attribute type)?
+// v2LdValueKeyIs -
 //
-static bool valueKeyIs(CorNode* nodeP)
+bool v2LdValueKeyIs(CorNode* nodeP)
 {
   switch (ldTermId(nodeP))
   {
@@ -292,7 +292,7 @@ static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, V2Projection* projP,
   {
     if      (ldTermId(memberP) == CorTermType)       typeP      = memberP;
     else if (ldTermId(memberP) == CorTermValueType)  valueTypeP = memberP;
-    else if (valueKeyIs(memberP))                    valueP     = memberP;
+    else if (v2LdValueKeyIs(memberP))                    valueP     = memberP;
   }
 
   const char* ldType  = ((typeP != NULL) && (typeP->type == CorString)) ? typeP->value.s : "Property";
@@ -363,6 +363,18 @@ static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, V2Projection* projP,
       {
         if (projP->mdActionType == true)
           corTreeChildAdd(metadataP, metadataItem(allocP, "actionType", "Text", memberP));
+      }
+      else if ((memberP->name != NULL) && (strcmp(memberP->name, "https://uri.fiware.org/ns/v2#unitCode") == 0))
+      {
+        //
+        // NGSIv2's unitCode where NGSI-LD has none (v2UnitCodeToLd): the metadata unitCode
+        //
+        if ((memberP->type == CorObject) && (metadataAsked(projP, "unitCode") == true))
+        {
+          attrFromLd(memberP, true, projP, allocP);
+          ldNodeRename(memberP, "unitCode");
+          corTreeChildAdd(metadataP, memberP);
+        }
       }
       else if (metadataAsked(projP, memberP->name) == true)
       {

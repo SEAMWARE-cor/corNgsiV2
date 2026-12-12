@@ -225,6 +225,30 @@ print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' "$bod
 
 # -----------------------------------------------------------------------------
 #
+# v2Send <verb> <path and query> <payload> [header...] - an NGSIv2 POST, PATCH or PUT with a body, printed as v2Get
+#                                                       prints: the body is JSON unless a Content-Type header is given
+#
+v2Send() {
+  local hdr="$V2_TEST_DIR/v2Send.headers" body="$V2_TEST_DIR/v2Send.body" code verb="$1" path="$2" payload="$3" h
+  local -a hV=()
+  local ct='Content-Type: application/json'
+
+  shift 3
+  for h in "$@"; do
+    case "${h,,}" in content-type:*) ct="$h";; *) hV+=(-H "$h");; esac
+  done
+
+  code=$(curl -s -o "$body" -D "$hdr" -w '%{http_code}' -X "$verb" -H "$ct" "${hV[@]}" --data-binary "$payload" "localhost:$V2_PORT/v2/$path")
+  echo "$code"
+  tr -d '\r' < "$hdr" | command grep -i '^Content-Type:' | sort
+  python3 -c 'import sys, json
+print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' "$body" 2>/dev/null || cat "$body"
+}
+
+
+
+# -----------------------------------------------------------------------------
+#
 # ldGet <path and query> [tenant] - an NGSI-LD GET (no Link: the default user @context), its body printed as v2Get
 #                                   prints it
 #

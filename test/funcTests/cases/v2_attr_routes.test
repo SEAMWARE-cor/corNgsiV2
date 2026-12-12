@@ -1,0 +1,321 @@
+#
+# FILE            v2_attr_routes.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# PUT and DELETE /v2/entities/{id}/attrs/{attrName}, PUT /v2/entities/{id}/attrs/{attrName}/value. PUT replaces the
+# attribute, keeping the metadata it does not name unless options=overrideMetadata; the value route keeps the type and
+# every metadata. The value as JSON is an object or an array; as text/plain "..." is a string, true/false a boolean,
+# null, a number - anything else a 400. An attribute the entity has not is NGSIv2's 404.
+#
+--NAME--
+ngsiv2 - PUT, DELETE /v2/entities/{id}/attrs/{attrName}, PUT .../value
+
+--TAGS--
+ngsiv2 update
+
+--INIT--
+brokerStart
+
+--RUN--
+echo "01. Create E1: t (Number, metadata acc and unitCode), n"
+echo "======================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:T:E1", "type": "T", "t": { "type": "Number", "value": 1, "metadata": { "acc": { "type": "Number", "value": 0.5 }, "unitCode": { "type": "Text", "value": "CEL" } } }, "n": { "value": 5 } }'
+echo
+echo
+
+
+echo "02. PUT /attrs/t: Text 'hot', metadata kept - 204; GET t"
+echo "========================================================"
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/t' '{ "type": "Text", "value": "hot" }'
+v2Get 'entities/urn:ngsi-ld:T:E1/attrs/t'
+echo
+echo
+
+
+echo "03. PUT /attrs/t?options=overrideMetadata: metadata m only - 204; GET t"
+echo "======================================================================="
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/t?options=overrideMetadata' '{ "type": "Number", "value": 20, "metadata": { "m": { "value": 1 } } }'
+v2Get 'entities/urn:ngsi-ld:T:E1/attrs/t'
+echo
+echo
+
+
+echo "04. PUT /attrs/nope - 404; PUT /attrs/t with a body no object - 400"
+echo "==================================================================="
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/nope' '{ "value": 1 }'
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/t' '[ 1 ]'
+echo
+echo
+
+
+echo "05. PUT /attrs/n/value as text/plain: 42, \"abc\", TRUE, null - each 204, GET n each time"
+echo "========================================================================================"
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/n/value' '42' 'Content-Type: text/plain'
+v2Get 'entities/urn:ngsi-ld:T:E1/attrs/n'
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/n/value' '"abc"' 'Content-Type: text/plain'
+v2Get 'entities/urn:ngsi-ld:T:E1/attrs/n'
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/n/value' 'TRUE' 'Content-Type: text/plain'
+v2Get 'entities/urn:ngsi-ld:T:E1/attrs/n'
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/n/value' 'null' 'Content-Type: text/plain'
+v2Get 'entities/urn:ngsi-ld:T:E1/attrs/n'
+echo
+echo
+
+
+echo "06. PUT /attrs/n/value as text/plain: abc, \"abc - 400"
+echo "====================================================="
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/n/value' 'abc' 'Content-Type: text/plain'
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/n/value' '"abc' 'Content-Type: text/plain'
+echo
+echo
+
+
+echo "07. PUT /attrs/t/value as JSON: an object - 204, type and metadata kept; a number - 400"
+echo "======================================================================================="
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/t/value' '{ "a": [ 1, 2 ] }'
+v2Get 'entities/urn:ngsi-ld:T:E1/attrs/t'
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/t/value' '3'
+echo
+echo
+
+
+echo "08. PUT /attrs/nope/value - 404; text/plain on PUT /attrs/t - 415"
+echo "================================================================="
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/nope/value' '1' 'Content-Type: text/plain'
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/t' '1' 'Content-Type: text/plain'
+echo
+echo
+
+
+echo "09. DELETE /attrs/n - 204; again - 404; GET E1"
+echo "=============================================="
+v2Delete 'entities/urn:ngsi-ld:T:E1/attrs/n'
+v2Delete 'entities/urn:ngsi-ld:T:E1/attrs/n'
+v2Get 'entities/urn:ngsi-ld:T:E1'
+echo
+echo
+
+
+echo "10. S1 on tenant acme in /Madrid: DELETE /attrs/t from /Paris - 404; from /Madrid - 204"
+echo "======================================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:T:S1", "type": "T", "t": { "value": 1 }, "u": { "value": 2 } }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Delete 'entities/urn:ngsi-ld:T:S1/attrs/t' 'Fiware-Service: acme' 'Fiware-ServicePath: /Paris'
+v2Delete 'entities/urn:ngsi-ld:T:S1/attrs/t' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Get 'entities/urn:ngsi-ld:T:S1' 'Fiware-Service: acme'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. Create E1: t (Number, metadata acc and unitCode), n
+=======================================================
+201
+Location: /v2/entities/urn:ngsi-ld:T:E1?type=T
+
+
+02. PUT /attrs/t: Text 'hot', metadata kept - 204; GET t
+========================================================
+204
+200
+Content-Type: application/json
+{
+  "metadata": {
+    "acc": {
+      "type": "Number",
+      "value": 0.5
+    },
+    "unitCode": {
+      "type": "Text",
+      "value": "CEL"
+    }
+  },
+  "type": "Text",
+  "value": "hot"
+}
+
+
+03. PUT /attrs/t?options=overrideMetadata: metadata m only - 204; GET t
+=======================================================================
+204
+200
+Content-Type: application/json
+{
+  "metadata": {
+    "m": {
+      "type": "Number",
+      "value": 1
+    }
+  },
+  "type": "Number",
+  "value": 20
+}
+
+
+04. PUT /attrs/nope - 404; PUT /attrs/t with a body no object - 400
+===================================================================
+404
+Content-Type: application/json
+{
+  "description": "The entity does not have such an attribute",
+  "error": "NotFound"
+}
+400
+Content-Type: application/json
+{
+  "description": "the attribute must be a JSON object",
+  "error": "BadRequest"
+}
+
+
+05. PUT /attrs/n/value as text/plain: 42, "abc", TRUE, null - each 204, GET n each time
+========================================================================================
+204
+200
+Content-Type: application/json
+{
+  "metadata": {},
+  "type": "Number",
+  "value": 42
+}
+204
+200
+Content-Type: application/json
+{
+  "metadata": {},
+  "type": "Number",
+  "value": "abc"
+}
+204
+200
+Content-Type: application/json
+{
+  "metadata": {},
+  "type": "Number",
+  "value": true
+}
+204
+200
+Content-Type: application/json
+{
+  "metadata": {},
+  "type": "Number",
+  "value": null
+}
+
+
+06. PUT /attrs/n/value as text/plain: abc, "abc - 400
+=====================================================
+400
+Content-Type: application/json
+{
+  "description": "attribute value type not recognized",
+  "error": "BadRequest"
+}
+400
+Content-Type: application/json
+{
+  "description": "Missing citation-mark at end of string",
+  "error": "BadRequest"
+}
+
+
+07. PUT /attrs/t/value as JSON: an object - 204, type and metadata kept; a number - 400
+=======================================================================================
+204
+200
+Content-Type: application/json
+{
+  "metadata": {
+    "m": {
+      "type": "Number",
+      "value": 1
+    }
+  },
+  "type": "Number",
+  "value": {
+    "a": [
+      1,
+      2
+    ]
+  }
+}
+400
+Content-Type: application/json
+{
+  "description": "Neither JSON Object nor JSON Array for attribute::value",
+  "error": "BadRequest"
+}
+
+
+08. PUT /attrs/nope/value - 404; text/plain on PUT /attrs/t - 415
+=================================================================
+404
+Content-Type: application/json
+{
+  "description": "The entity does not have such an attribute",
+  "error": "NotFound"
+}
+415
+
+
+09. DELETE /attrs/n - 204; again - 404; GET E1
+==============================================
+204
+404
+Content-Type: application/json
+{
+  "description": "The entity does not have such an attribute",
+  "error": "NotFound"
+}
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:E1",
+  "t": {
+    "metadata": {
+      "m": {
+        "type": "Number",
+        "value": 1
+      }
+    },
+    "type": "Number",
+    "value": {
+      "a": [
+        1,
+        2
+      ]
+    }
+  },
+  "type": "T"
+}
+
+
+10. S1 on tenant acme in /Madrid: DELETE /attrs/t from /Paris - 404; from /Madrid - 204
+=======================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:T:S1?type=T
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:T:S1' not found",
+  "error": "NotFound"
+}
+204
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:S1",
+  "type": "T",
+  "u": {
+    "metadata": {},
+    "type": "Number",
+    "value": 2
+  }
+}
+
+

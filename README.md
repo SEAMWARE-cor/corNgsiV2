@@ -20,6 +20,12 @@ NGSIv2, and an NGSIv2 client keeps working against a broker that also speaks NGS
 | `POST /v2/op/query` | payload: `entities` (`id` or `idPattern`, and `type`), `attrs`, `metadata`, `expression` (`q`, `mq`, `georel`, `geometry`, `coords`); URL: `limit`, `offset`, `orderBy`, `options` (`keyValues`, `values`, `unique`, `count`) |
 | `POST /v2/entities` | `options` (`keyValues`, `upsert`) |
 | `DELETE /v2/entities/{entityId}` | `type` |
+| `POST /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `append`, `overrideMetadata`, `flowControl`) |
+| `PATCH /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `overrideMetadata`, `flowControl`) |
+| `PUT /v2/entities/{entityId}/attrs` | `type`, `options` (`keyValues`, `flowControl`) |
+| `PUT /v2/entities/{entityId}/attrs/{attrName}` | `type`, `options` (`overrideMetadata`, `flowControl`) |
+| `PUT /v2/entities/{entityId}/attrs/{attrName}/value` | `type`, `options` (`flowControl`); the value as JSON (an object or an array) or `text/plain` |
+| `DELETE /v2/entities/{entityId}/attrs/{attrName}` | `type` |
 
 Request headers on every route: `Fiware-Service`, `Fiware-ServicePath` and `NGSILD-Features` (below).
 The attribute value route answers `text/plain` too, as NGSIv2 has it: an object or array as JSON or
@@ -27,7 +33,7 @@ The attribute value route answers `text/plain` too, as NGSIv2 has it: an object 
 null as `text/plain` only (a string in quotes), else 406.
 
 Each route runs the broker's NGSI-LD operation (Query Entities, Retrieve Entity, Create Entity, Append Entity
-Attributes, Delete Entity) on the broker's own entities and answers in NGSIv2 form. A write route makes its NGSIv2
+Attributes, Replace Entity, Delete Attribute, Delete Entity) on the broker's own entities and answers in NGSIv2 form. A write route makes its NGSIv2
 body the NGSI-LD one first ([NGSIv2 attributes as NGSI-LD's](#ngsiv2-attributes-as-ngsi-lds)), and the broker
 checks the request as it checks the NGSI-LD route (authorization, registrations).
 The `/v2/entities` routes are declared `onIoThread` (a corRest route bit): on a store that never waits (`corDB`,
@@ -50,7 +56,9 @@ A written NGSIv2 entity is stored as the NGSI-LD entity the migration makes of a
 | `geo:json` | GeoProperty, as it is |
 | a value null, holding an empty array anywhere, or an array of one | JsonProperty, `json` the value as it is (NGSI-LD takes neither null nor an empty array as a Property value, and its array of one is the element) |
 | metadata | Sub-Attributes, converted the same way (a metadata is never a Relationship) |
-| metadata `unitCode`, `observedAt` (a string) | `unitCode`, `observedAt` |
+| metadata `observedAt` (a string) | `observedAt` |
+| metadata `unitCode`: a string, on an attribute stored as a Property | `unitCode` |
+| metadata `unitCode`: on any other attribute (NGSI-LD gives only a Property and a ListProperty a `unitCode`), or a value no string | the Sub-Attribute `https://uri.fiware.org/ns/v2#unitCode` |
 | the builtin attribute `dateExpires` | the entity's `expiresAt` |
 | no entity type | type `Thing` |
 
@@ -68,6 +76,30 @@ replacing those it has - and the answer is 204. `Fiware-Service` names the tenan
 
 `DELETE /v2/entities/{entityId}` deletes the entity in the tenant and, with a `Fiware-ServicePath` other than
 `/#`, only when it is in that path: else 404.
+
+The attribute routes write an entity that exists, in the tenant and, with a `Fiware-ServicePath` other than `/#`,
+in that path (else 404):
+
+- `POST /attrs` updates the attributes it names that the entity has and appends the others. With `options=append`
+  it only appends: an attribute the entity has is the error, after the others are appended - 422 `PartialUpdate`,
+  or 422 `Unprocessable` when none was (`one or more of the attributes in the request already exist: E - [ A ]`,
+  `E/T` when the request has `?type`).
+- `PATCH /attrs` updates the attributes it names; one the entity has not is the error, the same way
+  (`do not exist: E - [ A ]`).
+- `PUT /attrs` replaces every attribute: NGSI-LD's Replace Entity, the entity's type and Scope kept.
+- `PUT /attrs/{attrName}` replaces the attribute; `PUT /attrs/{attrName}/value` its value, the attribute's NGSIv2 type
+  and metadata kept. The value as `text/plain` is read as NGSIv2 reads it: `"..."` a string, `true`/`false` a boolean
+  (also capitalized or upper case), `null`, a number; anything else is a 400. An attribute the entity has not is
+  404 `The entity does not have such an attribute`.
+- `DELETE /attrs/{attrName}`: NGSI-LD's Delete Attribute; the same 404.
+
+An update keeps the metadata of an attribute that it does not name (NGSIv2's metadata update semantics); with
+`options=overrideMetadata` the attribute's metadata are those of the request. To do so, and to tell which attributes
+exist, an update retrieves the entity (projected on the attributes it names) and then writes each attribute whole,
+by NGSI-LD's Append Entity Attributes: two operations, as in Orion - two concurrent updates of one attribute leave
+the last one written. `dateExpires` in an update is the entity's `expiresAt`. `id` or `type` in the body is a 400.
+`options=flowControl` (Orion's back-pressure on updates) is taken and changes nothing: an update is answered when it
+is written.
 
 ## Notifications in NGSIv2's formats
 
@@ -264,7 +296,8 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
   (`Relationship`, `LanguageProperty`, ...).
 - **Attribute value**: whatever member held the value: `value`, `object`, `languageMap`, `valueList`, ...
 - **Metadata**: the sub-attributes, each shown the same way, and `observedAt` (`DateTime`) and
-  `unitCode` (`Text`).
+  `unitCode` (`Text`). The sub-attribute `https://uri.fiware.org/ns/v2#unitCode` is the metadata `unitCode` too;
+  `mq=attr.unitCode...` selects on either form.
 - **Instances** of an attribute: NGSIv2 has no `datasetId` - only the default instance (none) is shown. An attribute
   with no default instance, only instances with a `datasetId`, is not shown (`/attrs/{attrName}`: 404). `q` and `mq`
   see the default instance only, too: such an attribute is not there (`q=humidity` does not match, `q=!humidity`

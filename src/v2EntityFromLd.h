@@ -38,4 +38,12 @@ extern void v2EntityFromLd(CorNode* entityP, bool keyValues, V2Projection* projP
 //
 extern const char* v2TypeOf(const char* ldType, CorNode* valueP);
 
+
+
+// -----------------------------------------------------------------------------
+//
+// v2LdValueKeyIs - is this the member that holds an NGSI-LD attribute's value (value, object, json, dateTimeValue, ...)?
+//
+extern bool v2LdValueKeyIs(CorNode* nodeP);
+
 #endif  // V2_ENTITY_FROM_LD_H_

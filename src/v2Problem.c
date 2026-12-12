@@ -6,7 +6,9 @@
 // Copyright 2026 Seamware
 // SPDX-License-Identifier: Apache-2.0
 //
+#include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
+#include <string.h>                                     // strcmp
 
 #include "corTree/CorNode.h"                            // CorNode
 #include "corTree/corTreeBuilder.h"                     // corTreeObject, corTreeString, corTreeChildAdd
@@ -55,7 +57,13 @@ void v2ProblemRender(void)
   const char* description = (corRest.out.problemDetail[0] != 0) ? corRest.out.problemDetail : corRest.out.problemTitle;
   CorNode*    errorP      = corTreeObject(corRest.kallocP, NULL);
 
-  corTreeChildAdd(errorP, corTreeString(corRest.kallocP, "error", v2ErrorName(corRest.out.httpStatusCode)));
+  //
+  // NGSIv2's PartialUpdate (422): an update that wrote some of its attributes, not all (v2EntitiesWrite.c)
+  //
+  bool        partial = (corRest.out.problemType != NULL) && (strcmp(corRest.out.problemType, "PartialUpdate") == 0);
+  const char* error   = (partial == true) ? "PartialUpdate" : v2ErrorName(corRest.out.httpStatusCode);
+
+  corTreeChildAdd(errorP, corTreeString(corRest.kallocP, "error", error));
 
   if (description != NULL)
     corTreeChildAdd(errorP, corTreeString(corRest.kallocP, "description", description));
