@@ -1,0 +1,224 @@
+#
+# FILE            v2_notification_context_references.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# NGSIv2's contextReferences on /v2/subscriptions: a custom notification's template names other entities by id and
+# type (macros in both, evaluated on the entity notified); each one is read at notification time and is, keyValues, an
+# item of the JEXL context key contextReferences - null when there is none of that id and type in the service path of
+# the entity notified, or a macro gives nothing. GET /v2/subscriptions/{id} gives the member back; a malformed one is a 400.
+#
+--NAME--
+ngsiv2 - contextReferences in custom notifications
+
+--TAGS--
+ngsiv2 subscription notification
+
+--INIT--
+brokerStart
+receiverStart
+
+--RUN--
+subIdMasked() {
+  sed -E 's/"[0-9a-f]{8}:[0-9]{4}"/"<subId>"/g'
+}
+
+notified() {
+  receiverWait "$1"
+  receiverDump | subIdMasked
+}
+
+# postSub <body> - POST /v2/subscriptions: the status, or the error; the id in SUB_ID
+postSub() {
+  curl -s -D "$V2_TEST_DIR/post.h" -o "$V2_TEST_DIR/post.b" -X POST "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -d "$1"
+  head -1 "$V2_TEST_DIR/post.h" | awk '{print $2}'
+  [ -s "$V2_TEST_DIR/post.b" ] && python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["description"])' "$V2_TEST_DIR/post.b"
+  SUB_ID=$(grep -i '^Location:' "$V2_TEST_DIR/post.h" | tr -d '\r' | sed 's|.*/||')
+}
+
+URL="http://localhost:$V2_RCV_PORT"
+
+echo "01. The entities referred to: E2/T2 (temperature 22), E3/T (temperature 33), E5/TX (name five); E7/T in service path /Other"
+echo "============================================================================================================================"
+v2Post entities '{ "id": "urn:ngsi-ld:T2:E2", "type": "T2", "temperature": { "value": 22, "type": "Number" } }'
+v2Post entities '{ "id": "urn:ngsi-ld:T:E3", "type": "T", "temperature": { "value": 33, "type": "Number" } }'
+v2Post entities '{ "id": "urn:ngsi-ld:TX:E5", "type": "TX", "name": { "value": "five", "type": "Text" } }'
+v2Post entities '{ "id": "urn:ngsi-ld:T:E7", "type": "T", "temperature": { "value": 77, "type": "Number" } }' 'Fiware-ServicePath: /Other'
+echo
+echo
+
+
+echo "02. S1 on E/T: contextReferences E2/T2, \${refId}/T, \${refId}/\${refType}, the 2nd of refList/\${refType}, \${missing}/T, E7/T - 201; GET S1's httpCustom"
+echo "========================================================================================================================================================"
+postSub '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:T:E", "type": "T" } ] }, "notification": { "httpCustom": { "url": "'$URL'/s1",
+  "contextReferences": [
+    { "id": "urn:ngsi-ld:T2:E2", "type": "T2" },
+    { "id": "${refId}", "type": "T" },
+    { "id": "${refId}", "type": "${refType}" },
+    { "id": "${(refList|split('"','"'))[1]}", "type": "${refType}" },
+    { "id": "${missing}", "type": "T" },
+    { "id": "urn:ngsi-ld:T:E7", "type": "T" } ],
+  "json": { "refs": "${contextReferences}", "t2": "${contextReferences[0].temperature}", "sum": "${contextReferences[0].temperature + contextReferences[1].temperature}", "name": "${contextReferences[3].name|uppercase}" } } } }'
+v2Get "subscriptions/$SUB_ID" | python3 -c 'import sys, json; t = sys.stdin.read(); print(json.dumps(json.loads(t[t.index("{"):])["notification"]["httpCustom"]["contextReferences"], indent=2))'
+echo
+echo
+
+
+echo "03. Create E (refId E3, refType TX, refList E4,E5,E6) - refs: E2, E3, null (E3 is no TX), E5, null, null (E7 in /Other); t2 22, sum 55, name FIVE"
+echo "================================================================================================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:T:E", "type": "T", "refId": { "value": "urn:ngsi-ld:T:E3", "type": "Text" }, "refType": { "value": "TX", "type": "Text" }, "refList": { "value": "urn:ngsi-ld:T:E4,urn:ngsi-ld:TX:E5,urn:ngsi-ld:T:E6", "type": "Text" } }'
+notified 1
+echo
+echo
+
+
+echo "04. Update E2 temperature 23, then E (refId E2, type T) - the entities read as they are now: t2 23, refs[1] null (E2 is no T), sum null"
+echo "========================================================================================================================================"
+v2Send PATCH entities/urn:ngsi-ld:T2:E2/attrs '{ "temperature": { "value": 23, "type": "Number" } }'
+v2Send PATCH entities/urn:ngsi-ld:T:E/attrs '{ "refId": { "value": "urn:ngsi-ld:T2:E2", "type": "Text" } }'
+notified 1
+echo
+echo
+
+
+echo "05. 400s: contextReferences not an array; empty; an item without type; with a third member; an id not a string"
+echo "==============================================================================================================="
+E='"subject": { "entities": [ { "idPattern": ".*" } ] }'
+postSub "{ $E, \"notification\": { \"httpCustom\": { \"url\": \"$URL\", \"contextReferences\": {} } } }"
+postSub "{ $E, \"notification\": { \"httpCustom\": { \"url\": \"$URL\", \"contextReferences\": [] } } }"
+postSub "{ $E, \"notification\": { \"httpCustom\": { \"url\": \"$URL\", \"contextReferences\": [ { \"id\": \"E\" } ] } } }"
+postSub "{ $E, \"notification\": { \"httpCustom\": { \"url\": \"$URL\", \"contextReferences\": [ { \"id\": \"E\", \"type\": \"T\", \"x\": 1 } ] } } }"
+postSub "{ $E, \"notification\": { \"httpCustom\": { \"url\": \"$URL\", \"contextReferences\": [ { \"id\": 1, \"type\": \"T\" } ] } } }"
+echo
+echo
+
+
+--TEARDOWN--
+receiverStop
+brokerStop
+
+--EXPECT--
+01. The entities referred to: E2/T2 (temperature 22), E3/T (temperature 33), E5/TX (name five); E7/T in service path /Other
+============================================================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:T2:E2?type=T2
+201
+Location: /v2/entities/urn:ngsi-ld:T:E3?type=T
+201
+Location: /v2/entities/urn:ngsi-ld:TX:E5?type=TX
+201
+Location: /v2/entities/urn:ngsi-ld:T:E7?type=T
+
+
+02. S1 on E/T: contextReferences E2/T2, ${refId}/T, ${refId}/${refType}, the 2nd of refList/${refType}, ${missing}/T, E7/T - 201; GET S1's httpCustom
+========================================================================================================================================================
+201
+[
+  {
+    "id": "urn:ngsi-ld:T2:E2",
+    "type": "T2"
+  },
+  {
+    "id": "${refId}",
+    "type": "T"
+  },
+  {
+    "id": "${refId}",
+    "type": "${refType}"
+  },
+  {
+    "id": "${(refList|split(','))[1]}",
+    "type": "${refType}"
+  },
+  {
+    "id": "${missing}",
+    "type": "T"
+  },
+  {
+    "id": "urn:ngsi-ld:T:E7",
+    "type": "T"
+  }
+]
+
+
+03. Create E (refId E3, refType TX, refList E4,E5,E6) - refs: E2, E3, null (E3 is no TX), E5, null, null (E7 in /Other); t2 22, sum 55, name FIVE
+=================================================================================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:T:E?type=T
+POST /s1
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: custom
+{
+  "name": "FIVE",
+  "refs": [
+    {
+      "id": "urn:ngsi-ld:T2:E2",
+      "temperature": 22,
+      "type": "T2"
+    },
+    {
+      "id": "urn:ngsi-ld:T:E3",
+      "temperature": 33,
+      "type": "T"
+    },
+    null,
+    {
+      "id": "urn:ngsi-ld:TX:E5",
+      "name": "five",
+      "type": "TX"
+    },
+    null,
+    null
+  ],
+  "sum": 55,
+  "t2": 22
+}
+
+
+04. Update E2 temperature 23, then E (refId E2, type T) - the entities read as they are now: t2 23, refs[1] null (E2 is no T), sum null
+========================================================================================================================================
+204
+204
+POST /s1
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: custom
+{
+  "name": "FIVE",
+  "refs": [
+    {
+      "id": "urn:ngsi-ld:T2:E2",
+      "temperature": 23,
+      "type": "T2"
+    },
+    null,
+    null,
+    {
+      "id": "urn:ngsi-ld:TX:E5",
+      "name": "five",
+      "type": "TX"
+    },
+    null,
+    null
+  ],
+  "sum": null,
+  "t2": 23
+}
+
+
+05. 400s: contextReferences not an array; empty; an item without type; with a third member; an id not a string
+===============================================================================================================
+400
+'notification.endpoint.x-ngsiv2-httpCustom': contextReferences must be a non-empty array of { id, type }
+400
+'notification.endpoint.x-ngsiv2-httpCustom': contextReferences must be a non-empty array of { id, type }
+400
+'notification.endpoint.x-ngsiv2-httpCustom': contextReferences: each item an object of two non-empty strings, id and type
+400
+'notification.endpoint.x-ngsiv2-httpCustom': contextReferences: each item an object of two non-empty strings, id and type
+400
+'notification.endpoint.x-ngsiv2-httpCustom': contextReferences: each item an object of two non-empty strings, id and type
+
+

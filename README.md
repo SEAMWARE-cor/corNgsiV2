@@ -229,6 +229,13 @@ too, when the subscription's `metadata` names it) - of the whole entity, whateve
 attribute named `temperature-basic` too. In a text, a string as it is, any other value as JSON, nothing for an
 undefined one.
 
+`contextReferences` (in `httpCustom` and `mqttCustom`): an array of `{ "id": ..., "type": ... }`, two non-empty
+strings, macros in both - evaluated on the entity notified, without `contextReferences`. Each notification reads
+the entities they name (the broker's local store, the notification's tenant; `ldNotifyEntityRead`), and the macros'
+context gets `contextReferences`: an array, an item per reference in its order - the entity, keyValues (`id`, `type`,
+each attribute's value), or `null` when there is no entity of that id and type in the service path of the entity
+notified, or a macro gives nothing. `${contextReferences[0].temperature}`. It is over an attribute of that name.
+
 JEXL (src/v2Jexl.c, in the plugin): number, string, `true` / `false` / `null`, array and object literals; members
 (`a.b`, `a['b']`, `a[0]`); `!` and `-`; `^`, `*`, `/`, `//`, `%`, `+` (a string concatenates), `-`, `==`, `!=`,
 `<`, `<=`, `>`, `>=`, `in`, `&&`, `||` (they give an operand, as in JavaScript); `a ? b : c`; and Orion's
@@ -250,7 +257,7 @@ has keeps the entity's value in the context, as Orion's documented examples give
                                            "json": { "room": "${id}", "t": "${temperature}" } } }
 
 Refused (400): an unknown member, a wrong type, two of `payload` / `json` / `ngsi`, a format that is not NGSIv2's,
-a broker without the plugin. Not done: `contextReferences` (a 400, an unknown member).
+a broker without the plugin.
 
 ### Type patterns
 
