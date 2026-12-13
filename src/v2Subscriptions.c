@@ -17,6 +17,7 @@
 //   subject.condition.attrs      watchedAttributes
 //   condition.expression         q and mq -> one NGSI-LD q (v2QToLd); georel, geometry, coords -> geoQ (geoproperty *)
 //   condition.alterationTypes    notificationTrigger, x-ngsiv2-notifyOn (with notifyOnMetadataChange)
+//   condition.jexlExpression     x-ngsiv2-jexlExpression (evaluated by v2JexlMatch, v2Notify.c)
 //   Fiware-ServicePath           "/" -> "!scope" in q, "/a"... -> scopeQ, "/#" or none -> nothing
 //   notification.http            endpoint uri, timeout
 //   notification.httpCustom      endpoint uri + x-ngsiv2-httpCustom (its url, if it has macros, in the template)
@@ -286,6 +287,7 @@ static bool conditionToLd(CorNode* conditionP, CorNode* ldP, bool patch)
   CorNode* expressionP = NULL;
   CorNode* altTypesP   = NULL;
   CorNode* notifyMdP   = NULL;
+  CorNode* jexlP       = NULL;
 
   if (conditionP != NULL)
   {
@@ -298,6 +300,7 @@ static bool conditionToLd(CorNode* conditionP, CorNode* ldP, bool patch)
       else if (strcmp(memberP->name, "expression")             == 0)  expressionP = memberP;
       else if (strcmp(memberP->name, "alterationTypes")        == 0)  altTypesP   = memberP;
       else if (strcmp(memberP->name, "notifyOnMetadataChange") == 0)  notifyMdP   = memberP;
+      else if (strcmp(memberP->name, "jexlExpression")         == 0)  jexlP       = memberP;
       else
         return badRequest("subject.condition: unknown member /%s/", memberP->name);
     }
@@ -445,6 +448,19 @@ static bool conditionToLd(CorNode* conditionP, CorNode* ldP, bool patch)
     add(ldP, str("x-ngsiv2-notifyOn", ((notifyMdP != NULL) && (notifyMdP->value.b == false)) ? "valueChange" : "change"));
   else if (patch == true)
     add(ldP, ldNull("x-ngsiv2-notifyOn"));
+
+  //
+  // jexlExpression - an entity notifies only if it is true for it; evaluated when an entity matches (v2JexlMatch)
+  //
+  if (jexlP != NULL)
+  {
+    if ((jexlP->type != CorString) || (jexlP->value.s[0] == 0))
+      return badRequest("%s must be a non-empty string", "subject.condition.jexlExpression");
+
+    add(ldP, str("x-ngsiv2-jexlExpression", jexlP->value.s));
+  }
+  else if (patch == true)
+    add(ldP, ldNull("x-ngsiv2-jexlExpression"));
 
   return true;
 }
@@ -1276,6 +1292,9 @@ static CorNode* subscriptionToV2(CorNode* ldP)
 
   if (expressionP->value.head != NULL)
     add(conditionP, expressionP);
+
+  if (((nodeP = corTreeLookup(ldP, "x-ngsiv2-jexlExpression")) != NULL) && (nodeP->type == CorString))
+    add(conditionP, str("jexlExpression", nodeP->value.s));
 
   //
   // notificationTrigger and x-ngsiv2-notifyOn as alterationTypes: NGSIv2's default (create and change) shows as none

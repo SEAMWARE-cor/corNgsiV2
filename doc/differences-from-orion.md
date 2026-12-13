@@ -145,6 +145,10 @@ attribute's value even when the name has an operator in it (`${temperature-basic
 relative filters (`a[.x == 1]`) are not taken (a failure: `null`). A float result is rendered as any
 float of the broker, 9 decimals at most (`1.1442228` where Orion has `1.144222799920162`).
 
+A subscription's `condition.jexlExpression` has the same JEXL and context, but for `metadata.<attr>.previousValue`
+and `actionType`: it is evaluated where the subscription is matched, on the entity as stored, before the change's
+previous values are added for the notification - they are undefined there (`null`).
+
 ### Multi-tenancy is always on
 
 `Fiware-Service` is the tenant (NGSI-LD's `NGSILD-Tenant`). No start-up flag is needed. A service that

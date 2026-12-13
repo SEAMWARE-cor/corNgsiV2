@@ -161,6 +161,7 @@ notification; 204. `DELETE` 204.
 | `expression.q`, `expression.mq` | one NGSI-LD `q` (as `GET /v2/entities` translates them); with `NGSILD-Features: q` the q as it is, and `mq` a 400 |
 | `expression.georel`, `geometry`, `coords` | `geoQ` (`geoproperty` `"*"`: the entity's geo attribute, whatever its name) |
 | `alterationTypes`, `notifyOnMetadataChange` | `notificationTrigger`, `x-ngsiv2-notifyOn` ([Which updates notify](#which-updates-notify)) |
+| `condition.jexlExpression` | `x-ngsiv2-jexlExpression`: an entity is notified only if the expression is `true` for it - with `expression`, both; the macros' JEXL and context (`id`, `type`, `service`, `servicePath`, `authToken`, the attributes' values, `metadata`), over the entity as stored after the change; a JEXL that fails is `null`, no notification |
 | `Fiware-ServicePath` | `/`: `!scope` added to `q`; `/a`, `/a/b`, ...: `scopeQ`; `/#` or none: nothing |
 | `notification.http` (`url`, `timeout`) | `notification.endpoint` (`uri`, `timeout`) |
 | `notification.httpCustom` | `endpoint.uri` and `endpoint.x-ngsiv2-httpCustom`; a `url` with macros goes in the template, the uri is its `scheme://host/` |
