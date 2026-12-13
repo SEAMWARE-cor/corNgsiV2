@@ -202,6 +202,8 @@ The default user `@context` is the broker's, so it also applies to an NGSI-LD re
 - `GET /v2/entities/{entityId}/attrs`, `/attrs/{attrName}` (404 `The entity does not have such an attribute`)
   and `/attrs/{attrName}/value`, with its `text/plain`.
 - `id`, `idPattern` (a regular expression), `limit`, `offset`.
+- `options=skipForwarding`: answered from the broker's own entities, no Context Source asked (NGSI-LD's `local=true`),
+  on every route, writes included.
 - `attrs` chooses the attributes shown, and only that: an entity with none of them is shown with its id and type.
   `*` is every attribute.
 - `metadata` chooses the metadata shown, by name, `*` for all.

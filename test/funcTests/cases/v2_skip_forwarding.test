@@ -1,0 +1,234 @@
+#
+# FILE            v2_skip_forwarding.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# options=skipForwarding (Orion's): the request is answered from the broker's own entities only, no Context Source
+# asked - NGSI-LD's local=true (TS 104 176 § 6.4.11), set by the NGSIv2 plugin. Queries, a retrieve, POST
+# /v2/op/query and an update, each with and without it; the option is NGSIv2's: NGSI-LD's routes refuse it.
+#
+--NAME--
+ngsiv2 - options=skipForwarding: no Context Source asked (NGSI-LD's local=true)
+
+--TAGS--
+ngsiv2 distributed
+
+--INIT--
+cpStart
+brokerStart --distributed
+
+--RUN--
+echo "01. R1 on the broker, R8 and R9 on the CP; the CP registered for Rooms, its reads and attribute writes"
+echo "======================================================================================================"
+ldCreate '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "type": "Property", "value": 21 } }'
+ldPost entities '{ "id": "urn:ngsi-ld:Room:R8", "type": "Room", "temperature": { "type": "Property", "value": 18 } }' '' $V2_CP_PORT
+ldPost entities '{ "id": "urn:ngsi-ld:Room:R9", "type": "Room", "temperature": { "type": "Property", "value": 29 } }' '' $V2_CP_PORT
+ldPost csourceRegistrations '{ "id": "urn:ngsi-ld:ContextSourceRegistration:cp", "type": "ContextSourceRegistration", "information": [ { "entities": [ { "type": "Room" } ] } ], "operations": [ "federationOps", "appendAttrs", "updateAttrs" ], "endpoint": "http://localhost:'$V2_CP_PORT'" }'
+echo
+echo
+
+
+echo "02. type=Room - R1 and the CP's R8, R9"
+echo "======================================"
+v2Get 'entities?type=Room&options=keyValues,count'
+echo
+echo
+
+
+echo "03. type=Room, options=keyValues,count,skipForwarding - R1 only"
+echo "==============================================================="
+v2Get 'entities?type=Room&options=keyValues,count,skipForwarding'
+echo
+echo
+
+
+echo "04. GET /v2/entities/urn:ngsi-ld:Room:R9 - held by the CP: 200"
+echo "==============================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R9?options=keyValues'
+echo
+echo
+
+
+echo "05. GET /v2/entities/urn:ngsi-ld:Room:R9?options=skipForwarding - not on the broker: 404"
+echo "========================================================================================="
+v2Get 'entities/urn:ngsi-ld:Room:R9?options=skipForwarding'
+echo
+echo
+
+
+echo "06. POST /v2/op/query, type Room, with and without skipForwarding - R1, R8, R9; then R1"
+echo "========================================================================================"
+v2Post 'op/query?options=keyValues' '{ "entities": [ { "idPattern": ".*", "type": "Room" } ] }'
+v2Post 'op/query?options=keyValues,skipForwarding' '{ "entities": [ { "idPattern": ".*", "type": "Room" } ] }'
+echo
+echo
+
+
+echo "07. PATCH R9's temperature with skipForwarding - not on the broker: 404; the CP's R9 unchanged (29)"
+echo "==================================================================================================="
+v2Send PATCH 'entities/urn:ngsi-ld:Room:R9/attrs?options=skipForwarding' '{ "temperature": { "value": 30 } }'
+v2Get 'entities/urn:ngsi-ld:Room:R9?options=keyValues'
+echo
+echo
+
+
+echo "08. The same PATCH without it - forwarded to the CP: 204, R9 30"
+echo "================================================================"
+v2Send PATCH 'entities/urn:ngsi-ld:Room:R9/attrs' '{ "temperature": { "value": 30 } }'
+v2Get 'entities/urn:ngsi-ld:Room:R9?options=keyValues'
+echo
+echo
+
+
+echo "09. NGSI-LD's GET /ngsi-ld/v1/entities?type=Room&options=skipForwarding - not an NGSI-LD option: 400"
+echo "===================================================================================================="
+ldGet 'entities?type=Room&options=skipForwarding'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+cpStop
+
+--EXPECT--
+01. R1 on the broker, R8 and R9 on the CP; the CP registered for Rooms, its reads and attribute writes
+======================================================================================================
+201
+201
+201
+201
+
+
+02. type=Room - R1 and the CP's R8, R9
+======================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 3
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 21,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R8",
+    "temperature": 18,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R9",
+    "temperature": 29,
+    "type": "Room"
+  }
+]
+
+
+03. type=Room, options=keyValues,count,skipForwarding - R1 only
+===============================================================
+200
+Content-Type: application/json
+Fiware-Total-Count: 1
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 21,
+    "type": "Room"
+  }
+]
+
+
+04. GET /v2/entities/urn:ngsi-ld:Room:R9 - held by the CP: 200
+===============================================================
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:R9",
+  "temperature": 29,
+  "type": "Room"
+}
+
+
+05. GET /v2/entities/urn:ngsi-ld:Room:R9?options=skipForwarding - not on the broker: 404
+=========================================================================================
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:R9' not found",
+  "error": "NotFound"
+}
+
+
+06. POST /v2/op/query, type Room, with and without skipForwarding - R1, R8, R9; then R1
+========================================================================================
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 21,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R8",
+    "temperature": 18,
+    "type": "Room"
+  },
+  {
+    "id": "urn:ngsi-ld:Room:R9",
+    "temperature": 29,
+    "type": "Room"
+  }
+]
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:Room:R1",
+    "temperature": 21,
+    "type": "Room"
+  }
+]
+
+
+07. PATCH R9's temperature with skipForwarding - not on the broker: 404; the CP's R9 unchanged (29)
+===================================================================================================
+404
+Content-Type: application/json
+{
+  "description": "entity 'urn:ngsi-ld:Room:R9' not found",
+  "error": "NotFound"
+}
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:R9",
+  "temperature": 29,
+  "type": "Room"
+}
+
+
+08. The same PATCH without it - forwarded to the CP: 204, R9 30
+================================================================
+204
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Room:R9",
+  "temperature": 30,
+  "type": "Room"
+}
+
+
+09. NGSI-LD's GET /ngsi-ld/v1/entities?type=Room&options=skipForwarding - not an NGSI-LD option: 400
+====================================================================================================
+400
+{
+  "detail": "unknown 'options' token 'skipForwarding'",
+  "status": 400,
+  "title": "Invalid Request",
+  "type": "https://uri.etsi.org/ngsi-ld/errors/InvalidRequest"
+}
+
+

@@ -30,9 +30,11 @@
 // overrideMetadata an update's metadata replacing the attribute's (v2EntitiesWrite.c). flowControl is Orion's
 // back-pressure on updates under load (a slower answer instead of a queue that grows): taken, and nothing to do - a
 // coraine update is answered when written. forcedUpdate makes the request's updates notify as changes whatever they
-// changed (alterationType entityChange; corNgsild.forcedUpdate, read by the notifier). NGSI-LD's options are not NGSIv2's: options never reaches NGSI-LD's parser.
+// changed (alterationType entityChange; corNgsild.forcedUpdate, read by the notifier). skipForwarding is NGSI-LD's
+// local=true (corNgsild.local, TS 104 176 § 6.4.11): no Context Source Registration is considered, the operation runs
+// on the broker's own entities only. NGSI-LD's options are not NGSIv2's: options never reaches NGSI-LD's parser.
 //
-static const char* v2OptionV[] = { "keyValues", "values", "unique", "count", "noAttrDetail", "upsert", "append", "overrideMetadata", "flowControl", "forcedUpdate", NULL };
+static const char* v2OptionV[] = { "keyValues", "values", "unique", "count", "noAttrDetail", "upsert", "append", "overrideMetadata", "flowControl", "forcedUpdate", "skipForwarding", NULL };
 
 
 
@@ -80,6 +82,8 @@ void v2OptionsSet(const char* value)
       corNgsild.format = LdFormatSimplified;
     else if (strcmp(v2OptionV[ix], "forcedUpdate") == 0)
       corNgsild.forcedUpdate = true;
+    else if (strcmp(v2OptionV[ix], "skipForwarding") == 0)
+      corNgsild.local = true;
 
     tokenP = strchr(tokenP, ',');
     if (tokenP != NULL)
