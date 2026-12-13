@@ -114,6 +114,14 @@ echo
 echo
 
 
+echo "11. One entity twice in an update: S1 t 7 (metadata m), then S1 t 8 and u (no such) - in order: 422 PartialUpdate, t 8, m kept; GET S1"
+echo "======================================================================================================================================"
+v2Send POST op/update '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:T:S1", "t": { "value": 7, "metadata": { "m": { "value": "kept" } } } }, { "id": "urn:ngsi-ld:T:S1", "t": { "value": 8 }, "u": { "value": 0 } } ] }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Get 'entities/urn:ngsi-ld:T:S1' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+echo
+echo
+
+
 --TEARDOWN--
 brokerStop
 
@@ -390,6 +398,32 @@ Content-Type: application/json
     "metadata": {},
     "type": "Number",
     "value": 5
+  },
+  "type": "T"
+}
+
+
+11. One entity twice in an update: S1 t 7 (metadata m), then S1 t 8 and u (no such) - in order: 422 PartialUpdate, t 8, m kept; GET S1
+======================================================================================================================================
+422
+Content-Type: application/json
+{
+  "description": "do not exist: urn:ngsi-ld:T:S1 - [ u ]",
+  "error": "PartialUpdate"
+}
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:S1",
+  "t": {
+    "metadata": {
+      "m": {
+        "type": "Text",
+        "value": "kept"
+      }
+    },
+    "type": "Number",
+    "value": 8
   },
   "type": "T"
 }

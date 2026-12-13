@@ -238,19 +238,28 @@ bool v2ScopeSet(bool retrieve)
 
 // -----------------------------------------------------------------------------
 //
-// v2ScopeIn -
+// v2ScopeMatch -
 //
-bool v2ScopeIn(CorNode* entityP)
+bool v2ScopeMatch(CorNode* entityP)
 {
   const char* servicePath = v2HeaderValue("Fiware-ServicePath");
   CorNode*    scopeP      = corTreeLookup(entityP, "scope");
 
   if ((servicePath != NULL) && (strcmp(servicePath, "/") == 0))
-  {
-    if (scopeP == NULL)
-      return true;
-  }
-  else if ((corNgsild.scopeExpr == NULL) || (ldEntityMatchScope(scopeP, corNgsild.scopeExpr) == true))
+    return (scopeP == NULL);
+
+  return (corNgsild.scopeExpr == NULL) || (ldEntityMatchScope(scopeP, corNgsild.scopeExpr) == true);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2ScopeIn -
+//
+bool v2ScopeIn(CorNode* entityP)
+{
+  if (v2ScopeMatch(entityP) == true)
     return true;
 
   ldError(404, LD_ERROR_RESOURCE_NOT_FOUND, "Entity not found", "entity '%s' not found", corRest.in.wildcard[0]);

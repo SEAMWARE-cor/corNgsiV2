@@ -36,6 +36,8 @@
 #include "serviceRoutines/deleteEntity.h"               // deleteEntity
 #include "serviceRoutines/deleteEntityAttr.h"           // deleteEntityAttr
 #include "serviceRoutines/replaceEntity.h"              // replaceEntity
+#include "serviceRoutines/postEntityBatchUpdate.h"      // postEntityBatchUpdate
+#include "serviceRoutines/entityTypeSelected.h"         // entityTypeSelected
 
 #include "v2EntityToLd.h"                               // v2EntityToLd, v2AttrsToLd, v2AttrToLd
 #include "v2EntityFromLd.h"                             // v2EntityFromLd, v2LdValueKeyIs
@@ -362,7 +364,10 @@ static bool attrsClassify(V2AttrsMode mode, CorNode* entityP, CorNode* attrsP, V
   char** errorV;
 
   for (CorNode* attrP = attrsP->value.head; attrP != NULL; attrP = attrP->next)
-    attrN++;
+  {
+    if (ldTermId(attrP) != CorTermId)                       // a batch fragment's id: no attribute
+      attrN++;
+  }
 
   errorV = (char**) corAlloc(corRest.kallocP, (attrN + 1) * sizeof(char*));
 
@@ -371,6 +376,13 @@ static bool attrsClassify(V2AttrsMode mode, CorNode* entityP, CorNode* attrsP, V
   while (attrP != NULL)
   {
     CorNode* nextP  = attrP->next;
+
+    if (ldTermId(attrP) == CorTermId)
+    {
+      attrP = nextP;
+      continue;
+    }
+
     CorNode* oldP   = (ldTermId(attrP) == CorTermExpiresAt) ? NULL : corTreeLookup(entityP, attrP->name);
     bool     exists = (oldP != NULL);
 
@@ -1323,6 +1335,197 @@ static void batchError(V2Action action, V2BatchItem* itemV, int itemN, bool writ
 
 // -----------------------------------------------------------------------------
 //
+// V2BatchHookCtx - batchUpdateHook's: the items of the batch, and for each what its fragment's classification gave
+//
+typedef struct V2BatchHookCtx
+{
+  V2BatchItem*    itemV;
+  int             itemN;
+  int             next;      // where the next fragment's item is looked for first: the batch goes in array order
+  V2UpdateResult* resultV;
+  bool*           foundV;    // the entity is there - its type the one asked for, in the service path
+} V2BatchHookCtx;
+
+
+
+// -----------------------------------------------------------------------------
+//
+// batchUpdateHook - Batch Entity Update's word on one fragment (corNgsild.attrsAppendHook): the entity its bulk read
+//                   gave (storedP) of the item's type and in the service path - else the item is not found - and the
+//                   attributes classified against it, as PATCH /attrs does
+//
+static bool batchUpdateHook(void* ctxP, CorNode* storedP, CorNode* fragP)
+{
+  V2BatchHookCtx* cP  = (V2BatchHookCtx*) ctxP;
+  CorNode*        idP = corTreeLookup(fragP, "id");
+  int             ix  = -1;
+
+  for (int n = 0; (idP != NULL) && (idP->type == CorString) && (n < cP->itemN); n++)
+  {
+    int candidate = (cP->next + n) % cP->itemN;
+
+    if (strcmp(cP->itemV[candidate].id, idP->value.s) == 0)
+    {
+      ix       = candidate;
+      cP->next = candidate + 1;
+      break;
+    }
+  }
+
+  if (ix < 0)
+    return false;
+
+  typeSelect(cP->itemV[ix].type);
+  bool selected = entityTypeSelected(storedP);
+  typeSelect(NULL);
+
+  if ((selected == false) || (v2ScopeMatch(storedP) == false))
+    return false;
+
+  cP->foundV[ix] = true;
+
+  CorNode* entityP = corTreeClone(corRest.kallocP, storedP);   // the routine goes on with storedP as it is
+
+  ldEntityToApi(entityP, &corRest.kalloc);
+
+  cP->resultV[ix].written = attrsClassify(V2AttrsUpdate, entityP, fragP, &cP->resultV[ix]);
+
+  return cP->resultV[ix].written;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// batchUpdatesOnly - every item of the batch an update
+//
+static bool batchUpdatesOnly(V2BatchItem* itemV, int itemN)
+{
+  for (int ix = 0; ix < itemN; ix++)
+  {
+    if (itemV[ix].action != V2ActionUpdate)
+      return false;
+  }
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// idsUnique - no entity named twice in the batch (itemV)
+//
+static int idCompare(const void* aP, const void* bP)
+{
+  return strcmp(*(const char**) aP, *(const char**) bP);
+}
+
+static bool idsUnique(V2BatchItem* itemV, int itemN)
+{
+  const char** idV = (const char**) corAlloc(corRest.kallocP, itemN * sizeof(char*));
+
+  for (int ix = 0; ix < itemN; ix++)
+    idV[ix] = itemV[ix].id;
+
+  qsort(idV, itemN, sizeof(char*), idCompare);
+
+  for (int ix = 1; ix < itemN; ix++)
+  {
+    if (strcmp(idV[ix - 1], idV[ix]) == 0)
+      return false;
+  }
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// batchUpdateRun - an op/update of updates only, each entity once, no registration in the broker: one Batch Entity
+//                  Update - one read and one write of all the entities - each fragment classified on the entity
+//                  that read gave (batchUpdateHook). What each item did, in itemV, as the item-by-item run puts it;
+//                  false: an error of the batch other than an entity not there - raised, as it is.
+//
+static bool batchUpdateRun(CorNode* entitiesP, V2BatchItem* itemV, int itemN, bool* writtenP)
+{
+  if (v2ScopeSet(true) == false)
+    return false;
+
+  CorNode* bodyP = corTreeArray(corRest.kallocP, NULL);
+
+  for (int ix = 0; ix < itemN; ix++)
+  {
+    CorNode* fragP = itemV[ix].treeP;
+
+    corTreeChildRemove(entitiesP, fragP);                         // the v2 request's array is done with
+    corTreeChildAdd(fragP, corTreeString(corRest.kallocP, "id", itemV[ix].id));
+    corTreeChildAdd(bodyP, fragP);
+  }
+
+  V2BatchHookCtx ctx;
+
+  ctx.itemV   = itemV;
+  ctx.itemN   = itemN;
+  ctx.next    = 0;
+  ctx.resultV = (V2UpdateResult*) corAlloc(corRest.kallocP, itemN * sizeof(V2UpdateResult));
+  ctx.foundV  = (bool*) corAlloc(corRest.kallocP, itemN * sizeof(bool));
+
+  memset(ctx.resultV, 0, itemN * sizeof(V2UpdateResult));
+  memset(ctx.foundV,  0, itemN * sizeof(bool));
+
+  corRest.in.requestTree       = bodyP;
+  corNgsild.noOverwrite        = false;
+  corNgsild.attrsAppendHook    = batchUpdateHook;
+  corNgsild.attrsAppendHookCtx = &ctx;
+
+  postEntityBatchUpdate();
+
+  corNgsild.attrsAppendHook    = NULL;
+  corNgsild.attrsAppendHookCtx = NULL;
+
+  //
+  // The batch's own errors: an entity not there is the item's (not found); any other is the request's
+  //
+  if ((corRest.out.problemType != NULL) && (corRest.out.httpStatusCode != 404))
+    return false;
+
+  CorNode* errorsP = (corRest.out.responseTree != NULL) ? corTreeLookup(corRest.out.responseTree, "errors") : NULL;
+
+  for (CorNode* errP = (errorsP != NULL) ? errorsP->value.head : NULL; errP != NULL; errP = errP->next)
+  {
+    CorNode* errorP   = corTreeLookup(errP, "error");
+    CorNode* statusP  = (errorP != NULL) ? corTreeLookup(errorP, "status") : NULL;
+    CorNode* detailP  = (errorP != NULL) ? corTreeLookup(errorP, "detail") : NULL;
+    int      status   = ((statusP != NULL) && (statusP->type == CorInt)) ? (int) statusP->value.i : 500;
+
+    if (status != 404)
+    {
+      ldError(status, LD_ERROR_INTERNAL_ERROR, "Batch Entity Update", "%s", ((detailP != NULL) && (detailP->type == CorString)) ? detailP->value.s : "error");
+      return false;
+    }
+  }
+
+  *writtenP = false;
+
+  for (int ix = 0; ix < itemN; ix++)
+  {
+    itemV[ix].notFound = (ctx.foundV[ix] == false);
+    itemV[ix].namesV   = ctx.resultV[ix].namesV;
+    itemV[ix].nameN    = ctx.resultV[ix].nameN;
+
+    if (ctx.resultV[ix].written == true)
+      *writtenP = true;
+  }
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // batchRun - the entities of entitiesP (itemN of them, non-empty) checked and made NGSI-LD's first - a 400 writes
 //            nothing - then run in order, each as the single-entity request its action stands for (V2Action); an
 //            entity that fails does not stop the others, and the failures are named together at the end (batchError).
@@ -1388,11 +1591,36 @@ static void batchRun(V2Action action, V2Action (*actionOf)(CorNode* entityP), Co
   }
 
   //
-  // Each entity in order
+  // Updates only, each entity once, no registration: all in one Batch Entity Update
   //
   int  headerCount = corRest.out.headerCount;
   bool written     = false;
   bool failed      = false;
+
+  if ((notify == false) && (ldRegCacheItemsTotal() == 0) && (batchUpdatesOnly(itemV, itemN) == true) && (idsUnique(itemV, itemN) == true))
+  {
+    if (batchUpdateRun(entitiesP, itemV, itemN, &written) == false)
+      return;
+
+    outReset(headerCount);
+
+    for (ix = 0; ix < itemN; ix++)
+    {
+      if ((itemV[ix].notFound == true) || (itemV[ix].nameN > 0))
+        failed = true;
+    }
+
+    if (failed == true)
+      batchError(action, itemV, itemN, written);
+    else
+      corRest.out.httpStatusCode = successStatus;
+
+    return;
+  }
+
+  //
+  // Each entity in order
+  //
 
   for (ix = 0; ix < itemN; ix++)
   {
