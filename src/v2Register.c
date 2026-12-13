@@ -149,4 +149,5 @@ __attribute__((visibility("default"))) void apiRegister(ApiPlugin* pluginP)
   //
   ldNotifyV2Hook        = v2NotifyRender;
   ldNotifyV2CustomCheck = v2NotifyCustomCheck;   // and custom notifications (notification.endpoint member x-ngsiv2-httpCustom)
+  ldSubV2JexlMatch      = v2JexlMatch;           // and subject.condition.jexlExpression (x-ngsiv2-jexlExpression)
 }

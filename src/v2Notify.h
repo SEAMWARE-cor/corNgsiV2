@@ -39,4 +39,13 @@ extern const char* v2SubIdOf(const char* subId);
 
 
 
+// -----------------------------------------------------------------------------
+//
+// v2JexlMatch - a subscription's jexlExpression (x-ngsiv2-jexlExpression) true for the entity entityP (as stored), in
+//               the tenant tenant - the broker's ldSubV2JexlMatch
+//
+extern bool v2JexlMatch(LdSubCacheItem* itemP, CorNode* entityP, const char* tenant);
+
+
+
 #endif  // V2_NOTIFY_H_

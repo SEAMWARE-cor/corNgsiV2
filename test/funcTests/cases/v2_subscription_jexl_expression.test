@@ -1,0 +1,188 @@
+#
+# FILE            v2_subscription_jexl_expression.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# subject.condition.jexlExpression (NGSI-LD x-ngsiv2-jexlExpression): an entity notifies only if the expression is
+# true for it - with expression.q, both. Its context is a custom notification's macros' (id, type, service,
+# servicePath, the attributes' values, metadata). A JEXL that fails is null: no notification. GET shows it; a PATCH
+# of the condition without it removes it. Refused: not a string, empty.
+#
+--NAME--
+ngsiv2 - subject.condition.jexlExpression: notified only if true for the entity
+
+--TAGS--
+ngsiv2 subscriptions notifications jexl
+
+--INIT--
+brokerStart
+receiverStart
+
+--RUN--
+URL="http://localhost:$V2_RCV_PORT"
+
+v2sub() {
+  local hdr="$V2_TEST_DIR/v2sub.headers"
+  curl -s -o /dev/null -D "$hdr" -w '%{http_code}\n' "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -d "$1"
+  tr -d '\r' < "$hdr" | sed -n 's|^Location: /v2/subscriptions/||ip' > "$V2_TEST_DIR/v2sub.id"
+}
+
+sub() {   # sub <name> <condition members>
+  v2sub '{ "subject": { "entities": [ { "idPattern": ".*", "type": "T" } ], "condition": { "attrs": [ "temperature" ]'"$2"' } }, "notification": { "http": { "url": "'$URL'/'$1'" }, "attrs": [ "temperature" ] } }'
+}
+
+conditions() {   # each subscription's notification url and condition
+  curl -s "localhost:$V2_PORT/v2/subscriptions" | python3 -c 'import sys, json
+for s in sorted(json.load(sys.stdin), key=lambda s: s["notification"]["http"]["url"]):
+  print(s["notification"]["http"]["url"].rsplit("/", 1)[1], json.dumps(s["subject"]["condition"], sort_keys=True))'
+}
+
+notified() {   # notified <n> - the notifications, by url; the subscription ids masked
+  receiverWait "$1"
+  sleep 0.3
+  curl -s "localhost:$V2_RCV_PORT/dump" | python3 -c 'import sys, json
+for r in sorted(json.load(sys.stdin), key=lambda r: r["url"]):
+  d = r["body"]["data"][0]
+  print(r["url"], d["id"], json.dumps(d["temperature"], sort_keys=True))'
+}
+
+temperature() {   # temperature <value> - E1's temperature (its metadata kept)
+  curl -s -o /dev/null -w '%{http_code}\n' -X PATCH "localhost:$V2_PORT/v2/entities/urn:ngsi-ld:T:E1/attrs" -H 'Content-Type: application/json' -d '{ "temperature": { "value": '$1', "type": "Number" } }'
+}
+
+echo "01. Refused: jexlExpression 5, \"\" - 400"
+echo "========================================="
+sub x1 ', "jexlExpression": 5'
+sub x2 ', "jexlExpression": ""'
+echo
+echo
+
+
+echo "02. s1: temperature > 30; s2: the same and q temperature<40; s3: metadata and servicePath; s4: a transformation that fails"
+echo "========================================================================================================================="
+sub s1 ', "jexlExpression": "temperature > 30"'
+S1=$(cat "$V2_TEST_DIR/v2sub.id")
+sub s2 ', "jexlExpression": "temperature > 30", "expression": { "q": "temperature<40" }'
+sub s3 ', "jexlExpression": "metadata.temperature.unit == '"'C'"' && servicePath == '"'/'"' && id == '"'urn:ngsi-ld:T:E1'"'"'
+sub s4 ', "jexlExpression": "temperature|noSuchTransformation"'
+echo
+echo
+
+
+echo "03. GET /v2/subscriptions - the conditions"
+echo "==========================================="
+conditions
+echo
+echo
+
+
+echo "04. E1 created, temperature 20 (unit C) - s3"
+echo "============================================="
+v2Post entities '{ "id": "urn:ngsi-ld:T:E1", "type": "T", "temperature": { "value": 20, "type": "Number", "metadata": { "unit": { "value": "C", "type": "Text" } } } }' | head -1
+notified 1
+echo
+echo
+
+
+echo "05. temperature 35 - s1, s2, s3"
+echo "==============================="
+temperature 35
+notified 3
+echo
+echo
+
+
+echo "06. temperature 45 - s1, s3 (s2's q not)"
+echo "========================================"
+temperature 45
+notified 2
+echo
+echo
+
+
+echo "07. PATCH s1 condition attrs only - the jexlExpression gone; temperature 10 - s1, s3"
+echo "===================================================================================="
+curl -s -o /dev/null -w '%{http_code}\n' -X PATCH "localhost:$V2_PORT/v2/subscriptions/$S1" -H 'Content-Type: application/json' -d '{ "subject": { "entities": [ { "idPattern": ".*", "type": "T" } ], "condition": { "attrs": [ "temperature" ] } } }'
+conditions
+temperature 10
+notified 2
+echo
+echo
+
+
+echo "08. NGSI-LD: x-ngsiv2-jexlExpression 5 - 400"
+echo "=============================================="
+curl -s -w '\n%{http_code}\n' "localhost:$V2_PORT/ngsi-ld/v1/subscriptions" -H 'Content-Type: application/json' -d '{ "id": "urn:ngsi-ld:Subscription:X3", "type": "Subscription", "entities": [ { "type": "T" } ], "x-ngsiv2-jexlExpression": 5, "notification": { "endpoint": { "uri": "'$URL'/x3" } } }' | python3 -c 'import sys
+lines = sys.stdin.read().split("\n")
+import json
+print(lines[1]); print(json.loads(lines[0])["detail"])'
+echo
+echo
+
+
+--EXPECT--
+01. Refused: jexlExpression 5, "" - 400
+=========================================
+400
+400
+
+
+02. s1: temperature > 30; s2: the same and q temperature<40; s3: metadata and servicePath; s4: a transformation that fails
+=========================================================================================================================
+201
+201
+201
+201
+
+
+03. GET /v2/subscriptions - the conditions
+===========================================
+s1 {"attrs": ["temperature"], "jexlExpression": "temperature > 30"}
+s2 {"attrs": ["temperature"], "expression": {"q": "temperature<40"}, "jexlExpression": "temperature > 30"}
+s3 {"attrs": ["temperature"], "jexlExpression": "metadata.temperature.unit == 'C' && servicePath == '/' && id == 'urn:ngsi-ld:T:E1'"}
+s4 {"attrs": ["temperature"], "jexlExpression": "temperature|noSuchTransformation"}
+
+
+04. E1 created, temperature 20 (unit C) - s3
+=============================================
+201
+/s3 urn:ngsi-ld:T:E1 {"metadata": {"unit": {"type": "Text", "value": "C"}}, "type": "Number", "value": 20}
+
+
+05. temperature 35 - s1, s2, s3
+===============================
+204
+/s1 urn:ngsi-ld:T:E1 {"metadata": {"unit": {"type": "Text", "value": "C"}}, "type": "Number", "value": 35}
+/s2 urn:ngsi-ld:T:E1 {"metadata": {"unit": {"type": "Text", "value": "C"}}, "type": "Number", "value": 35}
+/s3 urn:ngsi-ld:T:E1 {"metadata": {"unit": {"type": "Text", "value": "C"}}, "type": "Number", "value": 35}
+
+
+06. temperature 45 - s1, s3 (s2's q not)
+========================================
+204
+/s1 urn:ngsi-ld:T:E1 {"metadata": {"unit": {"type": "Text", "value": "C"}}, "type": "Number", "value": 45}
+/s3 urn:ngsi-ld:T:E1 {"metadata": {"unit": {"type": "Text", "value": "C"}}, "type": "Number", "value": 45}
+
+
+07. PATCH s1 condition attrs only - the jexlExpression gone; temperature 10 - s1, s3
+====================================================================================
+204
+s1 {"attrs": ["temperature"]}
+s2 {"attrs": ["temperature"], "expression": {"q": "temperature<40"}, "jexlExpression": "temperature > 30"}
+s3 {"attrs": ["temperature"], "jexlExpression": "metadata.temperature.unit == 'C' && servicePath == '/' && id == 'urn:ngsi-ld:T:E1'"}
+s4 {"attrs": ["temperature"], "jexlExpression": "temperature|noSuchTransformation"}
+204
+/s1 urn:ngsi-ld:T:E1 {"metadata": {"unit": {"type": "Text", "value": "C"}}, "type": "Number", "value": 10}
+/s3 urn:ngsi-ld:T:E1 {"metadata": {"unit": {"type": "Text", "value": "C"}}, "type": "Number", "value": 10}
+
+
+08. NGSI-LD: x-ngsiv2-jexlExpression 5 - 400
+==============================================
+400
+'x-ngsiv2-jexlExpression' must be a non-empty string, on an entity subscription
+
+
+--TEARDOWN--
+receiverStop
+brokerStop

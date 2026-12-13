@@ -53,6 +53,7 @@
 #include "corJsonld/corLdExpand.h"                      // corLdExpand
 #include "corJsonld/corLdInit.h"                        // corLdCoreContext
 #include "corNgsild/CorNgsild.h"                        // ldDefaultContextUrl
+#include "corNgsild/ldEntityToApi.h"                    // ldEntityToApi
 #include "corNgsild/LdFormat.h"                         // LdFormat*
 #include "corNgsild/LdSubCache.h"                       // LdSubCacheItem
 #include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
@@ -1140,6 +1141,43 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
 
   *bodyVP = bodyV;
   return ix;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2JexlMatch - a subscription's jexlExpression (x-ngsiv2-jexlExpression, the broker's ldSubV2JexlMatch) for the
+//               entity entityP as stored: true only if it is true - a JEXL that fails is null (NGSIv2's failsafe). Its
+//               context is a custom notification's macros' (macroLookup): id, type, service, servicePath, authToken
+//               (""), the attributes' values and metadata - the entity whole, NGSIv2 normalized, compacted. The
+//               entity is not changed.
+//
+bool v2JexlMatch(LdSubCacheItem* itemP, CorNode* entityP, const char* tenant)
+{
+  CorAlloc*     allocP   = &corRest.kalloc;
+  CorNode*      ctxP     = corTreeClone(allocP, entityP);
+  CorLdContext* contextP = (ldDefaultContextUrl != NULL) ? corLdContextFromUrl(ldDefaultContextUrl, allocP) : NULL;
+  V2Projection  projection;
+
+  ldEntityToApi(ctxP, allocP);
+
+  const char* servicePath = servicePathOf(ctxP);           // before v2EntityFromLd drops the Scope
+
+  memset(&projection, 0, sizeof(projection));
+  projection.mdAll = true;
+
+  v2EntityFromLd(ctxP, false, &projection, allocP);
+
+  if (contextP != NULL)
+    corLdCompactTreeWith(ctxP, contextP, allocP);
+  else
+    corLdCompactTree(ctxP, allocP);
+
+  Macros   macros  = { ctxP, (tenant != NULL) ? tenant : "", servicePath, allocP, NULL, NULL, NULL };
+  CorNode* resultP = v2JexlEval(itemP->v2JexlExpression, strlen(itemP->v2JexlExpression), macroLookup, &macros, allocP);
+
+  return (resultP != NULL) && (resultP->type == CorBoolean) && (resultP->value.b == true);
 }
 
 
