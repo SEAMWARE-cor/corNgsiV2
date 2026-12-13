@@ -105,6 +105,31 @@ echo
 echo
 
 
+echo "10. Two entities in one request, path /Madrid: append S2 and S3 - 204; update S1, S2 and S3 from /Madrid - 204; GET S3"
+echo "======================================================================================================================"
+v2Send POST op/update '{ "actionType": "append", "entities": [ { "id": "urn:ngsi-ld:T:S2", "type": "T", "t": { "value": 1 } }, { "id": "urn:ngsi-ld:T:S3", "type": "T", "t": { "value": 1 } } ] }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Send POST op/update '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:T:S1", "t": { "value": 5 } }, { "id": "urn:ngsi-ld:T:S2", "t": { "value": 5 } }, { "id": "urn:ngsi-ld:T:S3", "t": { "value": 5 } } ] }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Get 'entities/urn:ngsi-ld:T:S3' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+echo
+echo
+
+
+echo "11. One entity twice in an update: S1 t 7 (metadata m), then S1 t 8 and u (no such) - in order: 422 PartialUpdate, t 8, m kept; GET S1"
+echo "======================================================================================================================================"
+v2Send POST op/update '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:T:S1", "t": { "value": 7, "metadata": { "m": { "value": "kept" } } } }, { "id": "urn:ngsi-ld:T:S1", "t": { "value": 8 }, "u": { "value": 0 } } ] }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Get 'entities/urn:ngsi-ld:T:S1' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+echo
+echo
+
+
+echo "12. append in /Madrid: S1 as type U (S1 is a T) - not found; S4 created - 422 PartialUpdate; the Ts: S1 untouched, S4"
+echo "====================================================================================================================="
+v2Send POST op/update '{ "actionType": "append", "entities": [ { "id": "urn:ngsi-ld:T:S1", "type": "U", "t": { "value": 9 } }, { "id": "urn:ngsi-ld:T:S4", "type": "T", "t": { "value": 4 } } ] }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Get 'entities?options=keyValues&type=T&attrs=t' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+echo
+echo
+
+
 --TEARDOWN--
 brokerStop
 
@@ -367,5 +392,82 @@ Content-Type: application/json
   },
   "type": "T"
 }
+
+
+10. Two entities in one request, path /Madrid: append S2 and S3 - 204; update S1, S2 and S3 from /Madrid - 204; GET S3
+======================================================================================================================
+204
+204
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:S3",
+  "t": {
+    "metadata": {},
+    "type": "Number",
+    "value": 5
+  },
+  "type": "T"
+}
+
+
+11. One entity twice in an update: S1 t 7 (metadata m), then S1 t 8 and u (no such) - in order: 422 PartialUpdate, t 8, m kept; GET S1
+======================================================================================================================================
+422
+Content-Type: application/json
+{
+  "description": "do not exist: urn:ngsi-ld:T:S1 - [ u ]",
+  "error": "PartialUpdate"
+}
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:T:S1",
+  "t": {
+    "metadata": {
+      "m": {
+        "type": "Text",
+        "value": "kept"
+      }
+    },
+    "type": "Number",
+    "value": 8
+  },
+  "type": "T"
+}
+
+
+12. append in /Madrid: S1 as type U (S1 is a T) - not found; S4 created - 422 PartialUpdate; the Ts: S1 untouched, S4
+=====================================================================================================================
+422
+Content-Type: application/json
+{
+  "description": "do not exist: urn:ngsi-ld:T:S1/U - [entity itself]",
+  "error": "PartialUpdate"
+}
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:T:S1",
+    "t": 8,
+    "type": "T"
+  },
+  {
+    "id": "urn:ngsi-ld:T:S2",
+    "t": 5,
+    "type": "T"
+  },
+  {
+    "id": "urn:ngsi-ld:T:S3",
+    "t": 5,
+    "type": "T"
+  },
+  {
+    "id": "urn:ngsi-ld:T:S4",
+    "t": 4,
+    "type": "T"
+  }
+]
 
 

@@ -189,6 +189,9 @@ bool v2ScopeSet(bool retrieve)
   if ((servicePath == NULL) || (servicePath[0] == 0))
     return true;
 
+  if (corNgsild.scopeQ == servicePath)   // set already, for an earlier entity of the same request (/v2/op/update)
+    return true;
+
   if (corNgsild.scopeQ != NULL)
   {
     ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "Fiware-ServicePath and scopeQ: one scope selection per request");
@@ -235,6 +238,38 @@ bool v2ScopeSet(bool retrieve)
 
 // -----------------------------------------------------------------------------
 //
+// v2ScopeMatch -
+//
+bool v2ScopeMatch(CorNode* entityP)
+{
+  const char* servicePath = v2HeaderValue("Fiware-ServicePath");
+  CorNode*    scopeP      = corTreeLookup(entityP, "scope");
+
+  if ((servicePath != NULL) && (strcmp(servicePath, "/") == 0))
+    return (scopeP == NULL);
+
+  return (corNgsild.scopeExpr == NULL) || (ldEntityMatchScope(scopeP, corNgsild.scopeExpr) == true);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2ScopeIn -
+//
+bool v2ScopeIn(CorNode* entityP)
+{
+  if (v2ScopeMatch(entityP) == true)
+    return true;
+
+  ldError(404, LD_ERROR_RESOURCE_NOT_FOUND, "Entity not found", "entity '%s' not found", corRest.in.wildcard[0]);
+  return false;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2ScopeCheck -
 //
 void v2ScopeCheck(void)
@@ -242,17 +277,6 @@ void v2ScopeCheck(void)
   if ((corRest.out.problemType != NULL) || (corRest.out.responseTree == NULL))
     return;
 
-  const char* servicePath = v2HeaderValue("Fiware-ServicePath");
-  CorNode*    scopeP      = corTreeLookup(corRest.out.responseTree, "scope");
-
-  if ((servicePath != NULL) && (strcmp(servicePath, "/") == 0))
-  {
-    if (scopeP == NULL)
-      return;
-  }
-  else if ((corNgsild.scopeExpr == NULL) || (ldEntityMatchScope(scopeP, corNgsild.scopeExpr) == true))
-    return;
-
-  corRest.out.responseTree = NULL;
-  ldError(404, LD_ERROR_RESOURCE_NOT_FOUND, "Entity not found", "entity '%s' not found", corRest.in.wildcard[0]);
+  if (v2ScopeIn(corRest.out.responseTree) == false)
+    corRest.out.responseTree = NULL;
 }

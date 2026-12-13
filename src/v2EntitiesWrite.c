@@ -28,6 +28,7 @@
 #include "corNgsild/ldEntityToApi.h"                    // ldEntityToApi
 #include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
 #include "corNgsild/CorTerm.h"                          // CorTermType, CorTermScope, ...
+#include "corNgsild/ldRegCache.h"                       // ldRegCacheItemsTotal
 
 #include "serviceRoutines/postEntities.h"               // postEntities
 #include "serviceRoutines/postEntityAttrs.h"            // postEntityAttrs
@@ -35,11 +36,14 @@
 #include "serviceRoutines/deleteEntity.h"               // deleteEntity
 #include "serviceRoutines/deleteEntityAttr.h"           // deleteEntityAttr
 #include "serviceRoutines/replaceEntity.h"              // replaceEntity
+#include "serviceRoutines/postEntityBatchUpdate.h"      // postEntityBatchUpdate
+#include "serviceRoutines/postEntityBatchUpsert.h"      // postEntityBatchUpsert
+#include "serviceRoutines/entityTypeSelected.h"         // entityTypeSelected
 
 #include "v2EntityToLd.h"                               // v2EntityToLd, v2AttrsToLd, v2AttrToLd
 #include "v2EntityFromLd.h"                             // v2EntityFromLd, v2LdValueKeyIs
 #include "v2Builtins.h"                                 // V2Projection, v2ProjectionGet
-#include "v2Headers.h"                                  // v2TenantSet, v2TenantCreateSet, v2ScopeSet, v2ScopeCheck, v2ScopeCreateSet, v2HeaderValue
+#include "v2Headers.h"                                  // v2TenantSet, v2TenantCreateSet, v2ScopeSet, v2ScopeCheck, v2ScopeIn, v2ScopeCreateSet, v2HeaderValue
 #include "v2Q.h"                                        // v2FeaturesCheck
 #include "v2Options.h"                                  // v2OptionIs
 #include "v2EntitiesWrite.h"                            // Own interface
@@ -348,31 +352,23 @@ typedef struct V2UpdateResult
 
 // -----------------------------------------------------------------------------
 //
-// attrsUpdateRun - the NGSI-LD attributes attrsP (names expanded) written to the entity {entityId} (wildcard 0)
+// attrsClassify - the attributes attrsP of an update against the entity as it is (entityP, API form, names expanded):
+//                 which exist, and the metadata of each, that an update keeps unless it names them (or
+//                 options=overrideMetadata: the update's replace them). An attribute that may not be written (mode) is
+//                 taken out of attrsP and named in resultP. false: none left to write.
 //
-// The entity retrieved, projected on them: which exist, and the metadata of each, that an update keeps unless it
-// names them (or options=overrideMetadata: the update's replace them). Then the attributes to write written whole
-// (attrsWrite). An attribute that may not be written (mode) is left out and named in resultP.
-// false: the entity is not there (404) or another error - raised.
-//
-static bool attrsUpdateRun(V2AttrsMode mode, CorNode* attrsP, V2UpdateResult* resultP)
+static bool attrsClassify(V2AttrsMode mode, CorNode* entityP, CorNode* attrsP, V2UpdateResult* resultP)
 {
-  resultP->namesV  = NULL;
-  resultP->nameN   = 0;
-  resultP->written = false;
-
-  CorNode* entityP = entityRetrieve(attrNamesOf(attrsP));
-
-  if (entityP == NULL)
-    return false;
-
   bool   overrideMd = v2OptionIs("overrideMetadata");
   int    attrN      = 0;
   int    errorN     = 0;
   char** errorV;
 
   for (CorNode* attrP = attrsP->value.head; attrP != NULL; attrP = attrP->next)
-    attrN++;
+  {
+    if (ldTermId(attrP) != CorTermId)                       // a batch fragment's id: no attribute
+      attrN++;
+  }
 
   errorV = (char**) corAlloc(corRest.kallocP, (attrN + 1) * sizeof(char*));
 
@@ -381,6 +377,13 @@ static bool attrsUpdateRun(V2AttrsMode mode, CorNode* attrsP, V2UpdateResult* re
   while (attrP != NULL)
   {
     CorNode* nextP  = attrP->next;
+
+    if (ldTermId(attrP) == CorTermId)
+    {
+      attrP = nextP;
+      continue;
+    }
+
     CorNode* oldP   = (ldTermId(attrP) == CorTermExpiresAt) ? NULL : corTreeLookup(entityP, attrP->name);
     bool     exists = (oldP != NULL);
 
@@ -399,7 +402,183 @@ static bool attrsUpdateRun(V2AttrsMode mode, CorNode* attrsP, V2UpdateResult* re
   resultP->namesV = errorV;
   resultP->nameN  = errorN;
 
-  if ((errorN > 0) && (errorN == attrN))  // nothing to write
+  return ((errorN == 0) || (errorN < attrN));
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// valueAttrMake - the NGSI-LD attribute {attrName} that PUT .../value writes: the value valueP, on the NGSIv2 type of
+//                 the attribute as stored (oldP, API form - a copy made NGSIv2's). NULL: an error - raised.
+//
+static CorNode* valueAttrMake(CorNode* oldP, CorNode* valueP)
+{
+  V2Projection projection;
+  CorNode*     copyP = corTreeObject(corRest.kallocP, NULL);
+
+  v2ProjectionGet(&projection, corRest.kallocP);
+  corTreeChildAdd(copyP, corTreeClone(corRest.kallocP, oldP));
+  v2EntityFromLd(copyP, false, &projection, corRest.kallocP);
+
+  CorNode* v2TypeP = corTreeLookup(copyP->value.head, "type");    // the copy: oldP keeps its metadata for metadataKeep
+  CorNode* v2AttrP = corTreeObject(corRest.kallocP, corRest.in.wildcard[1]);
+
+  if ((v2TypeP != NULL) && (v2TypeP->type == CorString))
+    corTreeChildAdd(v2AttrP, corTreeString(corRest.kallocP, "type", v2TypeP->value.s));
+
+  corTreeChildAdd(v2AttrP, valueP);
+
+  return v2AttrToLd(v2AttrP, false, corRest.kallocP);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// V2UpdateHookCtx - attrsUpdateHook's: the update's mode, its result, and whether the hook let the write go ahead
+//
+typedef struct V2UpdateHookCtx
+{
+  V2AttrsMode     mode;
+  V2UpdateResult* resultP;
+  bool            write;
+  bool            one;       // PUT /attrs/{attrName}[/value]: the one attribute of the update, that has to exist
+  bool            keepMd;    //   and its metadata kept
+  CorNode*        valueP;    //   PUT .../value: the value - the attribute made of it on the stored one's type
+} V2UpdateHookCtx;
+
+
+
+// -----------------------------------------------------------------------------
+//
+// oneAttrCheck - PUT /attrs/{attrName}[/value] against the entity as it is (entityP, API form): the attribute
+//                (attrsP's one) has to exist - else 404. PUT .../value: the attribute in attrsP, a placeholder, made
+//                the one the value gives on the stored attribute's type (expanded and checked, as the routine checked
+//                the placeholder). The metadata the update does not name kept (keepMd). false: an error - raised.
+//
+static bool oneAttrCheck(V2UpdateHookCtx* cP, CorNode* entityP, CorNode* attrsP)
+{
+  CorNode* attrP = attrsP->value.head;
+  CorNode* oldP  = corTreeLookup(entityP, attrP->name);
+
+  if (oldP == NULL)
+  {
+    ldError(404, LD_ERROR_RESOURCE_NOT_FOUND, "Not Found", "The entity does not have such an attribute");
+    return false;
+  }
+
+  if (cP->valueP != NULL)
+  {
+    CorNode* ldAttrP = valueAttrMake(oldP, cP->valueP);
+
+    if (ldAttrP == NULL)
+      return false;
+
+    CorNode* newAttrsP = corTreeObject(corRest.kallocP, NULL);
+
+    ldNodeRename(ldAttrP, corRest.in.wildcard[1]);
+    corTreeChildAdd(newAttrsP, ldAttrP);
+    corNgsild.contextP = corLdExpandTree(newAttrsP, corNgsild.contextP, corRest.kallocP);
+
+    if (ldCheckEntity(newAttrsP, LdOpAppendAttrs, NULL, &corRest.kalloc) == false)
+      return false;
+
+    CorNode* placeP = attrP;
+
+    attrP = newAttrsP->value.head;
+    corTreeChildRemove(newAttrsP, attrP);
+    corTreeChildRemove(attrsP, placeP);
+    corTreeChildAdd(attrsP, attrP);
+  }
+
+  if ((cP->keepMd == true) && (oldP->type == CorObject))
+    metadataKeep(attrP, oldP);
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// attrsUpdateHook - Append Entity Attributes' word on the update (corNgsild.attrsAppendHook): the entity it read
+//                   (storedP, storage form) within the Fiware-ServicePath, and the attributes classified against it
+//
+static bool attrsUpdateHook(void* ctxP, CorNode* storedP, CorNode* attrsP)
+{
+  V2UpdateHookCtx* cP = (V2UpdateHookCtx*) ctxP;
+
+  if (v2ScopeIn(storedP) == false)
+    return false;
+
+  CorNode* entityP = corTreeClone(corRest.kallocP, storedP);   // the routine goes on with storedP as it is
+
+  ldEntityToApi(entityP, &corRest.kalloc);
+
+  cP->write = (cP->one == true) ? oneAttrCheck(cP, entityP, attrsP) : attrsClassify(cP->mode, entityP, attrsP, cP->resultP);
+
+  return cP->write;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// hookedWrite - the attributes attrsP written by Append Entity Attributes, its read of the entity given to
+//               attrsUpdateHook (ctxP). false: an error - raised.
+//
+static bool hookedWrite(V2UpdateHookCtx* ctxP, CorNode* attrsP)
+{
+  if (v2ScopeSet(true) == false)
+    return false;
+
+  corNgsild.attrsAppendHook    = attrsUpdateHook;
+  corNgsild.attrsAppendHookCtx = ctxP;
+
+  attrsWrite(attrsP);
+
+  corNgsild.attrsAppendHook    = NULL;
+  corNgsild.attrsAppendHookCtx = NULL;
+
+  return (corRest.out.problemType == NULL);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// attrsUpdateRun - the NGSI-LD attributes attrsP (names expanded) written to the entity {entityId} (wildcard 0)
+//
+// The entity as it is decides which attributes are written and with what metadata (attrsClassify); they are written
+// whole by Append Entity Attributes (attrsWrite). With no registration in the broker, the entity Append Entity
+// Attributes reads is the one classified against (attrsUpdateHook) - one read; else the update's attributes are first
+// retrieved by NGSI-LD's Retrieve Entity, which asks the registrations too.
+// false: the entity is not there (404) or another error - raised.
+//
+static bool attrsUpdateRun(V2AttrsMode mode, CorNode* attrsP, V2UpdateResult* resultP)
+{
+  resultP->namesV  = NULL;
+  resultP->nameN   = 0;
+  resultP->written = false;
+
+  if (ldRegCacheItemsTotal() == 0)
+  {
+    V2UpdateHookCtx ctx = { mode, resultP, false, false, false, NULL };
+
+    if (hookedWrite(&ctx, attrsP) == false)
+      return false;
+
+    resultP->written = ctx.write;
+    return true;
+  }
+
+  CorNode* entityP = entityRetrieve(attrNamesOf(attrsP));
+
+  if (entityP == NULL)
+    return false;
+
+  if (attrsClassify(mode, entityP, attrsP, resultP) == false)   // nothing to write
     return true;
 
   attrsWrite(attrsP);
@@ -624,6 +803,14 @@ static void attrReplace(CorNode* ldAttrP, bool keepMd, CorNode* entityP)
 
   ldAttrP = attrsP->value.head;
 
+  if ((entityP == NULL) && (ldRegCacheItemsTotal() == 0))      // the entity Append Entity Attributes reads: attrsUpdateHook
+  {
+    V2UpdateHookCtx ctx = { V2AttrsUpdate, NULL, false, true, keepMd, NULL };
+
+    hookedWrite(&ctx, attrsP);
+    return;
+  }
+
   if ((entityP == NULL) && ((entityP = entityRetrieve(attrNamesOf(attrsP))) == NULL))
     return;
 
@@ -755,10 +942,31 @@ bool v2PutEntityAttrValue(void)
   //
   // The attribute's NGSIv2 type: the stored attribute made NGSIv2's (a copy)
   //
+  corNgsild.format = LdFormatNormalized;
+
+  if (ldRegCacheItemsTotal() == 0)
+  {
+    //
+    // The attribute is made in attrsUpdateHook, on the stored one Append Entity Attributes reads - a placeholder of
+    // its name until then
+    //
+    CorNode* attrsP = corTreeObject(corRest.kallocP, NULL);
+    CorNode* placeP = corTreeObject(corRest.kallocP, corRest.in.wildcard[1]);
+
+    corTreeChildAdd(placeP, corTreeString(corRest.kallocP, "type", "Property"));
+    corTreeChildAdd(placeP, corTreeBoolean(corRest.kallocP, "value", true));
+    corTreeChildAdd(attrsP, placeP);
+
+    corNgsild.contextP = corLdExpandTree(attrsP, corNgsild.contextP, corRest.kallocP);
+
+    V2UpdateHookCtx ctx = { V2AttrsUpdate, NULL, false, true, true, valueP };
+
+    hookedWrite(&ctx, attrsP);
+    return true;
+  }
+
   char*  attrName  = corLdExpand(corNgsild.contextP, corRest.in.wildcard[1], corRest.kallocP, NULL, NULL);
   char*  attrsV[2] = { (attrName != NULL) ? attrName : corRest.in.wildcard[1], NULL };
-
-  corNgsild.format = LdFormatNormalized;
 
   CorNode* entityP = entityRetrieve(attrsV);
 
@@ -773,22 +981,7 @@ bool v2PutEntityAttrValue(void)
     return true;
   }
 
-  V2Projection projection;
-  CorNode*     copyP = corTreeObject(corRest.kallocP, NULL);
-
-  v2ProjectionGet(&projection, corRest.kallocP);
-  corTreeChildAdd(copyP, corTreeClone(corRest.kallocP, oldP));
-  v2EntityFromLd(copyP, false, &projection, corRest.kallocP);
-
-  CorNode* v2TypeP = corTreeLookup(copyP->value.head, "type");    // the copy: oldP keeps its metadata for attrReplace
-  CorNode* v2AttrP = corTreeObject(corRest.kallocP, corRest.in.wildcard[1]);
-
-  if ((v2TypeP != NULL) && (v2TypeP->type == CorString))
-    corTreeChildAdd(v2AttrP, corTreeString(corRest.kallocP, "type", v2TypeP->value.s));
-
-  corTreeChildAdd(v2AttrP, valueP);
-
-  CorNode* ldAttrP = v2AttrToLd(v2AttrP, false, corRest.kallocP);
+  CorNode* ldAttrP = valueAttrMake(oldP, valueP);
 
   if (ldAttrP == NULL)
     return true;
@@ -1143,6 +1336,237 @@ static void batchError(V2Action action, V2BatchItem* itemV, int itemN, bool writ
 
 // -----------------------------------------------------------------------------
 //
+// V2BatchHookCtx - batchUpdateHook's: the items of the batch, and for each what its fragment's classification gave
+//
+typedef struct V2BatchHookCtx
+{
+  V2BatchItem*    itemV;
+  int             itemN;
+  int             next;      // where the next fragment's item is looked for first: the batch goes in array order
+  V2UpdateResult* resultV;
+  bool*           foundV;    // the entity is there - its type the one asked for, in the service path
+} V2BatchHookCtx;
+
+
+
+// -----------------------------------------------------------------------------
+//
+// batchUpdateHook - Batch Entity Update's or Upsert's word on one fragment (corNgsild.attrsAppendHook): the entity
+//                   their bulk read gave (storedP) of the item's type and in the service path - else the item is not
+//                   found - and the attributes classified against it, as PATCH /attrs (update), POST /attrs (append)
+//                   or POST /attrs?options=append (appendStrict) do. An append of an entity that is not there
+//                   (storedP NULL) creates it, as given; of one that is, leaves its type and scope as they are.
+//
+static bool batchUpdateHook(void* ctxP, CorNode* storedP, CorNode* fragP)
+{
+  V2BatchHookCtx* cP  = (V2BatchHookCtx*) ctxP;
+  CorNode*        idP = corTreeLookup(fragP, "id");
+  int             ix  = -1;
+
+  for (int n = 0; (idP != NULL) && (idP->type == CorString) && (n < cP->itemN); n++)
+  {
+    int candidate = (cP->next + n) % cP->itemN;
+
+    if (strcmp(cP->itemV[candidate].id, idP->value.s) == 0)
+    {
+      ix       = candidate;
+      cP->next = candidate + 1;
+      break;
+    }
+  }
+
+  if (ix < 0)
+    return false;
+
+  V2Action action = cP->itemV[ix].action;
+
+  if (storedP == NULL)                                         // Upsert: the append creates the entity
+  {
+    cP->foundV[ix]          = true;
+    cP->resultV[ix].written = true;
+    return true;
+  }
+
+  typeSelect(cP->itemV[ix].type);
+  bool selected = entityTypeSelected(storedP);
+  typeSelect(NULL);
+
+  if ((selected == false) || (v2ScopeMatch(storedP) == false))
+    return false;
+
+  cP->foundV[ix] = true;
+
+  if (action != V2ActionUpdate)                                // an append to an entity that is there: its attributes
+  {
+    CorNode* typeP  = corTreeLookup(fragP, "type");
+    CorNode* scopeP = corTreeLookup(fragP, "scope");
+
+    if (typeP != NULL)
+      corTreeChildRemove(fragP, typeP);
+    if (scopeP != NULL)
+      corTreeChildRemove(fragP, scopeP);
+  }
+
+  CorNode*    entityP = corTreeClone(corRest.kallocP, storedP);   // the routine goes on with storedP as it is
+  V2AttrsMode mode    = (action == V2ActionUpdate) ? V2AttrsUpdate : (action == V2ActionAppend) ? V2AttrsUpsert : V2AttrsAppend;
+
+  ldEntityToApi(entityP, &corRest.kalloc);
+
+  cP->resultV[ix].written = attrsClassify(mode, entityP, fragP, &cP->resultV[ix]);
+
+  return cP->resultV[ix].written;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// batchOne - every item of the batch an update - or every one an append (append or appendStrict)
+//
+static bool batchOne(V2BatchItem* itemV, int itemN, bool* appendsP)
+{
+  bool updates = true;
+  bool appends = true;
+
+  for (int ix = 0; ix < itemN; ix++)
+  {
+    V2Action a = itemV[ix].action;
+
+    if (a != V2ActionUpdate)
+      updates = false;
+    if ((a != V2ActionAppend) && (a != V2ActionAppendStrict))
+      appends = false;
+  }
+
+  *appendsP = appends;
+  return (updates == true) || (appends == true);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// idsUnique - no entity named twice in the batch (itemV)
+//
+static int idCompare(const void* aP, const void* bP)
+{
+  return strcmp(*(const char**) aP, *(const char**) bP);
+}
+
+static bool idsUnique(V2BatchItem* itemV, int itemN)
+{
+  const char** idV = (const char**) corAlloc(corRest.kallocP, itemN * sizeof(char*));
+
+  for (int ix = 0; ix < itemN; ix++)
+    idV[ix] = itemV[ix].id;
+
+  qsort(idV, itemN, sizeof(char*), idCompare);
+
+  for (int ix = 1; ix < itemN; ix++)
+  {
+    if (strcmp(idV[ix - 1], idV[ix]) == 0)
+      return false;
+  }
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// batchUpdateRun - an op/update of updates only - or appends only - each entity once, no registration in the broker:
+//                  one Batch Entity Update - or Upsert (?options=update), that creates the entities not there - one
+//                  read and one write of all the entities, each fragment classified on the entity that read gave
+//                  (batchUpdateHook). What each item did, in itemV, as the item-by-item run puts it; false: an error
+//                  of the batch other than an entity not there - raised, as it is.
+//
+static bool batchUpdateRun(CorNode* entitiesP, V2BatchItem* itemV, int itemN, bool appends, bool* writtenP)
+{
+  if (v2ScopeSet(true) == false)
+    return false;
+
+  CorNode* bodyP = corTreeArray(corRest.kallocP, NULL);
+
+  for (int ix = 0; ix < itemN; ix++)
+  {
+    CorNode* fragP = itemV[ix].treeP;
+
+    corTreeChildRemove(entitiesP, fragP);                         // the v2 request's array is done with
+
+    if (appends == false)                                         // an append's entity has its id, type and scope
+      corTreeChildAdd(fragP, corTreeString(corRest.kallocP, "id", itemV[ix].id));
+
+    corTreeChildAdd(bodyP, fragP);
+  }
+
+  V2BatchHookCtx ctx;
+
+  ctx.itemV   = itemV;
+  ctx.itemN   = itemN;
+  ctx.next    = 0;
+  ctx.resultV = (V2UpdateResult*) corAlloc(corRest.kallocP, itemN * sizeof(V2UpdateResult));
+  ctx.foundV  = (bool*) corAlloc(corRest.kallocP, itemN * sizeof(bool));
+
+  memset(ctx.resultV, 0, itemN * sizeof(V2UpdateResult));
+  memset(ctx.foundV,  0, itemN * sizeof(bool));
+
+  corRest.in.requestTree       = bodyP;
+  corNgsild.noOverwrite        = false;
+  corNgsild.upsertUpdate       = appends;
+  corNgsild.attrsAppendHook    = batchUpdateHook;
+  corNgsild.attrsAppendHookCtx = &ctx;
+
+  if (appends == true)
+    postEntityBatchUpsert();
+  else
+    postEntityBatchUpdate();
+
+  corNgsild.attrsAppendHook    = NULL;
+  corNgsild.attrsAppendHookCtx = NULL;
+  corNgsild.upsertUpdate       = false;
+
+  //
+  // The batch's own errors: an entity not there is the item's (not found); any other is the request's
+  //
+  if ((corRest.out.problemType != NULL) && (corRest.out.httpStatusCode != 404))
+    return false;
+
+  CorNode* errorsP = ((corRest.out.responseTree != NULL) && (corRest.out.responseTree->type == CorObject)) ? corTreeLookup(corRest.out.responseTree, "errors") : NULL;
+
+  for (CorNode* errP = (errorsP != NULL) ? errorsP->value.head : NULL; errP != NULL; errP = errP->next)
+  {
+    CorNode* errorP   = corTreeLookup(errP, "error");
+    CorNode* statusP  = (errorP != NULL) ? corTreeLookup(errorP, "status") : NULL;
+    CorNode* detailP  = (errorP != NULL) ? corTreeLookup(errorP, "detail") : NULL;
+    int      status   = ((statusP != NULL) && (statusP->type == CorInt)) ? (int) statusP->value.i : 500;
+
+    if (status != 404)
+    {
+      ldError(status, LD_ERROR_INTERNAL_ERROR, "Batch Entity Update", "%s", ((detailP != NULL) && (detailP->type == CorString)) ? detailP->value.s : "error");
+      return false;
+    }
+  }
+
+  *writtenP = false;
+
+  for (int ix = 0; ix < itemN; ix++)
+  {
+    itemV[ix].notFound = (ctx.foundV[ix] == false);
+    itemV[ix].namesV   = ctx.resultV[ix].namesV;
+    itemV[ix].nameN    = ctx.resultV[ix].nameN;
+
+    if (ctx.resultV[ix].written == true)
+      *writtenP = true;
+  }
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // batchRun - the entities of entitiesP (itemN of them, non-empty) checked and made NGSI-LD's first - a 400 writes
 //            nothing - then run in order, each as the single-entity request its action stands for (V2Action); an
 //            entity that fails does not stop the others, and the failures are named together at the end (batchError).
@@ -1208,11 +1632,37 @@ static void batchRun(V2Action action, V2Action (*actionOf)(CorNode* entityP), Co
   }
 
   //
-  // Each entity in order
+  // Updates only - or appends only - each entity once, no registration: all in one Batch Entity Update (or Upsert)
   //
   int  headerCount = corRest.out.headerCount;
   bool written     = false;
   bool failed      = false;
+  bool appends     = false;
+
+  if ((notify == false) && (ldRegCacheItemsTotal() == 0) && (batchOne(itemV, itemN, &appends) == true) && (idsUnique(itemV, itemN) == true))
+  {
+    if (batchUpdateRun(entitiesP, itemV, itemN, appends, &written) == false)
+      return;
+
+    outReset(headerCount);
+
+    for (ix = 0; ix < itemN; ix++)
+    {
+      if ((itemV[ix].notFound == true) || (itemV[ix].nameN > 0))
+        failed = true;
+    }
+
+    if (failed == true)
+      batchError(action, itemV, itemN, written);
+    else
+      corRest.out.httpStatusCode = successStatus;
+
+    return;
+  }
+
+  //
+  // Each entity in order
+  //
 
   for (ix = 0; ix < itemN; ix++)
   {

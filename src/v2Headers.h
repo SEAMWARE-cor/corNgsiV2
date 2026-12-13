@@ -65,6 +65,22 @@ extern bool v2ScopeSet(bool retrieve);
 
 // -----------------------------------------------------------------------------
 //
+// v2ScopeMatch - the entity entityP (storage form) within the Fiware-ServicePath (v2ScopeSet)
+//
+extern bool v2ScopeMatch(CorNode* entityP);
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2ScopeIn - the entity entityP (storage form) against the Fiware-ServicePath; false: out of it - the 404 is set
+//
+extern bool v2ScopeIn(CorNode* entityP);
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2ScopeCheck - the retrieved entity (storage form) against the Fiware-ServicePath: 404 when it is out of it
 //
 // NGSI-LD's Retrieve Entity has no scopeQ; NGSIv2's retrieve is within its service path.
