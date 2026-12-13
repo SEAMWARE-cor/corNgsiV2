@@ -113,7 +113,11 @@ for an entity with no attributes, else `DELETE /attrs/{attrName}` for each (thei
 stop the others; the failures are named together - `do not exist: E1/T - [ A ], E2/T [entity itself]` (the type only
 if the request gives it), for `appendStrict` `one or more of the attributes in the request already exist: ...` -
 with 422 `PartialUpdate` when some of the request was written, 404 `NotFound` when nothing was and no entity exists,
-else 422 `Unprocessable`. Success is 204.
+else 422 `Unprocessable`. Success is 204. A request of updates only, or of appends only (`append`, `appendStrict`),
+that names each entity once runs as one NGSI-LD Batch Entity Update - or Batch Entity Upsert with `?options=update`,
+which creates the entities that are not there - when the broker has no registration: one read and one write of all
+its entities, each classified on the entity that read gave as its single-entity request would be, with the same
+answer. An entity named twice is run in order, the second on what the first left.
 
 `POST /v2/op/notify` takes an NGSIv2 notification, `{ "subscriptionId", "data": [ ... ] }` (normalized, or keyValues
 with `options=keyValues`), as another broker's subscription sends it to this one: the broker keeps a copy of the other
@@ -127,9 +131,12 @@ takes: the simplified formats have no `data`, and `values` no names.
 
 An update keeps the metadata of an attribute that it does not name (NGSIv2's metadata update semantics); with
 `options=overrideMetadata` the attribute's metadata are those of the request. To do so, and to tell which attributes
-exist, an update retrieves the entity (projected on the attributes it names) and then writes each attribute whole,
-by NGSI-LD's Append Entity Attributes: two operations, as in Orion - two concurrent updates of one attribute leave
-the last one written. `dateExpires` in an update is the entity's `expiresAt`. `id` or `type` in the body is a 400.
+exist, an update looks at the entity as stored and then writes each attribute whole, by NGSI-LD's Append Entity
+Attributes - two concurrent updates of one attribute leave the last one written, as in Orion. The entity it looks at
+is the one Append Entity Attributes reads: the routine hands it to the plugin before writing
+(`corNgsild.attrsAppendHook`), one read and one write for PATCH and POST `/attrs`, PUT `/attrs/{attrName}` and
+`.../value`. With a registration in the broker an update first retrieves the entity by NGSI-LD's Retrieve Entity
+(projected on the attributes it names), which asks the registrations too, and then writes. `dateExpires` in an update is the entity's `expiresAt`. `id` or `type` in the body is a 400.
 `options=flowControl` (Orion's back-pressure on updates) is taken and changes nothing: an update is answered when it
 is written.
 
