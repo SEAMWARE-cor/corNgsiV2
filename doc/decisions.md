@@ -13,6 +13,7 @@ Orion in [differences-from-orion.md](differences-from-orion.md). A decision mark
 | 2026-12-07 | Where NGSI-LD does more (q, geo-queries, scopes, federation), the NGSIv2 routes offer the NGSI-LD version too. | Enhancements to NGSIv2 are welcome; a client opts in. |
 | 2026-12-11 | The plugin is a wrapper over the broker's NGSI-LD operations (Query Entities, Create Entity, Append Entity Attributes, ...); it never reads or writes the store itself. | Registrations, distributed operations and authorization then apply to NGSIv2 requests as to NGSI-LD ones. |
 | 2026-12-11 | NGSIv1 is never implemented. | |
+| 2026-12-13 | Orion's administration routes (`/version`'s Orion body, `/statistics`, `/admin/...`) are not served: coraine's own administration routes are the broker's, for now. | KZ: what coraine has. |
 
 ## Entities and attributes
 
@@ -55,6 +56,9 @@ Orion in [differences-from-orion.md](differences-from-orion.md). A decision mark
 | 2026-12-09 | No NGSIv2 registrations: NGSI-LD registrations serve the NGSIv2 routes, and the NGSIv2 queries are distributed. | NGSI-LD registrations do more (any `idPattern`, updatable, parallel sources). |
 | 2026-12-12 | `GET /v2` gives Orion's four members, `registrations_url` too (Orion's API has it mandatory); `/v2/registrations` answers 501 `NotImplemented`, naming NGSI-LD's registrations. | Full NGSIv2 compliance of the entry point; a client following the link learns where registrations are. |
 
+| 2026-12-13 | `/v2/registrations` stays a 501: NGSI-LD's registrations serve the NGSIv2 routes (confirming 2026-12-09). | KZ: we use NGSI-LD registrations. |
+| 2026-12-13 | `options=skipForwarding` is NGSI-LD's `local=true` (TS 104 176 § 6.4.11), on the NGSIv2 routes only: no registration is considered, for a query, a retrieve or a write. NGSI-LD's routes keep `local` and refuse the option. | Orion's option is NGSI-LD's concept; one mechanism in the broker. |
+
 ## Subscriptions
 
 | Date | Decision | Why |
@@ -72,6 +76,7 @@ Orion in [differences-from-orion.md](differences-from-orion.md). A decision mark
 | 2026-12-12 | JEXL in custom notification macros is the plugin's own evaluator in C (src/v2Jexl.c, in ngsiv2.so; no library): JEXL's grammar and Orion's transformations, evaluated as parsed over the notification's entity (a lookup, nothing copied). Orion's failsafe (a failure is `null`) and `evalPriority`. | Orion's JEXL library (cjexl) is not public; KZ: a dependency only inside the plugin .so, never in the broker. |
 | 2026-12-12 | `mqttCustom` is the extension member `x-ngsiv2-mqttCustom` of an `mqtt[s]://` endpoint (`topic`, `payload` / `json` / `ngsi`), as `x-ngsiv2-httpCustom` is of an HTTP one; the topic is rendered per notification into the endpoint's uri. MQTT's retain flag is the notifierInfo key `MQTT-Retain` (`true` / `false`), an extension beside TS 104 243's `MQTT-QoS` and `MQTT-Version`, read by the MQTT bridge - so an NGSI-LD subscription can retain too. A custom `payload` of `""` is the default payload, as in Orion. | Orion's `mqttCustom` and `retain`; a transport parameter belongs in notifierInfo. |
 | 2026-12-11 | Splitting a notification's entities by source has its own command-line option for subscriptions (default: not split); queries keep theirs. | A query's split and a subscription's are different choices. |
+| 2026-12-13 | *Planned*: Kafka notifications (`kafka://`, `kafkaCustom`), once a proposal for them has been accepted in ETSI. | KZ: agreed in ETSI first. |
 
 ## The migration
 

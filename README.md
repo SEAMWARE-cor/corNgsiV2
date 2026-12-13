@@ -40,6 +40,8 @@ Why it works this way: [doc/decisions.md](doc/decisions.md), the design decision
 differs from Orion: [doc/differences-from-orion.md](doc/differences-from-orion.md).
 
 Request headers on every route: `Fiware-Service`, `Fiware-ServicePath` and `NGSILD-Features` (below).
+`options=skipForwarding` (Orion's), on every route, is NGSI-LD's `local=true`: no Context Source Registration is
+considered, so a query, a retrieve or a write is run on the broker's own entities only.
 The attribute value route answers `text/plain` too, as NGSIv2 has it: an object or array as JSON or
 `text/plain`, whichever the `Accept` header names first (`*/*` is JSON); a string, number, boolean or
 null as `text/plain` only (a string in quotes), else 406.
