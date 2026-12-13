@@ -122,6 +122,14 @@ echo
 echo
 
 
+echo "12. append in /Madrid: S1 as type U (S1 is a T) - not found; S4 created - 422 PartialUpdate; the Ts: S1 untouched, S4"
+echo "====================================================================================================================="
+v2Send POST op/update '{ "actionType": "append", "entities": [ { "id": "urn:ngsi-ld:T:S1", "type": "U", "t": { "value": 9 } }, { "id": "urn:ngsi-ld:T:S4", "type": "T", "t": { "value": 4 } } ] }' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+v2Get 'entities?options=keyValues&type=T&attrs=t' 'Fiware-Service: acme' 'Fiware-ServicePath: /Madrid'
+echo
+echo
+
+
 --TEARDOWN--
 brokerStop
 
@@ -427,5 +435,39 @@ Content-Type: application/json
   },
   "type": "T"
 }
+
+
+12. append in /Madrid: S1 as type U (S1 is a T) - not found; S4 created - 422 PartialUpdate; the Ts: S1 untouched, S4
+=====================================================================================================================
+422
+Content-Type: application/json
+{
+  "description": "do not exist: urn:ngsi-ld:T:S1/U - [entity itself]",
+  "error": "PartialUpdate"
+}
+200
+Content-Type: application/json
+[
+  {
+    "id": "urn:ngsi-ld:T:S1",
+    "t": 8,
+    "type": "T"
+  },
+  {
+    "id": "urn:ngsi-ld:T:S2",
+    "t": 5,
+    "type": "T"
+  },
+  {
+    "id": "urn:ngsi-ld:T:S3",
+    "t": 5,
+    "type": "T"
+  },
+  {
+    "id": "urn:ngsi-ld:T:S4",
+    "t": 4,
+    "type": "T"
+  }
+]
 
 

@@ -37,6 +37,7 @@
 #include "serviceRoutines/deleteEntityAttr.h"           // deleteEntityAttr
 #include "serviceRoutines/replaceEntity.h"              // replaceEntity
 #include "serviceRoutines/postEntityBatchUpdate.h"      // postEntityBatchUpdate
+#include "serviceRoutines/postEntityBatchUpsert.h"      // postEntityBatchUpsert
 #include "serviceRoutines/entityTypeSelected.h"         // entityTypeSelected
 
 #include "v2EntityToLd.h"                               // v2EntityToLd, v2AttrsToLd, v2AttrToLd
@@ -1350,9 +1351,11 @@ typedef struct V2BatchHookCtx
 
 // -----------------------------------------------------------------------------
 //
-// batchUpdateHook - Batch Entity Update's word on one fragment (corNgsild.attrsAppendHook): the entity its bulk read
-//                   gave (storedP) of the item's type and in the service path - else the item is not found - and the
-//                   attributes classified against it, as PATCH /attrs does
+// batchUpdateHook - Batch Entity Update's or Upsert's word on one fragment (corNgsild.attrsAppendHook): the entity
+//                   their bulk read gave (storedP) of the item's type and in the service path - else the item is not
+//                   found - and the attributes classified against it, as PATCH /attrs (update), POST /attrs (append)
+//                   or POST /attrs?options=append (appendStrict) do. An append of an entity that is not there
+//                   (storedP NULL) creates it, as given; of one that is, leaves its type and scope as they are.
 //
 static bool batchUpdateHook(void* ctxP, CorNode* storedP, CorNode* fragP)
 {
@@ -1375,6 +1378,15 @@ static bool batchUpdateHook(void* ctxP, CorNode* storedP, CorNode* fragP)
   if (ix < 0)
     return false;
 
+  V2Action action = cP->itemV[ix].action;
+
+  if (storedP == NULL)                                         // Upsert: the append creates the entity
+  {
+    cP->foundV[ix]          = true;
+    cP->resultV[ix].written = true;
+    return true;
+  }
+
   typeSelect(cP->itemV[ix].type);
   bool selected = entityTypeSelected(storedP);
   typeSelect(NULL);
@@ -1384,11 +1396,23 @@ static bool batchUpdateHook(void* ctxP, CorNode* storedP, CorNode* fragP)
 
   cP->foundV[ix] = true;
 
-  CorNode* entityP = corTreeClone(corRest.kallocP, storedP);   // the routine goes on with storedP as it is
+  if (action != V2ActionUpdate)                                // an append to an entity that is there: its attributes
+  {
+    CorNode* typeP  = corTreeLookup(fragP, "type");
+    CorNode* scopeP = corTreeLookup(fragP, "scope");
+
+    if (typeP != NULL)
+      corTreeChildRemove(fragP, typeP);
+    if (scopeP != NULL)
+      corTreeChildRemove(fragP, scopeP);
+  }
+
+  CorNode*    entityP = corTreeClone(corRest.kallocP, storedP);   // the routine goes on with storedP as it is
+  V2AttrsMode mode    = (action == V2ActionUpdate) ? V2AttrsUpdate : (action == V2ActionAppend) ? V2AttrsUpsert : V2AttrsAppend;
 
   ldEntityToApi(entityP, &corRest.kalloc);
 
-  cP->resultV[ix].written = attrsClassify(V2AttrsUpdate, entityP, fragP, &cP->resultV[ix]);
+  cP->resultV[ix].written = attrsClassify(mode, entityP, fragP, &cP->resultV[ix]);
 
   return cP->resultV[ix].written;
 }
@@ -1397,17 +1421,25 @@ static bool batchUpdateHook(void* ctxP, CorNode* storedP, CorNode* fragP)
 
 // -----------------------------------------------------------------------------
 //
-// batchUpdatesOnly - every item of the batch an update
+// batchOne - every item of the batch an update - or every one an append (append or appendStrict)
 //
-static bool batchUpdatesOnly(V2BatchItem* itemV, int itemN)
+static bool batchOne(V2BatchItem* itemV, int itemN, bool* appendsP)
 {
+  bool updates = true;
+  bool appends = true;
+
   for (int ix = 0; ix < itemN; ix++)
   {
-    if (itemV[ix].action != V2ActionUpdate)
-      return false;
+    V2Action a = itemV[ix].action;
+
+    if (a != V2ActionUpdate)
+      updates = false;
+    if ((a != V2ActionAppend) && (a != V2ActionAppendStrict))
+      appends = false;
   }
 
-  return true;
+  *appendsP = appends;
+  return (updates == true) || (appends == true);
 }
 
 
@@ -1443,12 +1475,13 @@ static bool idsUnique(V2BatchItem* itemV, int itemN)
 
 // -----------------------------------------------------------------------------
 //
-// batchUpdateRun - an op/update of updates only, each entity once, no registration in the broker: one Batch Entity
-//                  Update - one read and one write of all the entities - each fragment classified on the entity
-//                  that read gave (batchUpdateHook). What each item did, in itemV, as the item-by-item run puts it;
-//                  false: an error of the batch other than an entity not there - raised, as it is.
+// batchUpdateRun - an op/update of updates only - or appends only - each entity once, no registration in the broker:
+//                  one Batch Entity Update - or Upsert (?options=update), that creates the entities not there - one
+//                  read and one write of all the entities, each fragment classified on the entity that read gave
+//                  (batchUpdateHook). What each item did, in itemV, as the item-by-item run puts it; false: an error
+//                  of the batch other than an entity not there - raised, as it is.
 //
-static bool batchUpdateRun(CorNode* entitiesP, V2BatchItem* itemV, int itemN, bool* writtenP)
+static bool batchUpdateRun(CorNode* entitiesP, V2BatchItem* itemV, int itemN, bool appends, bool* writtenP)
 {
   if (v2ScopeSet(true) == false)
     return false;
@@ -1460,7 +1493,10 @@ static bool batchUpdateRun(CorNode* entitiesP, V2BatchItem* itemV, int itemN, bo
     CorNode* fragP = itemV[ix].treeP;
 
     corTreeChildRemove(entitiesP, fragP);                         // the v2 request's array is done with
-    corTreeChildAdd(fragP, corTreeString(corRest.kallocP, "id", itemV[ix].id));
+
+    if (appends == false)                                         // an append's entity has its id, type and scope
+      corTreeChildAdd(fragP, corTreeString(corRest.kallocP, "id", itemV[ix].id));
+
     corTreeChildAdd(bodyP, fragP);
   }
 
@@ -1477,13 +1513,18 @@ static bool batchUpdateRun(CorNode* entitiesP, V2BatchItem* itemV, int itemN, bo
 
   corRest.in.requestTree       = bodyP;
   corNgsild.noOverwrite        = false;
+  corNgsild.upsertUpdate       = appends;
   corNgsild.attrsAppendHook    = batchUpdateHook;
   corNgsild.attrsAppendHookCtx = &ctx;
 
-  postEntityBatchUpdate();
+  if (appends == true)
+    postEntityBatchUpsert();
+  else
+    postEntityBatchUpdate();
 
   corNgsild.attrsAppendHook    = NULL;
   corNgsild.attrsAppendHookCtx = NULL;
+  corNgsild.upsertUpdate       = false;
 
   //
   // The batch's own errors: an entity not there is the item's (not found); any other is the request's
@@ -1491,7 +1532,7 @@ static bool batchUpdateRun(CorNode* entitiesP, V2BatchItem* itemV, int itemN, bo
   if ((corRest.out.problemType != NULL) && (corRest.out.httpStatusCode != 404))
     return false;
 
-  CorNode* errorsP = (corRest.out.responseTree != NULL) ? corTreeLookup(corRest.out.responseTree, "errors") : NULL;
+  CorNode* errorsP = ((corRest.out.responseTree != NULL) && (corRest.out.responseTree->type == CorObject)) ? corTreeLookup(corRest.out.responseTree, "errors") : NULL;
 
   for (CorNode* errP = (errorsP != NULL) ? errorsP->value.head : NULL; errP != NULL; errP = errP->next)
   {
@@ -1591,15 +1632,16 @@ static void batchRun(V2Action action, V2Action (*actionOf)(CorNode* entityP), Co
   }
 
   //
-  // Updates only, each entity once, no registration: all in one Batch Entity Update
+  // Updates only - or appends only - each entity once, no registration: all in one Batch Entity Update (or Upsert)
   //
   int  headerCount = corRest.out.headerCount;
   bool written     = false;
   bool failed      = false;
+  bool appends     = false;
 
-  if ((notify == false) && (ldRegCacheItemsTotal() == 0) && (batchUpdatesOnly(itemV, itemN) == true) && (idsUnique(itemV, itemN) == true))
+  if ((notify == false) && (ldRegCacheItemsTotal() == 0) && (batchOne(itemV, itemN, &appends) == true) && (idsUnique(itemV, itemN) == true))
   {
-    if (batchUpdateRun(entitiesP, itemV, itemN, &written) == false)
+    if (batchUpdateRun(entitiesP, itemV, itemN, appends, &written) == false)
       return;
 
     outReset(headerCount);
