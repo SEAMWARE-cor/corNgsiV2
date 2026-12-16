@@ -9,7 +9,7 @@ Orion in [differences-from-orion.md](differences-from-orion.md). A decision mark
 | Date | Decision | Why |
 |---|---|---|
 | 2026-12-06 | NGSIv2 and NGSI-LD serve the same entities: one database, never two datasets. Every short name (entity type, attribute, metadata, and an attribute type kept as `valueType`) is expanded with one user @context - the broker's default user context, the same file the migration expands with. | Both APIs must see one dataset; NGSI-LD names are IRIs. |
-| 2026-12-07 | NGSIv2 is restricted where sharing the database needs it: an entity id is a URI (a non-URI id is a 400), and the key is the id alone. | An NGSI-LD entity id is a URI and is the entity's key. |
+| 2026-12-07 | NGSIv2 is restricted where sharing the database needs it: an entity id is a URI (a non-URI id is a 400), and the key is the id alone. How an Orion entity's key (id, type and service path) becomes that id is the data owner's choice in the migration, made in c3 (see The migration). | An NGSI-LD entity id is a URI and is the entity's key. |
 | 2026-12-07 | Where NGSI-LD does more (q, geo-queries, scopes, federation), the NGSIv2 routes offer the NGSI-LD version too. | Enhancements to NGSIv2 are welcome; a client opts in. |
 | 2026-12-11 | The plugin is a wrapper over the broker's NGSI-LD operations (Query Entities, Create Entity, Append Entity Attributes, ...); it never reads or writes the store itself. | Registrations, distributed operations and authorization then apply to NGSIv2 requests as to NGSI-LD ones. |
 | 2026-12-11 | NGSIv1 is never implemented. | |
