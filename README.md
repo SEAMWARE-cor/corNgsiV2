@@ -480,7 +480,10 @@ How this differs from Orion's NGSIv2, and what it adds: [doc/differences-from-or
 
 Built against the headers of the broker it is loaded into: the cor libs and coraine's `src/lib`, in
 the sibling layout (`COR_LIBS=..`, `CORAINE=$(COR_LIBS)/coraine`). The broker and the plugin must be
-built from the same headers.
+built from the same headers, and they check it: the plugin carries coraine's API plugin interface stamp
+(coraine's `tools/dbAbiStamp.sh --api`, written into `src/apiAbiStamp.h` on every make), and each side
+refuses the other when the stamps differ, exit 1 with a message - coraine's doc/plugin-architecture.md,
+"The API plugin interface stamp". A refused plugin is rebuilt against the broker's checkout (`make di`).
 
     make                 debug build
     make BUILD=release   release build
