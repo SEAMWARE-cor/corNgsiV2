@@ -45,6 +45,8 @@
 #include "corNgsild/ldError.h"                           // ldError
 #include "corNgsild/LdProblem.h"                         // LD_ERROR_*
 #include "corNgsild/ldTermId.h"                          // ldNodeRename
+#include "corJsonld/corLdExpand.h"                       // corLdExpand
+#include "corJsonld/corLdInit.h"                         // corLdCoreContext
 
 #include "serviceRoutines/postSubscriptions.h"          // postSubscriptions
 #include "serviceRoutines/getSubscriptions.h"           // getSubscriptions
@@ -277,6 +279,40 @@ static CorNode* entitiesToLd(CorNode* entitiesP)
 
 // -----------------------------------------------------------------------------
 //
+// namesCheck - the attribute names of arrayP (stringArray checked): each one as NGSI-LD takes an attribute's name -
+//              expanded with the subscription's @context, the broker's default user @context (as the broker does once
+//              the subscription is made). false: a name NGSI-LD refuses - raised (400), before anything is written.
+//              starOk: "*" is every attribute (notification.attrs, beside the builtin ones it names)
+//
+// Before this a name the broker refused came to light only as it cached the subscription, already stored: 201 with
+// the error as body.
+//
+static bool namesCheck(CorNode* arrayP, const char* what, bool starOk)
+{
+  CorLdContext* ctxP = (corNgsild.contextP != NULL) ? corNgsild.contextP : corLdCoreContext();
+
+  for (CorNode* itemP = arrayP->value.head; itemP != NULL; itemP = itemP->next)
+  {
+    if (strcmp(itemP->value.s, "*") == 0)
+    {
+      if (starOk == true)
+        continue;
+      return badRequest("%s: '*' is no attribute name", what);
+    }
+
+    corLdExpand(ctxP, itemP->value.s, corRest.kallocP, NULL, NULL);
+
+    if (corRest.out.problemType != NULL)
+      return false;
+  }
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // conditionToLd - subject.condition (conditionP: NULL - none) into the NGSI-LD subscription ldP: watchedAttributes, q,
 //                 geoQ, notificationTrigger, x-ngsiv2-notifyOn; the service path's !scope and scopeQ. patch: what is not
 //                 there is removed (urn:ngsi-ld:null)
@@ -309,7 +345,7 @@ static bool conditionToLd(CorNode* conditionP, CorNode* ldP, bool patch)
   //
   // attrs - watchedAttributes
   //
-  if ((attrsP != NULL) && (stringArray(attrsP, "subject.condition.attrs") == false))
+  if ((attrsP != NULL) && ((stringArray(attrsP, "subject.condition.attrs") == false) || (namesCheck(attrsP, "subject.condition.attrs", false) == false)))
     return false;
 
   if ((attrsP != NULL) && (attrsP->value.head != NULL))
@@ -749,13 +785,13 @@ static bool notificationToLd(CorNode* v2P, CorNode* ldP, bool patch)
     }
     else if (strcmp(name, "attrs") == 0)
     {
-      if (stringArray(memberP, "notification.attrs") == false)
+      if ((stringArray(memberP, "notification.attrs") == false) || (namesCheck(memberP, "notification.attrs", true) == false))
         return false;
       attrsP = memberP;
     }
     else if (strcmp(name, "exceptAttrs") == 0)
     {
-      if (stringArray(memberP, "notification.exceptAttrs") == false)
+      if ((stringArray(memberP, "notification.exceptAttrs") == false) || (namesCheck(memberP, "notification.exceptAttrs", false) == false))
         return false;
       exceptP = memberP;
     }
@@ -807,6 +843,18 @@ static bool notificationToLd(CorNode* v2P, CorNode* ldP, bool patch)
 
   if ((attrsP != NULL) && (exceptP != NULL))
     return badRequest("%s: attrs and exceptAttrs - one of them", "notification");
+
+  //
+  // covered gives null to each attribute named the entity has not: with "*" (every attribute) there is none to name
+  //
+  if ((attrsP != NULL) && (corTreeLookup(ldNotifP, "x-ngsiv2-covered") != NULL))
+  {
+    for (CorNode* itemP = attrsP->value.head; itemP != NULL; itemP = itemP->next)
+    {
+      if (strcmp(itemP->value.s, "*") == 0)
+        return badRequest("%s: covered names the attributes it covers - not '*'", "notification");
+    }
+  }
 
   int   fLen   = strlen(attrsFormat);
   char* format = corAlloc(corRest.kallocP, sizeof("x-ngsiv2-") + fLen);

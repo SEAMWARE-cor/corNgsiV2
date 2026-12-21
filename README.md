@@ -348,9 +348,11 @@ it has not).
 | `dateCreated`, `dateModified`, `dateExpires` | the entity's `createdAt`, `modifiedAt`, `expiresAt` (`DateTime`, three decimals) |
 | `servicePath` | the entity's Scope, `/` with none (`Text`) |
 | `alterationType` | the kind of change (`Text`): `entityCreate`; `entityChange` - an update that changed a value, a type or a sub-attribute; `entityUpdate` - an update that changed nothing (written again); `entityDelete` |
+| `dateDeleted` | an entity deleted: the deletion's time (`DateTime`, three decimals; NGSI-LD's `deletedAt`) - an extension, [Deletions](#deletions) |
 
-`attrs` naming builtin attributes only gives the entity's id and type and those. An entity deleted is notified as it
-was before the delete, its attributes as `attrs` chooses them.
+`attrs` naming builtin attributes only gives the entity's id and type and those; `*` beside them (an extension,
+[Deletions](#deletions)) every attribute too. An entity deleted is notified as it was before the delete, its
+attributes as `attrs` chooses them.
 
 ### Metadata
 
@@ -361,6 +363,7 @@ but the builtin ones. The builtin ones are shown only when named:
 | Name | The metadata |
 |---|---|
 | `dateCreated`, `dateModified` | the attribute's `createdAt`, `modifiedAt` (`DateTime`, three decimals) |
+| `dateDeleted` | an attribute deleted: the deletion's time (`DateTime`, three decimals) - an extension, [Deletions](#deletions) |
 | `previousValue` | the attribute's value before the change, typed as the attribute was; on an attribute the change wrote that had one (not on one created) |
 | `actionType` | how the change wrote the attribute (`Text`): `append` created (every attribute of an entity created), `update` written, `delete` deleted (every attribute of an entity deleted); on an attribute the change did not write, none |
 
@@ -374,6 +377,45 @@ A name is expanded with the broker's default user @context, as an NGSIv2 request
 show no metadata. A notification with no change report (a throttled one: the entity as it is then) has no `actionType`
 and no `previousValue`. `showChanges` stays refused with an NGSIv2 format: `previousValue` is how NGSIv2 asks for it.
 Refused (400): anything but an array of non-empty strings; an NGSI-LD format.
+
+### Deletions
+
+Extensions, for a subscriber that keeps a history (every change, every deletion, and when) with one subscription:
+
+- **`*` in `notification.attrs`** is every attribute, beside the builtin attributes it names:
+  `"attrs": [ "*", "alterationType", "dateModified", "dateDeleted" ]`. As `GET /v2/entities` takes `attrs=*,dateModified`.
+  `*` with `covered` is a 400 (covered names the attributes it covers); in `exceptAttrs` or `subject.condition.attrs`
+  a 400.
+- **`dateDeleted`, a builtin attribute**: in the notification of an entity deleted (`alterationType` `entityDelete`),
+  the deletion's time - NGSI-LD's `deletedAt`. Shown when `notification.attrs` names it, as `alterationType` is.
+- **`dateDeleted`, a builtin metadata**: on an attribute deleted, the deletion's time. Shown when
+  `notification.metadata` names it, as `dateModified` is (not with `*` alone).
+- **A deleted attribute's value is `null`** (type `None`): NGSI-LD's deletion marker `"urn:ngsi-ld:null"` (a
+  LanguageProperty's `{"@none": "urn:ngsi-ld:null"}`) is not shown. The metadata `actionType` `delete` tells it from
+  an attribute set to `null`. In keyValues the attribute is `null`, nothing to tell them apart.
+
+    "subject": { "entities": [ { "idPattern": ".*" } ],
+                 "condition": { "alterationTypes": [ "entityCreate", "entityChange", "entityDelete" ] } },
+    "notification": { "http": { "url": "http://history:8080/notify" },
+                      "attrs": [ "*", "alterationType", "dateModified", "dateDeleted" ],
+                      "metadata": [ "actionType", "dateDeleted" ] }
+
+An attribute deleted:
+
+    "speed": { "type": "None", "value": null,
+               "metadata": { "actionType": { "type": "Text", "value": "delete" },
+                             "dateDeleted": { "type": "DateTime", "value": "2026-12-21T20:11:34.203Z" } } }
+
+An entity deleted: its attributes as they were, each with `actionType` `delete`, `alterationType` `entityDelete`, and
+`"dateDeleted": { "type": "DateTime", "value": ... }`. Its attributes carry no metadata `dateDeleted`: the entity's is
+the time.
+
+`POST /v2/op/notify` takes these notifications: an attribute notified with `actionType` `delete` is deleted on this
+broker, as an entity notified with `alterationType` `entityDelete` is ([doc/differences-from-orion.md](doc/differences-from-orion.md)).
+
+The names of `notification.attrs`, `notification.exceptAttrs` and `subject.condition.attrs` are checked before the
+subscription is made, as NGSI-LD checks an attribute's name ([Names](doc/differences-from-orion.md#names)): one it
+refuses is a 400, nothing stored.
 
 ### Stopped after failed notifications
 

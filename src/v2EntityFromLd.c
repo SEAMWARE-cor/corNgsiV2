@@ -22,6 +22,7 @@
 #include "corJsonld/corLdInit.h"                        // corLdCoreContext
 #include "corNgsild/CorTerm.h"                          // CorTerm*
 #include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
+#include "corNgsild/LdVocab.h"                          // LD_VOCAB_NGSILD_NULL
 
 #include "v2Builtins.h"                                 // V2Projection
 #include "v2Geo.h"                                      // v2GeoValueFromLd
@@ -222,6 +223,22 @@ static void dateTimeMillis(CorNode* nodeP, CorAlloc* allocP)
 
 // -----------------------------------------------------------------------------
 //
+// deletionMarkerIs - NGSI-LD's deletion marker as an attribute's value: "urn:ngsi-ld:null", or a LanguageProperty's
+// languageMap {"@none": "urn:ngsi-ld:null"} (TS 104-175 clause 10.5.7)
+//
+static bool deletionMarkerIs(CorNode* valueP)
+{
+  if ((valueP->type == CorObject) && (valueP->value.head != NULL) && (valueP->value.head->next == NULL) &&
+      (valueP->value.head->name != NULL) && (strcmp(valueP->value.head->name, "@none") == 0))
+    valueP = valueP->value.head;
+
+  return (valueP->type == CorString) && (strcmp(valueP->value.s, LD_VOCAB_NGSILD_NULL) == 0);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // builtinAttr - an NGSIv2 builtin attribute (DateTime) named 'name', from an entity member (createdAt, ...) already
 // out of the entity; NULL: not asked for
 //
@@ -322,8 +339,12 @@ static CorNode* previousValueMetadata(CorNode* prevP, const char* ldType, CorNod
 //              unitCode (Text), which NGSIv2 has no place for but metadata. A metadata has no metadata.
 //
 // The metadata are those projP asks for: the builtin ones by name only - dateCreated, dateModified (the attribute's
-// createdAt and modifiedAt) and, in a notification, previousValue (showChanges' previous<X>) and actionType (the
-// broker's x-ngsiv2-actionType) - the others all (mdAll) or by name.
+// createdAt and modifiedAt) and, in a notification, previousValue (showChanges' previous<X>), actionType (the
+// broker's x-ngsiv2-actionType) and dateDeleted (a deleted attribute's deletedAt) - the others all (mdAll) or by name.
+//
+// An attribute deleted (in a notification) has the value null: NGSI-LD's deletion marker "urn:ngsi-ld:null" (a
+// LanguageProperty's {"@none": "urn:ngsi-ld:null"}) is NGSI-LD's notation, and no value an attribute can hold - its
+// actionType "delete" tells it from an attribute set to null.
 //
 // Returns the node that stands for the attribute in keyValues - its value.
 //
@@ -338,6 +359,12 @@ static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, V2Projection* projP,
     if      (ldTermId(memberP) == CorTermType)       typeP      = memberP;
     else if (ldTermId(memberP) == CorTermValueType)  valueTypeP = memberP;
     else if (v2LdValueKeyIs(memberP))                    valueP     = memberP;
+  }
+
+  if ((valueP != NULL) && (deletionMarkerIs(valueP) == true))
+  {
+    valueP->type    = CorNull;
+    valueP->value.s = NULL;
   }
 
   const char* ldType  = ((typeP != NULL) && (typeP->type == CorString)) ? typeP->value.s : "Property";
@@ -404,6 +431,14 @@ static CorNode* attrFromLd(CorNode* attrP, bool isMetadata, V2Projection* projP,
       {
         dateTimeMillis(memberP, allocP);
         corTreeChildAdd(metadataP, metadataItem(allocP, "dateModified", "DateTime", memberP));
+      }
+      else if (termId == CorTermDeletedAt)
+      {
+        if ((projP->mdDateDeleted == true) && (memberP->type == CorString))
+        {
+          dateTimeMillis(memberP, allocP);
+          corTreeChildAdd(metadataP, metadataItem(allocP, "dateDeleted", "DateTime", memberP));
+        }
       }
       else if (previousKeyIs(termId))
       {
@@ -498,8 +533,8 @@ void v2EntityFromLd(CorNode* entityP, bool keyValues, V2Projection* projP, CorAl
   if ((entityP == NULL) || (entityP->type != CorObject))
     return;
 
-  CorNode* builtinV[5] = { NULL, NULL, NULL, NULL, NULL };   // dateCreated, dateModified, dateExpires, servicePath,
-                                                              // alterationType: after the attributes
+  CorNode* builtinV[6] = { NULL, NULL, NULL, NULL, NULL, NULL };  // dateCreated, dateModified, dateExpires, servicePath,
+                                                                    // alterationType, dateDeleted: after the attributes
   CorNode* memberP     = entityP->value.head;
 
   while (memberP != NULL)
@@ -555,6 +590,18 @@ void v2EntityFromLd(CorNode* entityP, bool keyValues, V2Projection* projP, CorAl
 
       if (pathP->type == CorString)
         builtinV[3] = builtinAttr(corTreeString(allocP, NULL, pathP->value.s), true, "servicePath", "Text", keyValues, allocP);
+    }
+
+    //
+    // In a notification of an entity deleted: the deletion's time (the broker's deletedAt), the builtin dateDeleted
+    //
+    if (termId == CorTermDeletedAt)
+    {
+      corTreeChildRemove(entityP, memberP);
+      if (memberP->type == CorString)
+        builtinV[5] = builtinAttr(memberP, projP->dateDeleted, "dateDeleted", "DateTime", keyValues, allocP);
+      memberP = nextP;
+      continue;
     }
 
     if ((memberP->name != NULL) && (strcmp(memberP->name, "x-ngsiv2-alterationType") == 0))
@@ -618,7 +665,7 @@ void v2EntityFromLd(CorNode* entityP, bool keyValues, V2Projection* projP, CorAl
   if ((projP->servicePath == true) && (builtinV[3] == NULL))   // no Scope: the root
     builtinV[3] = builtinAttr(corTreeString(allocP, NULL, "/"), true, "servicePath", "Text", keyValues, allocP);
 
-  for (int ix = 0; ix < 5; ix++)
+  for (int ix = 0; ix < 6; ix++)
   {
     if (builtinV[ix] != NULL)
       corTreeChildAdd(entityP, builtinV[ix]);

@@ -31,8 +31,10 @@ typedef struct V2Projection
   bool   dateExpires;
   bool   servicePath;      // the builtin attribute servicePath: the entity's Scope ("/" with none)
   bool   alterationType;   // notifications only: the kind of change (x-ngsiv2-alterationType, from the broker)
+  bool   dateDeleted;      // notifications only: an entity deleted - the deletion's time (its deletedAt, from the broker)
   bool   mdDateCreated;    // the builtin metadata: the attribute's createdAt, modifiedAt
   bool   mdDateModified;
+  bool   mdDateDeleted;    // notifications only: an attribute deleted - the deletion's time (its deletedAt)
   bool   mdPreviousValue;  // notifications only: the attribute's value before the change (showChanges' previous<X>)
   bool   mdActionType;     // notifications only: how the change wrote the attribute (x-ngsiv2-actionType, from the broker)
   bool   mdAll;            // every metadata of an attribute (no metadata parameter, or '*' in it)
