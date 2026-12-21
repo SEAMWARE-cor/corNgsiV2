@@ -14,6 +14,7 @@
 #include "corNgsild/ldNotifyV2.h"                       // ldNotifyV2Hook
 
 #include "plugin/ApiPlugin.h"                           // ApiPlugin
+#include "shared/apiPluginAbi.h"                        // apiPluginAbiBrokerCheck
 
 #include "corNgsild/LdOp.h"                             // LdOpCreateEntity, LdOpDeleteEntity
 
@@ -134,10 +135,12 @@ static CorRestServiceSimplified v2Services[] =
 
 // -----------------------------------------------------------------------------
 //
-// apiRegister - called by the broker's plugin loader after dlopen; the only symbol the plugin exports
+// apiRegister - called by the broker's plugin loader after dlopen; exported, with the interface stamp apiPluginAbi
 //
 __attribute__((visibility("default"))) void apiRegister(ApiPlugin* pluginP)
 {
+  apiPluginAbiBrokerCheck();                         // exits on a broker built against another interface
+
   pluginP->alias        = "ngsiv2";
   pluginP->version      = "0.1.0";
   pluginP->params       = v2Params;

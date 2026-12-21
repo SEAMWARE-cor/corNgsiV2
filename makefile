@@ -26,10 +26,10 @@ COR_LIBS     ?= ..
 CORAINE      ?= $(COR_LIBS)/coraine
 PLUGIN_DIR   ?= /opt/seamware/plugins/api
 
-INCLUDE       = -I$(COR_LIBS) -I$(CORAINE)/src/lib -Isrc
+INCLUDE       = -I$(COR_LIBS) -I$(CORAINE)/src/lib -I$(CORAINE)/src/plugins -Isrc
 
 #
-# -fvisibility=hidden: the .so exports apiRegister, nothing else (src/v2Register.c)
+# -fvisibility=hidden: the .so exports apiRegister (src/v2Register.c) and its interface stamp apiPluginAbi, nothing else
 #
 CFLAGS        = -std=gnu11 -Wall -Werror -fPIC -fvisibility=hidden $(INCLUDE) -MMD -MP
 
@@ -42,8 +42,19 @@ CFLAGS       += -g -O2
 endif
 
 SOURCES       = src/v2Register.c src/v2Entities.c src/v2EntityFromLd.c src/v2Headers.c src/v2Problem.c src/v2Q.c src/v2Geo.c src/v2Options.c src/v2Values.c src/v2Builtins.c src/v2OrderBy.c src/v2Types.c src/v2OpQuery.c src/v2Notify.c src/v2EntityToLd.c src/v2EntitiesWrite.c src/v2Subscriptions.c src/v2EntryPoint.c src/v2Jexl.c
-OBJS          = $(SOURCES:.c=.o)
+OBJS          = $(SOURCES:.c=.o) $(ABI_OBJECT)
 DEPS          = $(SOURCES:.c=.d)
+
+#
+# The API plugin interface stamp (coraine's doc/plugin-architecture.md, "The API plugin interface stamp"):
+# coraine's tools/dbAbiStamp.sh --api - the one definition its CMake uses too - written into src/apiAbiStamp.h
+# on every make, rewritten only when it changed. The plugin exports it (apiPluginAbi) from the broker's
+# shared/apiPluginAbi.c, and apiRegister checks the broker's against it first: a plugin and a broker built
+# against different headers (an older CorNgsild.h) refuse each other instead of corrupting memory.
+#
+ABI_STAMP_SH  = $(CORAINE)/tools/dbAbiStamp.sh
+ABI_PLUGIN    = $(CORAINE)/src/plugins/shared/apiPluginAbi.c
+ABI_OBJECT    = src/apiPluginAbi.o
 
 all: $(PLUGIN)
 
@@ -60,6 +71,13 @@ $(PLUGIN): $(OBJS)
 FORCE:
 
 %.o: %.c .flags | $(CORAINE)/src/lib/plugin/ApiPlugin.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+src/apiAbiStamp.h: FORCE | $(CORAINE)/src/lib/plugin/ApiPlugin.h
+	@test -x $(ABI_STAMP_SH) || { echo "no $(ABI_STAMP_SH) - the coraine checkout beside this repo is older than the API plugin interface stamp" >&2; exit 1; }
+	@COR_LIBS=$(COR_LIBS) $(ABI_STAMP_SH) --api --header $@
+
+$(ABI_OBJECT): $(ABI_PLUGIN) src/apiAbiStamp.h .flags
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(CORAINE)/src/lib/plugin/ApiPlugin.h:
@@ -91,7 +109,7 @@ vectors: $(HARNESS)
 	python3 $(CORAINE)/tools/migrate/test/v2QTest.py --c $(HARNESS)
 
 clean:
-	rm -f src/*.o src/*.d *.so *~ .flags $(HARNESS)
+	rm -f src/*.o src/*.d src/apiAbiStamp.h *.so *~ .flags $(HARNESS)
 
 -include $(DEPS)
 
