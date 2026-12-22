@@ -1,0 +1,389 @@
+#
+# FILE            v2_notification_deletions.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Deletions in NGSIv2 notifications - extensions of this plugin's (README, "Deletions"):
+#
+#   - "*" in notification.attrs: every attribute, beside the builtin attributes it names - one subscription for the
+#     changes, the deletions and their times (before: 201 with an error as body, and only the builtins notified)
+#   - the builtin attribute dateDeleted: an entity deleted - the deletion's time
+#   - the builtin metadata dateDeleted: an attribute deleted - the deletion's time
+#   - a deleted attribute's value is null (type None), not NGSI-LD's deletion marker "urn:ngsi-ld:null"; its
+#     actionType "delete" tells it from an attribute set to null. A LanguageProperty's ({"@none": ...}) as well.
+#
+# And the names of notification.attrs, notification.exceptAttrs and subject.condition.attrs are checked before the
+# subscription is made: a name NGSI-LD refuses is a 400, nothing stored (before: 201, stored, with the error as body).
+# POST /v2/op/notify (a broker keeping a copy) deletes an attribute notified with actionType delete, as it deletes an
+# entity notified with alterationType entityDelete, and takes dateDeleted as a builtin (not written).
+# On a tenant (Fiware-Service), as a history keeper uses it. The broker's times are shown as <time>, the ids as <subId>.
+#
+--NAME--
+ngsiv2 - deletions in notifications: "*" in attrs, dateDeleted (attribute and metadata), a deleted value null
+
+--TAGS--
+ngsiv2 subscription notification
+
+--INIT--
+brokerStart
+receiverStart
+
+--RUN--
+timesMasked() {
+  sed -E 's/202[0-9]-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z/<time>/g; s/"[0-9a-f]{8}:[0-9]{4}"/"<subId>"/g'
+}
+
+v2sub() {
+  curl -s -D "$V2_TEST_DIR/sub.h" -o "$V2_TEST_DIR/sub.b" -w '%{http_code}\n' "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -H 'Fiware-Service: acme' -d "$1"
+  echo "body: [$(cat $V2_TEST_DIR/sub.b)]"
+  SUB_ID=$(grep -i '^Location:' "$V2_TEST_DIR/sub.h" | tr -d '\r' | sed 's|.*/||')
+}
+
+notified() {
+  receiverWait $1
+  receiverDump | timesMasked
+}
+
+echo "01. S1: Machines; create, change, delete; attrs *, alterationType, dateDeleted; metadata actionType, dateDeleted - 201, no body"
+echo "================================================================================================================================"
+v2sub '{ "subject": { "entities": [ { "idPattern": ".*", "type": "Machine" } ], "condition": { "alterationTypes": [ "entityCreate", "entityChange", "entityDelete" ] } }, "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/s1" }, "attrs": [ "*", "alterationType", "dateDeleted" ], "metadata": [ "actionType", "dateDeleted" ] } }'
+S1=$SUB_ID
+echo
+echo
+
+
+echo "02. GET S1 - attrs as given"
+echo "==========================="
+curl -s -H 'Fiware-Service: acme' "localhost:$V2_PORT/v2/subscriptions/$S1" | python3 -c 'import sys, json; print(json.load(sys.stdin)["notification"]["attrs"])'
+echo
+echo
+
+
+echo "03. Create M1 (temp, speed) - every attribute, alterationType; no dateDeleted"
+echo "============================================================================="
+v2Post entities '{ "id": "urn:ngsi-ld:Machine:M1", "type": "Machine", "temp": { "type": "Number", "value": 20 }, "speed": { "type": "Number", "value": 3 } }' 'Fiware-Service: acme'
+notified 1
+echo
+echo
+
+
+echo "04. DELETE M1's speed - speed null, type None, metadata dateDeleted and actionType delete; temp as it is"
+echo "========================================================================================================"
+v2Delete entities/urn:ngsi-ld:Machine:M1/attrs/speed 'Fiware-Service: acme'
+notified 1
+echo
+echo
+
+
+echo "05. DELETE M1 - entityDelete, the entity as it was, dateDeleted"
+echo "==============================================================="
+v2Delete entities/urn:ngsi-ld:Machine:M1 'Fiware-Service: acme'
+notified 1
+echo
+echo
+
+
+echo "06. S1 deleted; S2: deletions only, keyValues, attrs * and dateDeleted; M2 created and deleted - one notification"
+echo "================================================================================================================="
+v2Delete "subscriptions/$S1" 'Fiware-Service: acme'
+v2sub '{ "subject": { "entities": [ { "idPattern": ".*" } ], "condition": { "alterationTypes": [ "entityDelete" ] } }, "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/s2" }, "attrs": [ "*", "dateDeleted" ], "attrsFormat": "keyValues" } }'
+S2=$SUB_ID
+v2Post entities '{ "id": "urn:ngsi-ld:Machine:M2", "type": "Machine", "temp": { "type": "Number", "value": 5 } }' 'Fiware-Service: acme'
+v2Delete entities/urn:ngsi-ld:Machine:M2 'Fiware-Service: acme'
+notified 1
+v2Delete "subscriptions/$S2" 'Fiware-Service: acme'
+echo
+echo
+
+
+echo "07. A LanguageProperty deleted (the default tenant; entity by NGSI-LD) - its value null too"
+echo "==========================================================================================="
+curl -s -o /dev/null -w '%{http_code}\n' "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -d '{ "subject": { "entities": [ { "idPattern": ".*", "type": "Machine" } ] }, "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/s3" }, "attrs": [ "*" ], "metadata": [ "actionType" ] } }'
+ldCreate '{ "id": "urn:ngsi-ld:Machine:M3", "type": "Machine", "label": { "type": "LanguageProperty", "languageMap": { "en": "press" } } }'
+receiverWait 1
+receiverDump > /dev/null
+curl -s -o /dev/null -w '%{http_code}\n' -X DELETE "localhost:$V2_PORT/ngsi-ld/v1/entities/urn:ngsi-ld:Machine:M3/attrs/label"
+notified 1
+echo
+echo
+
+
+echo "08. Names NGSI-LD refuses - 400 before anything is stored: attrs a-b, exceptAttrs *, condition.attrs *, covered with *"
+echo "======================================================================================================================"
+v2sub '{ "subject": { "entities": [ { "idPattern": ".*" } ] }, "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/x" }, "attrs": [ "a-b" ] } }'
+v2sub '{ "subject": { "entities": [ { "idPattern": ".*" } ] }, "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/x" }, "exceptAttrs": [ "*" ] } }'
+v2sub '{ "subject": { "entities": [ { "idPattern": ".*" } ], "condition": { "attrs": [ "*" ] } }, "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/x" } } }'
+v2sub '{ "subject": { "entities": [ { "idPattern": ".*" } ] }, "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/x" }, "attrs": [ "*" ], "covered": true } }'
+echo "subscriptions on acme: $(curl -s -H 'Fiware-Service: acme' "localhost:$V2_PORT/v2/subscriptions")"
+echo
+echo
+
+
+echo "09. POST /v2/op/notify (a copy of another broker's entities): an attribute with actionType delete is deleted"
+echo "============================================================================================================"
+v2Post entities '{ "id": "urn:ngsi-ld:Machine:C1", "type": "Machine", "temp": { "type": "Number", "value": 20 }, "speed": { "type": "Number", "value": 3 }, "load": { "type": "Number", "value": 7 } }' 'Fiware-Service: copy'
+echo "- temp changed, speed deleted, the builtins beside them (not written)"
+v2Post op/notify '{ "subscriptionId": "x", "data": [ { "id": "urn:ngsi-ld:Machine:C1", "type": "Machine", "temp": { "type": "Number", "value": 21, "metadata": { "actionType": { "type": "Text", "value": "update" } } }, "speed": { "type": "None", "value": null, "metadata": { "actionType": { "type": "Text", "value": "delete" }, "dateDeleted": { "type": "DateTime", "value": "2026-12-21T20:00:00.000Z" } } }, "alterationType": { "type": "Text", "value": "entityChange" } } ] }' 'Fiware-Service: copy'
+v2Get entities/urn:ngsi-ld:Machine:C1 'Fiware-Service: copy'
+echo "- load deleted, nothing else"
+v2Post op/notify '{ "subscriptionId": "x", "data": [ { "id": "urn:ngsi-ld:Machine:C1", "type": "Machine", "load": { "type": "None", "value": null, "metadata": { "actionType": { "type": "Text", "value": "delete" } } }, "dateDeleted": { "type": "DateTime", "value": "2026-12-21T20:00:00.000Z" } } ] }' 'Fiware-Service: copy'
+v2Get entities/urn:ngsi-ld:Machine:C1 'Fiware-Service: copy'
+echo "- load deleted again: already gone, no failure"
+v2Post op/notify '{ "subscriptionId": "x", "data": [ { "id": "urn:ngsi-ld:Machine:C1", "type": "Machine", "load": { "type": "None", "value": null, "metadata": { "actionType": { "type": "Text", "value": "delete" } } } } ] }' 'Fiware-Service: copy'
+echo
+echo
+
+
+--TEARDOWN--
+receiverStop
+brokerStop
+
+--EXPECT--
+01. S1: Machines; create, change, delete; attrs *, alterationType, dateDeleted; metadata actionType, dateDeleted - 201, no body
+================================================================================================================================
+201
+body: []
+
+
+02. GET S1 - attrs as given
+===========================
+['*', 'alterationType', 'dateDeleted']
+
+
+03. Create M1 (temp, speed) - every attribute, alterationType; no dateDeleted
+=============================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Machine:M1?type=Machine
+POST /s1
+Content-Type: application/json
+Fiware-Service: acme
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "alterationType": {
+        "metadata": {},
+        "type": "Text",
+        "value": "entityCreate"
+      },
+      "id": "urn:ngsi-ld:Machine:M1",
+      "speed": {
+        "metadata": {
+          "actionType": {
+            "type": "Text",
+            "value": "append"
+          }
+        },
+        "type": "Number",
+        "value": 3
+      },
+      "temp": {
+        "metadata": {
+          "actionType": {
+            "type": "Text",
+            "value": "append"
+          }
+        },
+        "type": "Number",
+        "value": 20
+      },
+      "type": "Machine"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+04. DELETE M1's speed - speed null, type None, metadata dateDeleted and actionType delete; temp as it is
+========================================================================================================
+204
+POST /s1
+Content-Type: application/json
+Fiware-Service: acme
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "alterationType": {
+        "metadata": {},
+        "type": "Text",
+        "value": "entityChange"
+      },
+      "id": "urn:ngsi-ld:Machine:M1",
+      "speed": {
+        "metadata": {
+          "actionType": {
+            "type": "Text",
+            "value": "delete"
+          },
+          "dateDeleted": {
+            "type": "DateTime",
+            "value": "<time>"
+          }
+        },
+        "type": "None",
+        "value": null
+      },
+      "temp": {
+        "metadata": {},
+        "type": "Number",
+        "value": 20
+      },
+      "type": "Machine"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+05. DELETE M1 - entityDelete, the entity as it was, dateDeleted
+===============================================================
+204
+POST /s1
+Content-Type: application/json
+Fiware-Service: acme
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "alterationType": {
+        "metadata": {},
+        "type": "Text",
+        "value": "entityDelete"
+      },
+      "dateDeleted": {
+        "metadata": {},
+        "type": "DateTime",
+        "value": "<time>"
+      },
+      "id": "urn:ngsi-ld:Machine:M1",
+      "temp": {
+        "metadata": {
+          "actionType": {
+            "type": "Text",
+            "value": "delete"
+          }
+        },
+        "type": "Number",
+        "value": 20
+      },
+      "type": "Machine"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+06. S1 deleted; S2: deletions only, keyValues, attrs * and dateDeleted; M2 created and deleted - one notification
+=================================================================================================================
+204
+201
+body: []
+201
+Location: /v2/entities/urn:ngsi-ld:Machine:M2?type=Machine
+204
+POST /s2
+Content-Type: application/json
+Fiware-Service: acme
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: keyValues
+{
+  "data": [
+    {
+      "dateDeleted": "<time>",
+      "id": "urn:ngsi-ld:Machine:M2",
+      "temp": 5,
+      "type": "Machine"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+204
+
+
+07. A LanguageProperty deleted (the default tenant; entity by NGSI-LD) - its value null too
+===========================================================================================
+201
+201
+204
+POST /s3
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Machine:M3",
+      "label": {
+        "metadata": {
+          "actionType": {
+            "type": "Text",
+            "value": "delete"
+          }
+        },
+        "type": "LanguageProperty",
+        "value": null
+      },
+      "type": "Machine"
+    }
+  ],
+  "subscriptionId": "<subId>"
+}
+
+
+08. Names NGSI-LD refuses - 400 before anything is stored: attrs a-b, exceptAttrs *, condition.attrs *, covered with *
+======================================================================================================================
+400
+body: [{"error":"BadRequest","description":"name 'a-b' contains a forbidden character (0x2d) — § 5.2.2.3"}]
+400
+body: [{"error":"BadRequest","description":"notification.exceptAttrs: '*' is no attribute name"}]
+400
+body: [{"error":"BadRequest","description":"subject.condition.attrs: '*' is no attribute name"}]
+400
+body: [{"error":"BadRequest","description":"notification: covered names the attributes it covers - not '*'"}]
+subscriptions on acme: []
+
+
+09. POST /v2/op/notify (a copy of another broker's entities): an attribute with actionType delete is deleted
+============================================================================================================
+201
+Location: /v2/entities/urn:ngsi-ld:Machine:C1?type=Machine
+- temp changed, speed deleted, the builtins beside them (not written)
+200
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Machine:C1",
+  "load": {
+    "metadata": {},
+    "type": "Number",
+    "value": 7
+  },
+  "temp": {
+    "metadata": {},
+    "type": "Number",
+    "value": 21
+  },
+  "type": "Machine"
+}
+- load deleted, nothing else
+200
+200
+Content-Type: application/json
+{
+  "id": "urn:ngsi-ld:Machine:C1",
+  "temp": {
+    "metadata": {},
+    "type": "Number",
+    "value": 21
+  },
+  "type": "Machine"
+}
+- load deleted again: already gone, no failure
+200
+
+

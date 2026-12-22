@@ -128,14 +128,22 @@ Orion's own documentation lists these limits on its NGSIv2 registrations and for
 | a query's `q` is not applied to the Context Providers' entities | the query's `q` selects among the Context Sources' entities too |
 | several Context Providers are asked one after the other | asked in parallel |
 
+### Deletions in notifications: `*` in attrs, `dateDeleted`, a deleted value `null`
+
+A subscription's `notification.attrs` takes `*` - every attribute - beside the builtin attributes it names; Orion
+takes `attrs=*,dateModified` in a query, not in a subscription, where `*` gives no attribute at all. A builtin
+`dateDeleted` (attribute: an entity deleted; metadata: an attribute deleted) carries the deletion's time, which Orion
+does not notify. A deleted attribute's value is `null`. README, [Deletions](../README.md#deletions).
+
 ### `POST /v2/op/notify` deletes, and leaves the builtins out
 
-As in Orion, each entity of the notification is upserted as `POST /v2/op/update`'s `append` does it. Two additions,
-for a broker keeping a copy of another's entities: an entity whose builtin attribute `alterationType` is
-`entityDelete` is deleted (Orion re-creates it on the copy), and one already gone is no failure; the builtin
-attributes and metadata the notification carries (`dateCreated`, `dateModified`, `alterationType`, `previousValue`,
-`actionType`) are not written - a write that names them is a 400 here, so the copy would otherwise refuse
-the notification.
+As in Orion, each entity of the notification is upserted as `POST /v2/op/update`'s `append` does it. Additions, for
+a broker keeping a copy of another's entities: an entity whose builtin attribute `alterationType` is `entityDelete`
+is deleted (Orion re-creates it on the copy), and one already gone is no failure; an attribute whose metadata
+`actionType` is `delete` (normalized) is deleted after the upserts, as `POST /v2/op/update`'s `delete` deletes it,
+and one already gone is no failure; the builtin attributes and metadata the notification carries (`dateCreated`,
+`dateModified`, `dateDeleted`, `alterationType`, `previousValue`, `actionType`) are not written - a write that names
+them is a 400 here, so the copy would otherwise refuse the notification.
 
 ### JEXL: `!`, unary minus, attribute names with operators
 

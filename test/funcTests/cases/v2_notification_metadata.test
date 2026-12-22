@@ -82,8 +82,8 @@ echo
 echo
 
 
-echo "06. Room M: humidity deleted - delete + previousValue 40"
-echo "========================================================"
+echo "06. Room M: humidity deleted - value null (type None), delete + previousValue 40"
+echo "=============================================================================="
 curl -s -o /dev/null -w '%{http_code}\n' -X DELETE "localhost:$V2_PORT/ngsi-ld/v1/entities/urn:ngsi-ld:Room:M/attrs/humidity"
 receiverWait 1
 receiverDump
@@ -236,8 +236,8 @@ Ngsiv2-AttrsFormat: normalized
 }
 
 
-06. Room M: humidity deleted - delete + previousValue 40
-========================================================
+06. Room M: humidity deleted - value null (type None), delete + previousValue 40
+==============================================================================
 204
 POST /notify
 Content-Type: application/json
@@ -257,8 +257,8 @@ Ngsiv2-AttrsFormat: normalized
             "value": 40
           }
         },
-        "type": "Text",
-        "value": "urn:ngsi-ld:null"
+        "type": "None",
+        "value": null
       },
       "id": "urn:ngsi-ld:Room:M",
       "pressure": {

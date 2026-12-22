@@ -965,8 +965,8 @@ static CorNode* contextOf(CorNode* entityP, CorLdContext* contextP, CorAlloc* al
 //
 // notifyProjection - the metadata a notification shows: notification.x-ngsiv2-metadata, as the URL parameter
 // metadata of GET /v2 - each name as given and expanded with the default user @context (the names of the entities
-// are expanded), '*' every metadata, the builtin ones (dateCreated, dateModified, previousValue, actionType) by name
-// only. Without it: every metadata, no builtin one.
+// are expanded), '*' every metadata, the builtin ones (dateCreated, dateModified, dateDeleted, previousValue,
+// actionType) by name only. Without it: every metadata, no builtin one.
 //
 static void notifyProjection(LdSubCacheItem* itemP, CorLdContext* contextP, V2Projection* projP, CorAlloc* allocP)
 {
@@ -986,6 +986,7 @@ static void notifyProjection(LdSubCacheItem* itemP, CorLdContext* contextP, V2Pr
     else if (strcmp(name, corLdExpand(ctxP, "dateExpires",    allocP, NULL, NULL)) == 0)  projP->dateExpires    = true;
     else if (strcmp(name, corLdExpand(ctxP, "servicePath",    allocP, NULL, NULL)) == 0)  projP->servicePath    = true;
     else if (strcmp(name, corLdExpand(ctxP, "alterationType", allocP, NULL, NULL)) == 0)  projP->alterationType = true;
+    else if (strcmp(name, corLdExpand(ctxP, "dateDeleted",    allocP, NULL, NULL)) == 0)  projP->dateDeleted    = true;
   }
 
   if (itemP->v2MetadataV == NULL)
@@ -1010,6 +1011,7 @@ static void notifyProjection(LdSubCacheItem* itemP, CorLdContext* contextP, V2Pr
     if      (strcmp(name, "*")             == 0)  projP->mdAll           = true;
     else if (strcmp(name, "dateCreated")   == 0)  projP->mdDateCreated   = true;
     else if (strcmp(name, "dateModified")  == 0)  projP->mdDateModified  = true;
+    else if (strcmp(name, "dateDeleted")   == 0)  projP->mdDateDeleted   = true;
     else if (strcmp(name, "previousValue") == 0)  projP->mdPreviousValue = true;
     else if (strcmp(name, "actionType")    == 0)  projP->mdActionType    = true;
     else

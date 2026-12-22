@@ -1722,7 +1722,7 @@ static void batchRun(V2Action action, V2Action (*actionOf)(CorNode* entityP), Co
       }
     }
 
-    if (result.nameN > 0)
+    if ((result.nameN > 0) && ((notify == false) || (a != V2ActionDelete)))   // a notification's: already gone, no failure
     {
       iP->namesV = result.namesV;
       iP->nameN  = result.nameN;
@@ -1833,8 +1833,8 @@ bool v2PostOpUpdate(void)
 // builtinNameV - the builtin attributes (notifyAttrBuiltinV) and metadata (notifyMdBuiltinV) a notification may carry,
 //                which no write takes: the broker's own, of the entity notified
 //
-static const char* notifyAttrBuiltinV[] = { "dateCreated", "dateModified", "alterationType", NULL };
-static const char* notifyMdBuiltinV[]   = { "dateCreated", "dateModified", "previousValue", "actionType", NULL };
+static const char* notifyAttrBuiltinV[] = { "dateCreated", "dateModified", "dateDeleted", "alterationType", NULL };
+static const char* notifyMdBuiltinV[]   = { "dateCreated", "dateModified", "dateDeleted", "previousValue", "actionType", NULL };
 
 static bool nameIn(const char* name, const char** nameV)
 {
@@ -1904,13 +1904,101 @@ static V2Action notifyEntityAction(CorNode* entityP)
 
 // -----------------------------------------------------------------------------
 //
+// attrDeletedIs - an attribute of a notified entity (normalized) the change deleted: its metadata actionType "delete"
+//
+static bool attrDeletedIs(CorNode* attrP)
+{
+  CorNode* mdP  = (attrP->type == CorObject) ? corTreeLookup(attrP, "metadata") : NULL;
+  CorNode* atP  = ((mdP != NULL) && (mdP->type == CorObject)) ? corTreeLookup(mdP, "actionType") : NULL;
+  CorNode* valP = ((atP != NULL) && (atP->type == CorObject)) ? corTreeLookup(atP, "value") : NULL;
+
+  return (valP != NULL) && (valP->type == CorString) && (strcmp(valP->value.s, "delete") == 0);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// notifyDeletesSplit - the attributes a notification's entities had deleted (attrDeletedIs - their value null), taken
+//                      out of them into deletesP: one entity (id, type, those attributes) for each, for
+//                      POST /v2/op/update's delete. An entity deleted (alterationType entityDelete) is left as it is -
+//                      it is deleted whole; one with nothing left but its builtins leaves dataP. Returns the entities
+//                      in deletesP.
+//
+static int notifyDeletesSplit(CorNode* dataP, CorNode* deletesP)
+{
+  int      deleteN = 0;
+  CorNode* nextP;
+
+  for (CorNode* entityP = dataP->value.head; entityP != NULL; entityP = nextP)
+  {
+    nextP = entityP->next;
+
+    if (entityP->type != CorObject)
+      continue;
+
+    CorNode* altP = corTreeLookup(entityP, "alterationType");
+    CorNode* avP  = ((altP != NULL) && (altP->type == CorObject)) ? corTreeLookup(altP, "value") : altP;
+
+    if ((avP != NULL) && (avP->type == CorString) && (strcmp(avP->value.s, "entityDelete") == 0))
+      continue;
+
+    CorNode* delP   = NULL;
+    int      keptN  = 0;
+    CorNode* attrNextP;
+
+    for (CorNode* attrP = entityP->value.head; attrP != NULL; attrP = attrNextP)
+    {
+      attrNextP = attrP->next;
+
+      if ((strcmp(attrP->name, "id") == 0) || (strcmp(attrP->name, "type") == 0))
+        continue;
+
+      if (attrDeletedIs(attrP) == false)
+      {
+        if (nameIn(attrP->name, notifyAttrBuiltinV) == false)
+          keptN++;
+        continue;
+      }
+
+      if (delP == NULL)
+      {
+        CorNode* idP   = corTreeLookup(entityP, "id");
+        CorNode* typeP = corTreeLookup(entityP, "type");
+
+        delP = corTreeObject(corRest.kallocP, NULL);
+        if (idP != NULL)
+          corTreeChildAdd(delP, corTreeClone(corRest.kallocP, idP));
+        if (typeP != NULL)
+          corTreeChildAdd(delP, corTreeClone(corRest.kallocP, typeP));
+        corTreeChildAdd(deletesP, delP);
+        deleteN++;
+      }
+
+      corTreeChildRemove(entityP, attrP);
+      corTreeChildAdd(delP, attrP);
+    }
+
+    if ((delP != NULL) && (keptN == 0))
+      corTreeChildRemove(dataP, entityP);
+  }
+
+  return deleteN;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // v2PostOpNotify - POST /v2/op/notify
 //
 // { "subscriptionId": "...", "data": [ ... ] } - an NGSIv2 notification (normalized, or keyValues with
 // options=keyValues), as another broker's subscription sends it: each entity of data is upserted as POST /v2/op/update
 // with actionType append does it (created, or its attributes added and overwritten; the attributes it has not are
 // kept), so this broker keeps a copy of the other one's entities. An entity whose builtin alterationType is
-// entityDelete is deleted (already gone: no failure). The builtin attributes and metadata are not written.
+// entityDelete is deleted (already gone: no failure); an attribute whose metadata actionType is "delete" (normalized)
+// is deleted, after the upserts, as POST /v2/op/update's delete does it (already gone: no failure). The builtin
+// attributes and metadata are not written.
 // subscriptionId is not used. 200.
 //
 bool v2PostOpNotify(void)
@@ -1963,6 +2051,21 @@ bool v2PostOpNotify(void)
     return true;
   }
 
-  batchRun(V2ActionAppend, notifyEntityAction, dataP, itemN, 200, true);
+  CorNode* deletesP = corTreeArray(corRest.kallocP, NULL);
+  int      deleteN  = (v2OptionIs("keyValues") == true) ? 0 : notifyDeletesSplit(dataP, deletesP);   // keyValues: no metadata, no actionType
+
+  itemN = 0;
+  for (CorNode* entityP = dataP->value.head; entityP != NULL; entityP = entityP->next)
+    itemN++;
+
+  if (itemN > 0)
+    batchRun(V2ActionAppend, notifyEntityAction, dataP, itemN, 200, true);
+
+  if ((deleteN > 0) && (corRest.out.problemType == NULL))
+  {
+    outReset(corRest.out.headerCount);
+    batchRun(V2ActionDelete, NULL, deletesP, deleteN, 200, true);
+  }
+
   return true;
 }
