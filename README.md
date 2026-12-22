@@ -441,6 +441,47 @@ it is delivered or not, as Orion's.
 
 Refused (400): anything but a boolean; `true` with `timeInterval`; on a Context Source subscription.
 
+## History
+
+A broker started with a temporal store (`--troe corDB`, `mongoc`, `timescale` or `ramDB`) keeps the history of every
+entity written through `/v2`: no subscription, no Cygnus, no QuantumLeap. Each NGSIv2 write runs the NGSI-LD
+operation, and the NGSI-LD operation records the change - a new value is an instance of the attribute, a deleted
+attribute an instance whose value is `"urn:ngsi-ld:null"`, a deleted entity its `deletedAt`.
+
+The history is read with NGSI-LD's temporal API, `/ngsi-ld/v1/temporal/entities`; no NGSIv2 route serves it.
+The NGSIv2 request's pieces, there:
+
+| NGSIv2 | NGSI-LD temporal API |
+|---|---|
+| the entity id, the type, the attribute names | the same: names are compacted with the broker's default user @context, as `GET /v2` compacts them, so no `Link` header is needed |
+| `Fiware-Service: acme` | `NGSILD-Tenant: acme` |
+| `Fiware-ServicePath: /floor1` | `scopeQ=/floor1` (`/floor1/#`: the path and those below it) |
+| metadata `observedAt` (`DateTime`) | the instance's `observedAt` - the default time axis, `timeproperty=observedAt` |
+| when the broker got the value (STH's `recvTime`) | `timeproperty=modifiedAt` |
+
+    curl 'localhost:1026/ngsi-ld/v1/temporal/entities/urn:ngsi-ld:Room:R1?options=temporalValues' \
+         -H 'NGSILD-Tenant: acme'
+
+    {"id": "urn:ngsi-ld:Room:R1", "type": "Room",
+     "temperature": {"type": "Property", "values": [[21, "2026-12-22T10:00:00Z"], [22, "2026-12-22T10:05:00Z"]]},
+     "scope": {"type": "Property", "values": [["/floor1", null]]}}
+
+    curl -G 'localhost:1026/ngsi-ld/v1/temporal/entities' -H 'NGSILD-Tenant: acme' \
+         --data-urlencode type=Room --data-urlencode scopeQ=/floor1 \
+         --data-urlencode timerel=after --data-urlencode timeAt=2026-12-22T00:00:00Z \
+         --data-urlencode options=temporalValues
+
+`lastN`, `timerel` (`before`, `after`, `between`), `aggrMethods` with `aggrPeriodDuration`, `attrs` and `q` work
+as for any NGSI-LD entity. The Scope is part of the temporal representation (TS 104 175 § 5.2.7).
+
+**The observation time.** An attribute written with the metadata `observedAt` (a `DateTime`, ISO 8601) gives its
+instance that time; one written without it has none, and `timeproperty=observedAt` shows `null` for it (use
+`timeproperty=modifiedAt`). An update keeps the metadata it does not name, as Orion's does: an attribute updated
+without `observedAt`, after a write with it, keeps the earlier `observedAt`, and its new instance carries that time.
+A device that sends its time sends `observedAt` with each update; `options=overrideMetadata` drops it. The metadata
+`TimeInstant` (the IoT agents') is an ordinary metadata - a Sub-Attribute in the history, not its time axis - and an
+attribute such as the Smart Data Models' `dateObserved` is an attribute of its own.
+
 ## Entity types
 
 `GET /v2/types` and `GET /v2/types/{entityType}` give each entity type with its entity count and its attributes,
