@@ -1,0 +1,123 @@
+#
+# FILE            v2_update_kept_metadata_times.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# A metadata an NGSIv2 update does not name is kept - and kept as it is: the sub-attribute's createdAt and
+# modifiedAt (NGSI-LD's sysAttrs) stay the ones it had, once each. Every route that keeps metadata: POST and PATCH
+# /attrs, PUT /attrs/{attr}, POST /op/update (update).
+#
+# The JSON a broker answers is read member by member (object_pairs_hook): a member twice is shown twice, where a
+# JSON parser keeps the last one only.
+#
+--NAME--
+ngsiv2 - an update keeps a metadata's createdAt and modifiedAt
+
+--TAGS--
+ngsiv2 update
+
+--INIT--
+brokerStart
+
+--RUN--
+#
+# accTimes <entity> - the members of t's sub-attribute acc, as the broker sends them, and whether its createdAt
+#                     and modifiedAt are the ones saved by accSave
+#
+accTimes() {
+  curl -s -o "$V2_TEST_DIR/acc.body" "localhost:$V2_PORT/ngsi-ld/v1/entities/$1?options=sysAttrs"
+  python3 -c 'import sys, json
+pairs = json.load(open(sys.argv[1]), object_pairs_hook=lambda p: p)
+t     = [v for k, v in pairs if k == "t"][0]
+acc   = [v for k, v in t if k == "acc"][0]
+print("acc members:", " ".join(k for k, v in acc))
+saved = json.load(open(sys.argv[2]))
+for name in ("createdAt", "modifiedAt"):
+  values = [v for k, v in acc if k == name]
+  print(name, "kept" if values == [saved[name]] else "CHANGED: " + str(values) + " was " + saved[name])' "$V2_TEST_DIR/acc.body" "$V2_TEST_DIR/acc.saved"
+}
+
+accSave() {
+  curl -s "localhost:$V2_PORT/ngsi-ld/v1/entities/$1?options=sysAttrs" | python3 -c 'import sys, json
+acc = json.load(sys.stdin)["t"]["acc"]
+json.dump({ "createdAt": acc["createdAt"], "modifiedAt": acc["modifiedAt"] }, open(sys.argv[1], "w"))' "$V2_TEST_DIR/acc.saved"
+}
+
+for e in E1 E2 E3 E4; do
+  v2Post entities '{ "id": "urn:ngsi-ld:T:'$e'", "type": "T", "t": { "type": "Number", "value": 1, "metadata": { "acc": { "type": "Number", "value": 0.5 } } } }' > /dev/null
+done
+sleep 0.01   # the updates' time is not the creation's
+
+echo "01. POST /attrs: t updated, acc kept - its times too"
+echo "===================================================="
+accSave urn:ngsi-ld:T:E1
+v2Send POST 'entities/urn:ngsi-ld:T:E1/attrs' '{ "t": { "type": "Number", "value": 2 } }'
+accTimes urn:ngsi-ld:T:E1
+echo
+echo
+
+
+echo "02. PATCH /attrs: t updated, acc kept - its times too"
+echo "====================================================="
+accSave urn:ngsi-ld:T:E2
+v2Send PATCH 'entities/urn:ngsi-ld:T:E2/attrs' '{ "t": { "type": "Number", "value": 2 } }'
+accTimes urn:ngsi-ld:T:E2
+echo
+echo
+
+
+echo "03. PUT /attrs/t: t updated, acc kept - its times too"
+echo "====================================================="
+accSave urn:ngsi-ld:T:E3
+v2Send PUT 'entities/urn:ngsi-ld:T:E3/attrs/t' '{ "type": "Number", "value": 2 }'
+accTimes urn:ngsi-ld:T:E3
+echo
+echo
+
+
+echo "04. POST /op/update (update): t updated, acc kept - its times too"
+echo "================================================================="
+accSave urn:ngsi-ld:T:E4
+v2Send POST 'op/update' '{ "actionType": "update", "entities": [ { "id": "urn:ngsi-ld:T:E4", "type": "T", "t": { "type": "Number", "value": 2 } } ] }'
+accTimes urn:ngsi-ld:T:E4
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. POST /attrs: t updated, acc kept - its times too
+====================================================
+204
+acc members: type value createdAt modifiedAt
+createdAt kept
+modifiedAt kept
+
+
+02. PATCH /attrs: t updated, acc kept - its times too
+=====================================================
+204
+acc members: type value createdAt modifiedAt
+createdAt kept
+modifiedAt kept
+
+
+03. PUT /attrs/t: t updated, acc kept - its times too
+=====================================================
+204
+acc members: type value createdAt modifiedAt
+createdAt kept
+modifiedAt kept
+
+
+04. POST /op/update (update): t updated, acc kept - its times too
+=================================================================
+204
+acc members: type value createdAt modifiedAt
+createdAt kept
+modifiedAt kept
+
+

@@ -29,6 +29,7 @@
 #include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
 #include "corNgsild/CorTerm.h"                          // CorTermType, CorTermScope, ...
 #include "corNgsild/ldRegCache.h"                       // ldRegCacheItemsTotal
+#include "corNgsild/ldCheckDateTime.h"                  // ldIsoToNanoseconds
 
 #include "serviceRoutines/postEntities.h"               // postEntities
 #include "serviceRoutines/postEntityAttrs.h"            // postEntityAttrs
@@ -200,6 +201,45 @@ static char** attrNamesOf(CorNode* attrsP)
 
 // -----------------------------------------------------------------------------
 //
+// sysTimesToStore - a kept sub-attribute's createdAt and modifiedAt as the store keeps them, epoch nanoseconds: the
+//                   entity they come from was made API form (ldEntityToApi, ISO text), and the store takes a time
+//                   it does not recognise for no time - the write then stamped a second pair beside them. A
+//                   sub-attribute stored with such a second pair keeps its first one, its own: the rest is dropped.
+//
+static void sysTimesToStore(CorNode* subAttrP)
+{
+  bool     createdSeen  = false;
+  bool     modifiedSeen = false;
+  CorNode* mP           = subAttrP->value.head;
+
+  while (mP != NULL)
+  {
+    CorNode*    nextP = mP->next;
+    const char* name  = (mP->name != NULL) ? mP->name : "";
+    bool*       seenP = (strcmp(name, "createdAt") == 0) ? &createdSeen : (strcmp(name, "modifiedAt") == 0) ? &modifiedSeen : NULL;
+
+    if ((seenP != NULL) && (*seenP == true))
+      corTreeChildRemove(subAttrP, mP);
+    else if (seenP != NULL)
+    {
+      int64_t ns = (mP->type == CorString) ? ldIsoToNanoseconds(mP->value.s) : 0;
+
+      *seenP = true;
+      if (ns > 0)
+      {
+        mP->type    = CorInt;
+        mP->value.i = ns;
+      }
+    }
+
+    mP = nextP;
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // metadataKeep - NGSIv2's update leaves the metadata it does not name: those of the attribute as stored (oldAttrP)
 //                that the new one (newAttrP) has not, moved into it - its sub-attributes, unitCode and observedAt. The
 //                metadata unitCode is NGSI-LD's unitCode or the sub-attribute v2UnitCodeToLd makes: one metadata, and
@@ -249,7 +289,11 @@ static void metadataKeep(CorNode* newAttrP, CorNode* oldAttrP)
       }
     }
     else
+    {
+      if (memberP->type == CorObject)
+        sysTimesToStore(memberP);
       corTreeChildAdd(newAttrP, memberP);
+    }
 
     memberP = nextP;
   }
