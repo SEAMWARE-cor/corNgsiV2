@@ -62,7 +62,11 @@ jobs:
 
       - name: Clone and build the cor libs
         working-directory: stack/corLibs
-        run: ./bootstrap.sh
+        #
+        # COR_LIBS_KEEP: bootstrap.sh clones corNgsiV2 too (corLibs 65b3dd3, 2026-12-22), and would check out main over
+        # stack/corNgsiV2 - this PR. Without it the job built and tested main.
+        #
+        run: COR_LIBS_KEEP=corNgsiV2 ./bootstrap.sh
 
       - name: Build the plugin - release, then debug
         working-directory: stack/corNgsiV2
