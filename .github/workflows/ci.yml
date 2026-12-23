@@ -6,8 +6,9 @@
 # are SIBLINGS, as on a workstation: this one in stack/<repo>, corLibs' bootstrap.sh clones the cor
 # libs beside it, coraine is checked out beside them. The plugin builds against coraine's src/lib and
 # the cor libs' headers, and the broker it is loaded into is built from the same checkout - the two
-# must agree on the headers (corRest's CorRestServiceSimplified). The tests need no database server:
-# the broker runs on ramDB.
+# must agree on the headers (corRest's CorRestServiceSimplified). The tests run on ramDB, but for those
+# about what the store keeps (V2_DATABASE=mongoc in the test, the document read with mongosh): MongoDB is a
+# service, as in coraine's ci.yml.
 #
 name: CI
 
@@ -26,8 +27,20 @@ jobs:
     container:
       image: quay.io/seamware/coraine-ci:2026-12-12-2021eb7
 
+    #
+    # coraine's MongoDB: a one-member replica set (an image whose content is the --replSet command line,
+    # initiated by coraine's script below) - the one coraine's own tests run on
+    #
+    services:
+      mongo:
+        image: quay.io/seamware/mongo-rs:2026-12-04-393fb58
+        ports:
+          - 27017:27017
+
     env:
       SEAMWARE_PLUGIN_DIR: /opt/seamware/plugins
+      V2_MONGO_HOST: mongo
+      COR_MONGO_HOST: mongo
 
     steps:
       - name: Check out this plugin
@@ -49,7 +62,11 @@ jobs:
 
       - name: Clone and build the cor libs
         working-directory: stack/corLibs
-        run: ./bootstrap.sh
+        #
+        # COR_LIBS_KEEP: bootstrap.sh clones corNgsiV2 too (corLibs 65b3dd3, 2026-12-22), and would check out main over
+        # stack/corNgsiV2 - this PR. Without it the job built and tested main.
+        #
+        run: COR_LIBS_KEEP=corNgsiV2 ./bootstrap.sh
 
       - name: Build the plugin - release, then debug
         working-directory: stack/corNgsiV2
@@ -70,6 +87,9 @@ jobs:
         # src/v2Q.c and src/v2Geo.c against the vectors coraine's migration (tools/migrate/v2Q.py) shares with them
         #
         run: make vectors
+
+      - name: Initiate the mongo replica set
+        run: stack/coraine/.github/scripts/mongo-rs-init.sh
 
       - name: Functional tests
         working-directory: stack/corNgsiV2

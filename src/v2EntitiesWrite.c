@@ -25,10 +25,11 @@
 #include "corNgsild/LdFormat.h"                         // LdFormatNormalized
 #include "corNgsild/LdProblem.h"                        // LD_ERROR_*
 #include "corNgsild/ldError.h"                          // ldError
-#include "corNgsild/ldEntityToApi.h"                    // ldEntityToApi
+#include "corNgsild/ldEntityToApi.h"                    // ldEntityToApiTimesKept
 #include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
 #include "corNgsild/CorTerm.h"                          // CorTermType, CorTermScope, ...
 #include "corNgsild/ldRegCache.h"                       // ldRegCacheItemsTotal
+#include "corNgsild/ldCheckDateTime.h"                  // ldIsoToNanoseconds
 
 #include "serviceRoutines/postEntities.h"               // postEntities
 #include "serviceRoutines/postEntityAttrs.h"            // postEntityAttrs
@@ -166,7 +167,7 @@ static CorNode* entityRetrieve(char** attrsV)
 
   CorNode* entityP = corRest.out.responseTree;
 
-  ldEntityToApi(entityP, &corRest.kalloc);
+  ldEntityToApiTimesKept(entityP, &corRest.kalloc);
   outReset(headerCount);
 
   return entityP;
@@ -194,6 +195,47 @@ static char** attrNamesOf(CorNode* attrsP)
   namesV[n] = NULL;
 
   return namesV;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// sysTimesToStore - a kept sub-attribute's createdAt and modifiedAt, once each, as the store keeps them (epoch
+//                   nanoseconds). The entity they come from was read with its times kept (ldEntityToApiTimesKept):
+//                   the write keeps them as they are (ISO text was up to 999 ns off - no longer the entity's createdAt,
+//                   so stored beside it). A sub-attribute stored before with repeated pairs - a time as ISO text, the
+//                   write's beside it, one more per update - keeps its first one, its own, made a time: the rest is
+//                   dropped.
+//
+static void sysTimesToStore(CorNode* subAttrP)
+{
+  bool     createdSeen  = false;
+  bool     modifiedSeen = false;
+  CorNode* mP           = subAttrP->value.head;
+
+  while (mP != NULL)
+  {
+    CorNode*    nextP = mP->next;
+    const char* name  = (mP->name != NULL) ? mP->name : "";
+    bool*       seenP = (strcmp(name, "createdAt") == 0) ? &createdSeen : (strcmp(name, "modifiedAt") == 0) ? &modifiedSeen : NULL;
+
+    if ((seenP != NULL) && (*seenP == true))
+      corTreeChildRemove(subAttrP, mP);
+    else if (seenP != NULL)
+    {
+      int64_t ns = (mP->type == CorString) ? ldIsoToNanoseconds(mP->value.s) : 0;
+
+      *seenP = true;
+      if (ns > 0)
+      {
+        mP->type    = CorInt;
+        mP->value.i = ns;
+      }
+    }
+
+    mP = nextP;
+  }
 }
 
 
@@ -249,7 +291,11 @@ static void metadataKeep(CorNode* newAttrP, CorNode* oldAttrP)
       }
     }
     else
+    {
+      if (memberP->type == CorObject)
+        sysTimesToStore(memberP);
       corTreeChildAdd(newAttrP, memberP);
+    }
 
     memberP = nextP;
   }
@@ -514,7 +560,7 @@ static bool attrsUpdateHook(void* ctxP, CorNode* storedP, CorNode* attrsP)
 
   CorNode* entityP = corTreeClone(corRest.kallocP, storedP);   // the routine goes on with storedP as it is
 
-  ldEntityToApi(entityP, &corRest.kalloc);
+  ldEntityToApiTimesKept(entityP, &corRest.kalloc);
 
   cP->write = (cP->one == true) ? oneAttrCheck(cP, entityP, attrsP) : attrsClassify(cP->mode, entityP, attrsP, cP->resultP);
 
@@ -1410,7 +1456,7 @@ static bool batchUpdateHook(void* ctxP, CorNode* storedP, CorNode* fragP)
   CorNode*    entityP = corTreeClone(corRest.kallocP, storedP);   // the routine goes on with storedP as it is
   V2AttrsMode mode    = (action == V2ActionUpdate) ? V2AttrsUpdate : (action == V2ActionAppend) ? V2AttrsUpsert : V2AttrsAppend;
 
-  ldEntityToApi(entityP, &corRest.kalloc);
+  ldEntityToApiTimesKept(entityP, &corRest.kalloc);
 
   cP->resultV[ix].written = attrsClassify(mode, entityP, fragP, &cP->resultV[ix]);
 

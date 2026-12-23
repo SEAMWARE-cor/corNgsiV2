@@ -1,0 +1,106 @@
+#
+# FILE            v2_update_kept_metadata_stored.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# A metadata an NGSIv2 update does not name is kept - and stored as it was: one createdAt and one modifiedAt, the
+# ones it had, to the nanosecond. On mongoc (the stored document is read): a sub-attribute's time that is the entity's
+# createdAt is not in the document at all (one system timestamp per created entity), so a kept metadata whose times
+# are the entity's has none - as one never updated (nor a "type": "Property", which mongoc leaves out too). Its times
+# went through ISO text with 6 fractional digits before (§ 5.2.2.4): up to 999 ns off, no longer the entity's, they
+# were stored; and stamped again beside them, one more pair per update.
+#
+# The document's members are read on the server ($objectToArray): a JavaScript object - mongosh's findOne - keeps
+# one member of a name only.
+#
+--NAME--
+ngsiv2 - an update stores a kept metadata's times as they were, on mongoc
+
+--TAGS--
+ngsiv2 update mongoc
+
+--INIT--
+V2_DATABASE=mongoc brokerStart
+
+--RUN--
+#
+# stored <entity> - the members of attribute t, of its metadata acc, and of attribute u's acc, as stored: a time
+#                   is 'C' when it is the entity's createdAt, 'other' when another time, 'TEXT' when a string
+#
+stored() {
+  mongosh --host "$V2_MONGO_HOST" --port "$V2_MONGO_PORT" --quiet v2test --eval '
+const id = "'$1'";
+const d  = db.entities.findOne({ _id: id });
+const c  = d.createdAt.toString();
+const nameOf = (o, short) => Object.keys(o).find(k => k === short || k.endsWith("/" + short));
+function members(path) {
+  let e = "$$ROOT";
+  for (const k of path) e = { $getField: { field: k, input: e } };
+  const a = db.entities.aggregate([{ $match: { _id: id } }, { $project: { m: { $objectToArray: e } } }]).next().m;
+  return a.map(x => { const k = x.k.split("/").pop();
+                      if (k !== "createdAt" && k !== "modifiedAt") return k;
+                      return k + "=" + ((typeof x.v === "string") ? "TEXT" : (x.v.toString() === c) ? "C" : "other"); }).join(" ");
+}
+for (const a of ["t", "u"]) {
+  const an = nameOf(d, a), acc = nameOf(d[an]["@none"], "acc");
+  if (a === "t") print("  t:    ", members([an, "@none"]));
+  print("  " + a + ".acc:", members([an, "@none", acc]));
+}'
+}
+
+v2Post entities '{ "id": "urn:ngsi-ld:T:E1", "type": "T", "t": { "type": "Number", "value": 1, "metadata": { "acc": { "type": "Number", "value": 0.5 } } }, "u": { "type": "Number", "value": 1, "metadata": { "acc": { "type": "Number", "value": 0.5 } } } }' > /dev/null
+sleep 0.01   # the updates' time is not the creation's
+
+echo "01. Created: no time below the entity - all of them its createdAt"
+echo "================================================================="
+stored urn:ngsi-ld:T:E1
+echo
+echo
+
+
+echo "02. PATCH /attrs t, three times: t has a modifiedAt of its own, acc none - as u's acc, never updated"
+echo "===================================================================================================="
+for v in 2 3 4; do v2Send PATCH 'entities/urn:ngsi-ld:T:E1/attrs' '{ "t": { "type": "Number", "value": '$v' } }'; done
+stored urn:ngsi-ld:T:E1
+echo
+echo
+
+
+echo "03. PUT /attrs/t/value: the same"
+echo "================================"
+v2Send PUT 'entities/urn:ngsi-ld:T:E1/attrs/t/value' '5' 'Content-Type: text/plain'
+stored urn:ngsi-ld:T:E1
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+01. Created: no time below the entity - all of them its createdAt
+=================================================================
+  t:     value acc
+  t.acc: value
+  u.acc: value
+
+
+02. PATCH /attrs t, three times: t has a modifiedAt of its own, acc none - as u's acc, never updated
+====================================================================================================
+204
+204
+204
+  t:     value acc modifiedAt=other
+  t.acc: value
+  u.acc: value
+
+
+03. PUT /attrs/t/value: the same
+================================
+204
+  t:     value acc modifiedAt=other
+  t.acc: value
+  u.acc: value
+
+
