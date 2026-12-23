@@ -25,7 +25,7 @@
 #include "corNgsild/LdFormat.h"                         // LdFormatNormalized
 #include "corNgsild/LdProblem.h"                        // LD_ERROR_*
 #include "corNgsild/ldError.h"                          // ldError
-#include "corNgsild/ldEntityToApi.h"                    // ldEntityToApi
+#include "corNgsild/ldEntityToApi.h"                    // ldEntityToApiTimesKept
 #include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
 #include "corNgsild/CorTerm.h"                          // CorTermType, CorTermScope, ...
 #include "corNgsild/ldRegCache.h"                       // ldRegCacheItemsTotal
@@ -167,7 +167,7 @@ static CorNode* entityRetrieve(char** attrsV)
 
   CorNode* entityP = corRest.out.responseTree;
 
-  ldEntityToApi(entityP, &corRest.kalloc);
+  ldEntityToApiTimesKept(entityP, &corRest.kalloc);
   outReset(headerCount);
 
   return entityP;
@@ -201,10 +201,12 @@ static char** attrNamesOf(CorNode* attrsP)
 
 // -----------------------------------------------------------------------------
 //
-// sysTimesToStore - a kept sub-attribute's createdAt and modifiedAt as the store keeps them, epoch nanoseconds: the
-//                   entity they come from was made API form (ldEntityToApi, ISO text), and the store takes a time
-//                   it does not recognise for no time - the write then stamped a second pair beside them. A
-//                   sub-attribute stored with such a second pair keeps its first one, its own: the rest is dropped.
+// sysTimesToStore - a kept sub-attribute's createdAt and modifiedAt, once each, as the store keeps them (epoch
+//                   nanoseconds). The entity they come from was read with its times kept (ldEntityToApiTimesKept):
+//                   the write keeps them as they are (ISO text was up to 999 ns off - no longer the entity's createdAt,
+//                   so stored beside it). A sub-attribute stored before with repeated pairs - a time as ISO text, the
+//                   write's beside it, one more per update - keeps its first one, its own, made a time: the rest is
+//                   dropped.
 //
 static void sysTimesToStore(CorNode* subAttrP)
 {
@@ -558,7 +560,7 @@ static bool attrsUpdateHook(void* ctxP, CorNode* storedP, CorNode* attrsP)
 
   CorNode* entityP = corTreeClone(corRest.kallocP, storedP);   // the routine goes on with storedP as it is
 
-  ldEntityToApi(entityP, &corRest.kalloc);
+  ldEntityToApiTimesKept(entityP, &corRest.kalloc);
 
   cP->write = (cP->one == true) ? oneAttrCheck(cP, entityP, attrsP) : attrsClassify(cP->mode, entityP, attrsP, cP->resultP);
 
@@ -1454,7 +1456,7 @@ static bool batchUpdateHook(void* ctxP, CorNode* storedP, CorNode* fragP)
   CorNode*    entityP = corTreeClone(corRest.kallocP, storedP);   // the routine goes on with storedP as it is
   V2AttrsMode mode    = (action == V2ActionUpdate) ? V2AttrsUpdate : (action == V2ActionAppend) ? V2AttrsUpsert : V2AttrsAppend;
 
-  ldEntityToApi(entityP, &corRest.kalloc);
+  ldEntityToApiTimesKept(entityP, &corRest.kalloc);
 
   cP->resultV[ix].written = attrsClassify(mode, entityP, fragP, &cP->resultV[ix]);
 

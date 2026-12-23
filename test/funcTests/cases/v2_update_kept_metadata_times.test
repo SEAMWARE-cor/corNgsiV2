@@ -6,7 +6,7 @@
 #
 # A metadata an NGSIv2 update does not name is kept - and kept as it is: the sub-attribute's createdAt and
 # modifiedAt (NGSI-LD's sysAttrs) stay the ones it had, once each. Every route that keeps metadata: POST and PATCH
-# /attrs, PUT /attrs/{attr}, POST /op/update (update).
+# /attrs, PUT /attrs/{attr}, POST /op/update (update), PUT /attrs/{attr}/value.
 #
 # The JSON a broker answers is read member by member (object_pairs_hook): a member twice is shown twice, where a
 # JSON parser keeps the last one only.
@@ -44,7 +44,7 @@ acc = json.load(sys.stdin)["t"]["acc"]
 json.dump({ "createdAt": acc["createdAt"], "modifiedAt": acc["modifiedAt"] }, open(sys.argv[1], "w"))' "$V2_TEST_DIR/acc.saved"
 }
 
-for e in E1 E2 E3 E4; do
+for e in E1 E2 E3 E4 E5; do
   v2Post entities '{ "id": "urn:ngsi-ld:T:'$e'", "type": "T", "t": { "type": "Number", "value": 1, "metadata": { "acc": { "type": "Number", "value": 0.5 } } } }' > /dev/null
 done
 sleep 0.01   # the updates' time is not the creation's
@@ -84,6 +84,14 @@ accTimes urn:ngsi-ld:T:E4
 echo
 echo
 
+echo "05. PUT /attrs/t/value: t's value replaced, acc kept - its times too"
+echo "====================================================================="
+accSave urn:ngsi-ld:T:E5
+v2Send PUT 'entities/urn:ngsi-ld:T:E5/attrs/t/value' '2' 'Content-Type: text/plain'
+accTimes urn:ngsi-ld:T:E5
+echo
+echo
+
 
 --TEARDOWN--
 brokerStop
@@ -115,6 +123,14 @@ modifiedAt kept
 
 04. POST /op/update (update): t updated, acc kept - its times too
 =================================================================
+204
+acc members: type value createdAt modifiedAt
+createdAt kept
+modifiedAt kept
+
+
+05. PUT /attrs/t/value: t's value replaced, acc kept - its times too
+=====================================================================
 204
 acc members: type value createdAt modifiedAt
 createdAt kept
