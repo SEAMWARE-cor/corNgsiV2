@@ -34,6 +34,7 @@
 //
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
+#include <ctype.h>                                      // tolower
 #include <string.h>                                     // strcmp, strncmp, strlen, memcpy, memset, strchr, strstr
 #include <strings.h>                                    // strcasecmp
 
@@ -755,20 +756,21 @@ static CorNode* referencesOf(Macros* macrosP, CorNode* referencesTplP, CorLdCont
 
 // -----------------------------------------------------------------------------
 //
-// customRender - one custom notification (x-ngsiv2-httpCustom, x-ngsiv2-mqttCustom), of one entity (NGSIv2 normalized,
+// customRender - one custom notification (x-ngsiv2-httpCustom, -mqttCustom, -kafkaCustom), of one entity (NGSIv2 normalized,
 //                compacted)
 //
 // payload: the text, text/plain (null: no body; "": as none); json: the JSON, application/json - the Ngsiv2-AttrsFormat of both
 // "custom". Else the notification of the format (subscriptionId + data, the entity alone for a simplified one), the
 // entity patched by ngsi when there is one. The headers of the template over NGSIv2's own (a Content-Type in them is
-// the body's); qs added to the URL - the template's url, else the endpoint's uri; method and timeout. MQTT: the topic
-// rendered, in the endpoint's uri. contextReferences: the entities its items name, in the macros' context.
+// the body's); qs added to the URL - the template's url, else the endpoint's uri; method and timeout. MQTT and Kafka: the topic
+// rendered (Kafka: the key too), in the endpoint's uri. contextReferences: the entities its items name, in the macros' context.
 //
 static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* entityP, CorNode* macroEntityP, CorLdContext* contextP, const char* tenant, const char* servicePath, char** attrsV, CorAlloc* allocP)
 {
-  bool        mqtt        = (itemP->v2HttpCustom == NULL);                  // x-ngsiv2-mqttCustom
-  CorNode*    hcP         = (mqtt == false) ? itemP->v2HttpCustom : itemP->v2MqttCustom;
-  CorNode*    topicP      = (mqtt == true) ? corTreeLookup(hcP, "topic") : NULL;
+  bool        kafka       = (itemP->v2KafkaCustom != NULL);
+  CorNode*    hcP         = (kafka == true) ? itemP->v2KafkaCustom : (itemP->v2HttpCustom != NULL) ? itemP->v2HttpCustom : itemP->v2MqttCustom;
+  CorNode*    topicP      = (itemP->v2HttpCustom == NULL) ? corTreeLookup(hcP, "topic") : NULL;     // MQTT, Kafka
+  CorNode*    keyP        = (kafka == true) ? corTreeLookup(hcP, "key") : NULL;
   CorNode*    urlP        = corTreeLookup(hcP, "url");
   CorNode*    headersP    = corTreeLookup(hcP, "headers");
   CorNode*    qsP         = corTreeLookup(hcP, "qs");
@@ -857,7 +859,17 @@ static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* en
     {
       const char* value = macroText(&macros, hP->value.s);
 
-      if (strcasecmp(hP->name, "Content-Type") == 0)
+      if (kafka == true)                                       // names in lowercase, as Orion; Content-Type a header as any
+      {
+        int   len  = strlen(hP->name);
+        char* name = corAlloc(allocP, len + 1);
+
+        for (int ix = 0; ix <= len; ix++)
+          name[ix] = tolower((unsigned char) hP->name[ix]);
+
+        headerSet(bodyP, name, value);
+      }
+      else if (strcasecmp(hP->name, "Content-Type") == 0)
       {
         if (value[0] != 0)
           bodyP->contentType = value;
@@ -870,7 +882,10 @@ static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* en
   //
   // Where and how
   //
-  if (topicP != NULL)      // MQTT: the endpoint's uri with the topic rendered - mqtt[s]://[user[:passwd]@]host[:port]/<topic>
+  if (keyP != NULL)
+    bodyP->key = macroText(&macros, keyP->value.s);
+
+  if (topicP != NULL)      // MQTT, Kafka: the endpoint's uri with the topic rendered - mqtt[s]://[user[:passwd]@]host[:port]/<topic>
   {
     const char* uri    = itemP->endpointUri;
     const char* hostP  = strstr(uri, "://");
@@ -1036,7 +1051,7 @@ static void notifyProjection(LdSubCacheItem* itemP, CorLdContext* contextP, V2Pr
 int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, LdNotifyBody** bodyVP, CorAlloc* allocP)
 {
   LdFormat     format      = itemP->format;
-  bool         custom      = (itemP->v2HttpCustom != NULL) || (itemP->v2MqttCustom != NULL);
+  bool         custom      = (itemP->v2HttpCustom != NULL) || (itemP->v2MqttCustom != NULL) || (itemP->v2KafkaCustom != NULL);
   bool         simplified  = (format == LdFormatV2SimplifiedNormalized) || (format == LdFormatV2SimplifiedKeyValues);
   bool         keyValues   = (custom == false) && ((format == LdFormatV2KeyValues) || (format == LdFormatV2SimplifiedKeyValues) || (format == LdFormatV2Values));
   const char*  attrsFormat = &ldFormatToString(format)[sizeof("x-ngsiv2-") - 1];
@@ -1210,7 +1225,8 @@ const char* v2NotifyCustomCheck(CorNode* hcP)
   if (hcP->type != CorObject)
     return "must be a JSON object";
 
-  bool mqtt   = (hcP->name != NULL) && (strcmp(hcP->name, "x-ngsiv2-mqttCustom") == 0);
+  bool kafka  = (hcP->name != NULL) && (strcmp(hcP->name, "x-ngsiv2-kafkaCustom") == 0);
+  bool mqtt   = (kafka == true) || ((hcP->name != NULL) && (strcmp(hcP->name, "x-ngsiv2-mqttCustom") == 0));   // a topic, no url
   int  bodies = 0;
   bool topic  = false;
 
@@ -1242,8 +1258,18 @@ const char* v2NotifyCustomCheck(CorNode* hcP)
           return "contextReferences: each item an object of two non-empty strings, id and type";
       }
     }
+    else if (kafka && (strcmp(name, "key") == 0))
+    {
+      if (memberP->type != CorString)
+        return "key must be a string";
+    }
+    else if (kafka && (strcmp(name, "headers") == 0))
+    {
+      if ((memberP->type != CorObject) || (memberP->value.head == NULL) || (stringMembers(memberP) == false))
+        return "headers must be a non-empty object of strings";
+    }
     else if (mqtt && (strcmp(name, "payload") != 0) && (strcmp(name, "json") != 0) && (strcmp(name, "ngsi") != 0))
-      return "unknown member - topic, payload, json, ngsi, contextReferences";
+      return (kafka == true) ? "unknown member - topic, key, headers, payload, json, ngsi, contextReferences" : "unknown member - topic, payload, json, ngsi, contextReferences";
     else if (strcmp(name, "url") == 0)
     {
       if ((memberP->type != CorString) || ((strncmp(memberP->value.s, "http://", 7) != 0) && (strncmp(memberP->value.s, "https://", 8) != 0)))

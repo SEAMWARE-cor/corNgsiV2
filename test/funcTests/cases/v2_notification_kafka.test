@@ -1,0 +1,159 @@
+#
+# FILE            v2_notification_kafka.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# NGSIv2's kafka and kafkaCustom on /v2/subscriptions, as Orion has them: the message is the NGSIv2 notification alone,
+# with the headers Fiware-Service, Fiware-ServicePath and Ngsiv2-AttrsFormat, and no key unless the subscription gives
+# one. kafkaCustom: macros in topic, key, headers and payload; its headers' names in lowercase. The NGSI-LD endpoint is
+# kafka://host:port/<topic> with the rest in notifierInfo; a GET shows the password as *****.
+# The Kafka server is coraine's test/funcTests/tools/kafkaMock.c.
+#
+--NAME--
+ngsiv2 - kafka and kafkaCustom on /v2/subscriptions
+
+--TAGS--
+ngsiv2 subscription notification kafka
+
+--INIT--
+mkdir -p "$V2_TEST_DIR"
+gcc -o "$V2_TEST_DIR/kafkaMock" "${CORAINE:-$V2_REPO/../coraine}/test/funcTests/tools/kafkaMock.c" -lrdkafka -lpthread
+"$V2_TEST_DIR/kafkaMock" "$V2_TEST_DIR/kafka.servers" "$V2_TEST_DIR/kafka.messages" plain room-R1 > /dev/null 2>&1 &
+echo $! > "$V2_TEST_DIR/kafka.pid"
+for i in $(seq 1 100); do [ -s "$V2_TEST_DIR/kafka.servers" ] && break; sleep 0.05; done
+brokerStart --bridges kafka
+
+--RUN--
+K=$(cat "$V2_TEST_DIR/kafka.servers")
+MSG="$V2_TEST_DIR/kafka.messages"
+
+masked() {
+  sed -E 's/"subscriptionId":"[^"]*"/"subscriptionId":"S"/; s|kafka://[0-9.:]+|kafka://KAFKA|'
+}
+
+# messagesWait <n> - until n messages are there (5 s at most)
+messagesWait() {
+  for i in $(seq 1 100); do [ "$(grep -c '^topic: ' "$MSG")" -ge "$1" ] && break; sleep 0.05; done
+}
+
+# postSub <notification's transport> [entity type] - POST /v2/subscriptions: the status, or the error; the id in SUB_ID
+postSub() {
+  curl -s -D "$V2_TEST_DIR/post.h" -o "$V2_TEST_DIR/post.b" -X POST "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' \
+       -d '{ "subject": { "entities": [ { "idPattern": ".*", "type": "'"${2:-Room}"'" } ] }, "notification": { '"$1"' } }'
+  head -1 "$V2_TEST_DIR/post.h" | awk '{print $2}'
+  [ -s "$V2_TEST_DIR/post.b" ] && python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["description"])' "$V2_TEST_DIR/post.b"
+  SUB_ID=$(grep -i '^Location:' "$V2_TEST_DIR/post.h" | tr -d '\r' | sed 's|.*/||')
+}
+
+echo "01. kafka: a subscription to topic plain - as NGSI-LD, and as GET /v2/subscriptions shows it"
+echo "============================================================================================"
+postSub '"kafka": { "url": "kafka://'$K'", "topic": "plain" }'
+S1=$SUB_ID
+curl -s "localhost:$V2_PORT/ngsi-ld/v1/subscriptions/urn:ngsi-ld:Subscription:$S1" | jq -c .notification.endpoint | masked
+curl -s "localhost:$V2_PORT/v2/subscriptions/$S1" | jq -c .notification.kafka | masked
+echo
+echo
+
+
+echo "02. An entity created: one message, NGSIv2's notification and headers, no key"
+echo "============================================================================="
+curl -s -o /dev/null -w '%{http_code}\n' "localhost:$V2_PORT/v2/entities" -H 'Content-Type: application/json' -d '{ "id": "urn:ngsi-ld:Room:R0", "type": "Room", "temperature": { "value": 20 } }'
+messagesWait 1
+masked < "$MSG"
+
+
+echo "03. kafkaCustom: topic, key, a header and the payload with macros"
+echo "================================================================="
+curl -s -o /dev/null -w '%{http_code}\n' -X DELETE "localhost:$V2_PORT/v2/subscriptions/$S1"
+postSub '"kafkaCustom": { "url": "kafka://'$K'", "topic": "room-${name}", "key": "k-${name}", "headers": { "X-Temp": "${temperature}" }, "payload": "T=${temperature}" }' Hall
+S2=$SUB_ID
+curl -s "localhost:$V2_PORT/ngsi-ld/v1/subscriptions/urn:ngsi-ld:Subscription:$S2" | jq -c .notification.endpoint | masked
+curl -s "localhost:$V2_PORT/v2/subscriptions/$S2" | jq -c .notification.kafkaCustom | masked
+curl -s -o /dev/null -w '%{http_code}\n' "localhost:$V2_PORT/v2/entities" -H 'Content-Type: application/json' -d '{ "id": "urn:ngsi-ld:Hall:H1", "type": "Hall", "name": { "value": "R1" }, "temperature": { "value": 21 } }'
+messagesWait 2
+awk '/^topic: /{ n++ } n > 1' "$MSG" | masked
+
+
+echo "04. key, user, passwd, saslMechanism: in notifierInfo; the password not shown; SASL_SSL the default"
+echo "==================================================================================================="
+postSub '"kafka": { "url": "kafka://k1:9092,k2:9092", "topic": "t", "key": "line-7", "user": "kz", "passwd": "p@ss:/w", "saslMechanism": "SCRAM-SHA-256" }' Other
+curl -s "localhost:$V2_PORT/ngsi-ld/v1/subscriptions/urn:ngsi-ld:Subscription:$SUB_ID" | jq -c .notification.endpoint
+curl -s "localhost:$V2_PORT/v2/subscriptions/$SUB_ID" | jq -c .notification.kafka
+echo
+echo
+
+
+echo "05. What is refused"
+echo "==================="
+postSub '"kafka": { "topic": "t" }'
+postSub '"kafka": { "url": "kafka://k1:9092/t", "topic": "t" }'
+postSub '"kafka": { "url": "kafka://k1:9092", "topic": "a/b" }'
+postSub '"kafka": { "url": "kafka://k1:9092", "topic": "t", "user": "kz" }'
+postSub '"kafka": { "url": "kafka://k1:9092", "topic": "t", "user": "kz", "passwd": "x" }'
+postSub '"kafka": { "url": "kafka://k1:9092", "topic": "t", "headers": { "a": "b" } }'
+postSub '"kafkaCustom": { "url": "kafka://k1:9092", "topic": "t", "headers": {} }'
+echo
+echo
+
+
+--TEARDOWN--
+brokerStop
+pidStop "$V2_TEST_DIR/kafka.pid"
+
+--EXPECT--
+01. kafka: a subscription to topic plain - as NGSI-LD, and as GET /v2/subscriptions shows it
+============================================================================================
+201
+{"uri":"kafka://KAFKA/plain"}
+{"url":"kafka://KAFKA","topic":"plain"}
+
+
+02. An entity created: one message, NGSIv2's notification and headers, no key
+=============================================================================
+201
+topic: plain
+key: none
+header: Fiware-ServicePath: /
+header: Ngsiv2-AttrsFormat: normalized
+value: {"subscriptionId":"S","data":[{"id":"urn:ngsi-ld:Room:R0","type":"Room","temperature":{"type":"Number","value":20,"metadata":{}}}]}
+
+03. kafkaCustom: topic, key, a header and the payload with macros
+=================================================================
+204
+201
+{"uri":"kafka://KAFKA/room-","x-ngsiv2-kafkaCustom":{"headers":{"X-Temp":"${temperature}"},"payload":"T=${temperature}","topic":"room-${name}","key":"k-${name}"}}
+{"url":"kafka://KAFKA","topic":"room-${name}","headers":{"X-Temp":"${temperature}"},"payload":"T=${temperature}","key":"k-${name}"}
+201
+topic: room-R1
+key: k-R1
+header: Fiware-ServicePath: /
+header: Ngsiv2-AttrsFormat: custom
+header: x-temp: 21
+value: T=21
+
+04. key, user, passwd, saslMechanism: in notifierInfo; the password not shown; SASL_SSL the default
+===================================================================================================
+201
+{"uri":"kafka://k1:9092,k2:9092/t","notifierInfo":[{"key":"Kafka-Key","value":"line-7"},{"key":"Kafka-User","value":"kz"},{"key":"Kafka-Password","value":"***"},{"key":"Kafka-SASL-Mechanism","value":"SCRAM-SHA-256"},{"key":"Kafka-Security-Protocol","value":"SASL_SSL"}]}
+{"url":"kafka://k1:9092,k2:9092","topic":"t","key":"line-7","user":"kz","passwd":"*****","saslMechanism":"SCRAM-SHA-256","securityProtocol":"SASL_SSL"}
+
+
+05. What is refused
+===================
+400
+notification.kafka needs url and topic
+400
+notification.kafka.url 'kafka://k1:9092/t' must be kafka://host[:port][,host[:port]]
+400
+'notification.endpoint.uri' must be kafka://host[:port][,host[:port]]/topic - a topic is 1-249 of A-Z a-z 0-9 . _ -
+400
+notification.kafka: user and passwd go together
+400
+notification.kafka.saslMechanism is mandatory with user and passwd
+400
+notification.kafka: unknown member /headers/
+400
+'notification.endpoint.x-ngsiv2-kafkaCustom': headers must be a non-empty object of strings
+
+

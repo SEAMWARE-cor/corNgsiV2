@@ -169,6 +169,8 @@ notification; 204. `DELETE` 204.
 | `notification.httpCustom` | `endpoint.uri` and `endpoint.x-ngsiv2-httpCustom`; a `url` with macros goes in the template, the uri is its `scheme://host/` |
 | `notification.mqtt` (`url`, `topic`, `qos`, `retain`, `user`, `passwd`) | `endpoint.uri` `mqtt[s]://[user[:passwd]@]host:port/<topic>`, `notifierInfo` `MQTT-QoS`, `MQTT-Version` `mqtt3.1.1`, and for `retain` true `MQTT-Retain` `true` (an extension key of the MQTT bridge) |
 | `notification.mqttCustom` (the same, and `payload`, `json`, `ngsi`) | the same endpoint, its uri's topic the topic up to its first macro, and `endpoint.x-ngsiv2-mqttCustom`: `topic` and the payload template - each notification is published to the topic rendered for its entity |
+| `notification.kafka` (`url`, `topic`, `key`, `user`, `passwd`, `saslMechanism`, `securityProtocol`) | `endpoint.uri` `kafka://host:port[,host:port]/<topic>`, `notifierInfo` `Kafka-Key`, `Kafka-User`, `Kafka-Password`, `Kafka-SASL-Mechanism`, `Kafka-Security-Protocol` (`SASL_SSL` when not given). Needs `--bridges kafka` |
+| `notification.kafkaCustom` (the same, and `headers`, `payload`, `json`, `ngsi`) | the same endpoint, its uri's topic the topic up to its first macro (`_` when it starts with one), and `endpoint.x-ngsiv2-kafkaCustom`: `topic`, `key`, `headers` and the payload template, rendered for each notification |
 | `attrs`, `exceptAttrs` | `notification.attributes`, `notification.omit` |
 | `attrsFormat` (default `normalized`) | `notification.format` `x-ngsiv2-<attrsFormat>` |
 | `metadata`, `onlyChangedAttrs`, `covered` | `x-ngsiv2-metadata`, `x-ngsiv2-onlyChangedAttrs`, `x-ngsiv2-covered` |
@@ -178,7 +180,7 @@ notification; 204. `DELETE` 204.
 
 `GET` converts back: `status` is `active`, `inactive` (NGSI-LD's `paused` or `stopped`), `oneshot` or `expired`; the
 `q` without the service path's `!scope`; `coords` as `lat,lon` pairs separated by `;` (a `geo:box` was stored as its
-polygon and reads as one); an MQTT password as `*****`; `alterationTypes` left out when they are the default
+polygon and reads as one); an MQTT or Kafka password as `*****`; `alterationTypes` left out when they are the default
 (`entityCreate`, `entityChange`); `timesSent`, `lastNotification`, `lastSuccess`, `lastFailure` as the broker counts
 them.
 
@@ -231,7 +233,7 @@ kept as it was sent - a core term typed `@json`, its names never expanded - and 
 | `timeout` | milliseconds, over the endpoint's `timeout` |
 
 `payload`, `json` and `ngsi` are one of them; none of them: the format's notification. The macros, in `url`, `qs`
-and `headers` values, `payload`, and the strings of `json` and `ngsi` (and an MQTT custom notification's `topic`),
+and `headers` values, `payload`, and the strings of `json` and `ngsi` (and an MQTT or Kafka custom notification's `topic`, a Kafka one's `key`),
 are `${<JEXL expression>}`. Its identifiers: `id`, `type`, `service`, `servicePath`, `authToken` (none: empty),
 each attribute (its value), and `metadata` (`metadata.<attribute>.<metadata>`: a metadata's value; previousValue
 too, when the subscription's `metadata` names it) - of the whole entity, whatever `attrs`, `metadata` and
@@ -239,7 +241,7 @@ too, when the subscription's `metadata` names it) - of the whole entity, whateve
 attribute named `temperature-basic` too. In a text, a string as it is, any other value as JSON, nothing for an
 undefined one.
 
-`contextReferences` (in `httpCustom` and `mqttCustom`): an array of `{ "id": ..., "type": ... }`, two non-empty
+`contextReferences` (in `httpCustom`, `mqttCustom` and `kafkaCustom`): an array of `{ "id": ..., "type": ... }`, two non-empty
 strings, macros in both - evaluated on the entity notified, without `contextReferences`. Each notification reads
 the entities they name (the broker's local store, the notification's tenant; `ldNotifyEntityRead`), and the macros'
 context gets `contextReferences`: an array, an item per reference in its order - the entity, keyValues (`id`, `type`,
