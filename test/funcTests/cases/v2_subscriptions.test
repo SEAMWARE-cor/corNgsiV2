@@ -509,7 +509,7 @@ Content-Type: application/json
 }
 400
 {
-  "description": "notification needs one of http, httpCustom, mqtt, mqttCustom",
+  "description": "notification needs one of http, httpCustom, mqtt, mqttCustom, kafka, kafkaCustom",
   "error": "BadRequest"
 }
 400

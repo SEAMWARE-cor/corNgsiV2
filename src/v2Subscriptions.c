@@ -33,6 +33,7 @@
 //
 #include <stdbool.h>                                     // bool
 #include <string.h>                                      // strcmp, strncmp, strchr, strstr, strlen, memcpy
+#include <strings.h>                                     // strcasecmp
 #include <stdio.h>                                       // snprintf
 
 #include "corTree/CorNode.h"                             // CorNode
@@ -664,6 +665,158 @@ static CorNode* mqttEndpoint(CorNode* mqttP, bool custom)
 
 // -----------------------------------------------------------------------------
 //
+// infoAdd - { key, value } added to a notifierInfo array
+//
+static void infoAdd(CorNode* infoP, const char* key, const char* value)
+{
+  CorNode* pairP = corTreeObject(corRest.kallocP, NULL);
+
+  add(pairP, str("key", key));
+  add(pairP, str("value", value));
+  add(infoP, pairP);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// kafkaEndpoint - notification.kafka or (custom) kafkaCustom as the NGSI-LD Kafka endpoint: kafka://host[:port][,...]/<topic>
+//                 and notifierInfo Kafka-Key, Kafka-User, Kafka-Password, Kafka-SASL-Mechanism, Kafka-Security-Protocol.
+//                 kafkaCustom: its topic, key, headers and payload, json or ngsi the template x-ngsiv2-kafkaCustom - the
+//                 uri's topic is the topic up to its first macro ("_" when it starts with one)
+//
+static CorNode* kafkaEndpoint(CorNode* kafkaP, bool custom)
+{
+  const char* what      = (custom == true) ? "notification.kafkaCustom" : "notification.kafka";
+  const char* url       = NULL;
+  const char* topic     = NULL;
+  const char* key       = NULL;
+  const char* user      = NULL;
+  const char* passwd    = NULL;
+  const char* mechanism = NULL;
+  const char* protocol  = NULL;
+  CorNode*    templateP = corTreeObject(corRest.kallocP, "x-ngsiv2-kafkaCustom");
+
+  for (CorNode* memberP = kafkaP->value.head; memberP != NULL; memberP = memberP->next)
+  {
+    const char*  name = memberP->name;
+    const char** toP  = (strcmp(name, "url")              == 0) ? &url       :
+                        (strcmp(name, "topic")            == 0) ? &topic     :
+                        (strcmp(name, "key")              == 0) ? &key       :
+                        (strcmp(name, "user")             == 0) ? &user      :
+                        (strcmp(name, "passwd")           == 0) ? &passwd    :
+                        (strcmp(name, "saslMechanism")    == 0) ? &mechanism :
+                        (strcmp(name, "securityProtocol") == 0) ? &protocol  : NULL;
+
+    if (toP != NULL)
+    {
+      if ((toP == &key) && (memberP->type == CorNull))         // Orion's "no key", as leaving it out
+        continue;
+
+      if (isString(memberP, name) == false)
+        return NULL;
+
+      *toP = memberP->value.s;
+    }
+    else if ((custom == true) && ((strcmp(name, "payload") == 0) || (strcmp(name, "json") == 0) || (strcmp(name, "ngsi") == 0) ||
+                                   (strcmp(name, "headers") == 0) || (strcmp(name, "contextReferences") == 0)))
+      add(templateP, renamed(memberP, name));                  // checked by the broker (v2NotifyCustomCheck)
+    else
+    {
+      ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "%s: unknown member /%s/", what, name);
+      return NULL;
+    }
+  }
+
+  if ((url == NULL) || (topic == NULL))
+  {
+    badRequest("%s needs url and topic", what);
+    return NULL;
+  }
+
+  if ((strncmp(url, "kafka://", 8) != 0) || (url[8] == 0) || (strchr(&url[8], '/') != NULL))
+  {
+    ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "%s.url '%s' must be kafka://host[:port][,host[:port]]", what, url);
+    return NULL;
+  }
+
+  if ((user == NULL) != (passwd == NULL))
+  {
+    badRequest("%s: user and passwd go together", what);
+    return NULL;
+  }
+
+  if ((user != NULL) && (mechanism == NULL))
+  {
+    badRequest("%s.saslMechanism is mandatory with user and passwd", what);
+    return NULL;
+  }
+
+  if ((protocol != NULL) && (strcmp(protocol, "SASL_SSL") != 0) && (strcmp(protocol, "SASL_PLAINTEXT") != 0))
+  {
+    badRequest("%s.securityProtocol must be SASL_SSL or SASL_PLAINTEXT", what);
+    return NULL;
+  }
+
+  if (custom == true)                                          // the topic and the key rendered for each notification
+  {
+    const char* macroP = strstr(topic, "${");
+
+    add(templateP, str("topic", topic));
+
+    if (key != NULL)
+      add(templateP, str("key", key));
+
+    if (macroP == topic)
+      topic = "_";
+    else if (macroP != NULL)
+    {
+      int   n      = macroP - topic;
+      char* prefix = corAlloc(corRest.kallocP, n + 1);
+
+      memcpy(prefix, topic, n);
+      prefix[n] = 0;
+      topic     = prefix;
+    }
+  }
+
+  int   urlLen   = strlen(url);
+  int   topicLen = strlen(topic);
+  char* uri      = corAlloc(corRest.kallocP, urlLen + topicLen + 2);
+
+  memcpy(uri, url, urlLen);
+  uri[urlLen] = '/';
+  memcpy(&uri[urlLen + 1], topic, topicLen + 1);
+
+  CorNode* endpointP = corTreeObject(corRest.kallocP, "endpoint");
+  CorNode* infoP     = corTreeArray(corRest.kallocP, "notifierInfo");
+
+  if ((key != NULL) && (custom == false))
+    infoAdd(infoP, "Kafka-Key", key);
+
+  if (user != NULL)                                            // without a user Orion reads neither of the other two
+  {
+    infoAdd(infoP, "Kafka-User", user);
+    infoAdd(infoP, "Kafka-Password", passwd);
+    infoAdd(infoP, "Kafka-SASL-Mechanism", mechanism);
+    infoAdd(infoP, "Kafka-Security-Protocol", (protocol != NULL) ? protocol : "SASL_SSL");
+  }
+
+  add(endpointP, str("uri", uri));
+
+  if (infoP->value.head != NULL)
+    add(endpointP, infoP);
+
+  if (custom == true)
+    add(endpointP, templateP);
+
+  return endpointP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // httpEndpoint - notification.http or httpCustom as the NGSI-LD endpoint; custom: httpCustom - its members but url the
 //                template x-ngsiv2-httpCustom, its url too when it has macros (the endpoint's uri is then its
 //                scheme://host/)
@@ -773,12 +926,13 @@ static bool notificationToLd(CorNode* v2P, CorNode* ldP, bool patch)
   {
     const char* name = memberP->name;
 
-    if ((strcmp(name, "http") == 0) || (strcmp(name, "httpCustom") == 0) || (strcmp(name, "mqtt") == 0) || (strcmp(name, "mqttCustom") == 0))
+    if ((strcmp(name, "http") == 0) || (strcmp(name, "httpCustom") == 0) || (strcmp(name, "mqtt") == 0) || (strcmp(name, "mqttCustom") == 0) ||
+        (strcmp(name, "kafka") == 0) || (strcmp(name, "kafkaCustom") == 0))
     {
       if (memberP->type != CorObject)
         return badRequest("notification.%s must be a JSON object", name);
 
-      endpointP = (name[0] == 'm') ? mqttEndpoint(memberP, name[4] == 'C') : httpEndpoint(memberP, name[4] == 'C');
+      endpointP = (name[0] == 'k') ? kafkaEndpoint(memberP, name[5] == 'C') : (name[0] == 'm') ? mqttEndpoint(memberP, name[4] == 'C') : httpEndpoint(memberP, name[4] == 'C');
       if (endpointP == NULL)
         return false;
       ++endpoints;
@@ -839,7 +993,7 @@ static bool notificationToLd(CorNode* v2P, CorNode* ldP, bool patch)
   }
 
   if (endpoints != 1)
-    return badRequest("%s needs one of http, httpCustom, mqtt, mqttCustom", "notification");
+    return badRequest("%s needs one of http, httpCustom, mqtt, mqttCustom, kafka, kafkaCustom", "notification");
 
   if ((attrsP != NULL) && (exceptP != NULL))
     return badRequest("%s: attrs and exceptAttrs - one of them", "notification");
@@ -1147,7 +1301,53 @@ static void geoQToV2(CorNode* geoQP, CorNode* expressionP)
 
 // -----------------------------------------------------------------------------
 //
-// endpointToV2 - NGSI-LD's endpoint as NGSIv2's http, httpCustom, mqtt or mqttCustom (into v2NotifP); a password shown as
+// kafkaToV2 - NGSI-LD's Kafka endpoint as NGSIv2's kafka or kafkaCustom; the password shown as *****
+//
+static void kafkaToV2(CorNode* endpointP, const char* uri, CorNode* v2NotifP)
+{
+  CorNode*    tplP   = corTreeLookup(endpointP, "x-ngsiv2-kafkaCustom");
+  CorNode*    kafkaP = corTreeObject(corRest.kallocP, (tplP != NULL) ? "kafkaCustom" : "kafka");
+  CorNode*    topicP = (tplP != NULL) ? corTreeLookup(tplP, "topic") : NULL;
+  CorNode*    infoP  = corTreeLookup(endpointP, "notifierInfo");
+  const char* slashP = strchr(&uri[8], '/');
+  int         urlLen = (slashP != NULL) ? slashP - uri : (int) strlen(uri);
+  char*       url    = corAlloc(corRest.kallocP, urlLen + 1);
+
+  memcpy(url, uri, urlLen);
+  url[urlLen] = 0;
+
+  add(kafkaP, str("url", url));
+  add(kafkaP, str("topic", (topicP != NULL) ? topicP->value.s : (slashP != NULL) ? slashP + 1 : ""));
+
+  for (CorNode* pairP = (infoP != NULL) ? infoP->value.head : NULL; pairP != NULL; pairP = pairP->next)
+  {
+    CorNode* keyP   = corTreeLookup(pairP, "key");
+    CorNode* valueP = corTreeLookup(pairP, "value");
+
+    if ((keyP == NULL) || (valueP == NULL) || (keyP->type != CorString) || (valueP->type != CorString))
+      continue;
+
+    if      (strcasecmp(keyP->value.s, "Kafka-Key")               == 0) add(kafkaP, str("key",              valueP->value.s));
+    else if (strcasecmp(keyP->value.s, "Kafka-User")              == 0) add(kafkaP, str("user",             valueP->value.s));
+    else if (strcasecmp(keyP->value.s, "Kafka-Password")          == 0) add(kafkaP, str("passwd",           "*****"));
+    else if (strcasecmp(keyP->value.s, "Kafka-SASL-Mechanism")    == 0) add(kafkaP, str("saslMechanism",    valueP->value.s));
+    else if (strcasecmp(keyP->value.s, "Kafka-Security-Protocol") == 0) add(kafkaP, str("securityProtocol", valueP->value.s));
+  }
+
+  for (CorNode* memberP = (tplP != NULL) ? tplP->value.head : NULL; memberP != NULL; memberP = memberP->next)
+  {
+    if (strcmp(memberP->name, "topic") != 0)
+      add(kafkaP, renamed(memberP, memberP->name));
+  }
+
+  add(v2NotifP, kafkaP);
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// endpointToV2 - NGSI-LD's endpoint as NGSIv2's http, httpCustom, mqtt, mqttCustom, kafka or kafkaCustom (into v2NotifP); a password shown as
 //                *****
 //
 static void endpointToV2(CorNode* endpointP, CorNode* v2NotifP)
@@ -1160,6 +1360,12 @@ static void endpointToV2(CorNode* endpointP, CorNode* v2NotifP)
     return;
 
   const char* uri = uriP->value.s;
+
+  if (strncmp(uri, "kafka://", 8) == 0)
+  {
+    kafkaToV2(endpointP, uri, v2NotifP);
+    return;
+  }
 
   if (strncmp(uri, "mqtt", 4) == 0)
   {

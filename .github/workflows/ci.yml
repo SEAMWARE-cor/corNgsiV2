@@ -25,7 +25,7 @@ jobs:
     # TODO: move the tag with coraine's.
     #
     container:
-      image: quay.io/seamware/coraine-ci:2026-12-12-2021eb7
+      image: quay.io/seamware/coraine-ci:2026-12-27-db7584b
 
     #
     # coraine's MongoDB: a one-member replica set (an image whose content is the --replSet command line,
