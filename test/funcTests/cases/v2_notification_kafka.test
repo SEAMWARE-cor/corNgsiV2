@@ -19,6 +19,7 @@ ngsiv2 subscription notification kafka
 --INIT--
 mkdir -p "$V2_TEST_DIR"
 gcc -o "$V2_TEST_DIR/kafkaMock" "${CORAINE:-$V2_REPO/../coraine}/test/funcTests/tools/kafkaMock.c" -lrdkafka -lpthread
+rm -f "$V2_TEST_DIR/kafka.servers" "$V2_TEST_DIR/kafka.messages"                       # an earlier run's: its port is not this one's
 "$V2_TEST_DIR/kafkaMock" "$V2_TEST_DIR/kafka.servers" "$V2_TEST_DIR/kafka.messages" plain room-R1 > /dev/null 2>&1 &
 echo $! > "$V2_TEST_DIR/kafka.pid"
 for i in $(seq 1 100); do [ -s "$V2_TEST_DIR/kafka.servers" ] && break; sleep 0.05; done
