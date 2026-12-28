@@ -22,9 +22,10 @@ brokerStart --bridges mqtt
 receiverStart
 
 --RUN--
-# masked - the broker's subscription ids as <subId>, the times of its notifications (lastNotification, lastSuccess) as <time>
+# masked - the broker's subscription ids as <subId>, the times of its notifications (lastNotification, lastSuccess) as <time>,
+#          the receiver's port as <port>
 masked() {
-  sed -E 's/[0-9a-f]{8}:[0-9]{4}/<subId>/g; /"last(Notification|Success|Failure)"/s/20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z/<time>/'
+  sed -E 's/[0-9a-f]{8}:[0-9]{4}/<subId>/g; s/localhost:'"$V2_RCV_PORT"'/localhost:<port>/; /"last(Notification|Success|Failure)"/s/20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z/<time>/'
 }
 
 # member <name> - the member of the JSON body (after the status and headers) v2Get prints
@@ -191,7 +192,7 @@ Content-Type: application/json
     "covered": false,
     "http": {
       "timeout": 2000,
-      "url": "http://localhost:19128/notify"
+      "url": "http://localhost:<port>/notify"
     },
     "maxFailsLimit": 3,
     "metadata": [
@@ -250,7 +251,7 @@ Content-Type: application/json
     ],
     "endpoint": {
       "timeout": 2000,
-      "uri": "http://localhost:19128/notify"
+      "uri": "http://localhost:<port>/notify"
     },
     "format": "x-ngsiv2-keyValues",
     "x-ngsiv2-metadata": [
@@ -313,7 +314,7 @@ Content-Type: application/json
         "X-T": "${temperature}"
       },
       "method": "PUT",
-      "url": "http://localhost:19128/room/${id}"
+      "url": "http://localhost:<port>/room/${id}"
     },
     "onlyChangedAttrs": false
   },
@@ -345,13 +346,13 @@ Content-Type: application/json
   "id": "urn:ngsi-ld:Subscription:<subId>",
   "notification": {
     "endpoint": {
-      "uri": "http://localhost:19128/",
+      "uri": "http://localhost:<port>/",
       "x-ngsiv2-httpCustom": {
         "headers": {
           "X-T": "${temperature}"
         },
         "method": "PUT",
-        "url": "http://localhost:19128/room/${id}"
+        "url": "http://localhost:<port>/room/${id}"
       }
     },
     "format": "x-ngsiv2-values",
@@ -449,7 +450,7 @@ Content-Type: application/json
     "attrsFormat": "normalized",
     "covered": false,
     "http": {
-      "url": "http://localhost:19128/notify"
+      "url": "http://localhost:<port>/notify"
     },
     "lastNotification": "<time>",
     "lastSuccess": "<time>",

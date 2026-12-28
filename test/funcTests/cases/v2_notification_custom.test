@@ -52,7 +52,7 @@ echo
 
 echo "02. GET C1 - the template as it was sent, names and macros verbatim"
 echo "==================================================================="
-curl -s "localhost:$V2_PORT/ngsi-ld/v1/subscriptions/urn:ngsi-ld:Subscription:C1" | python3 -c 'import sys, json; print(json.dumps(json.load(sys.stdin)["notification"], indent=2, sort_keys=True))'
+curl -s "localhost:$V2_PORT/ngsi-ld/v1/subscriptions/urn:ngsi-ld:Subscription:C1" | python3 -c 'import sys, json; print(json.dumps(json.load(sys.stdin)["notification"], indent=2, sort_keys=True))' | sed "s/localhost:$V2_RCV_PORT/localhost:<port>/"
 echo
 echo
 
@@ -122,7 +122,7 @@ echo
 ===================================================================
 {
   "endpoint": {
-    "uri": "http://localhost:19128/notify",
+    "uri": "http://localhost:<port>/notify",
     "x-ngsiv2-httpCustom": {
       "headers": {
         "Fiware-ServicePath": "",
@@ -135,7 +135,7 @@ echo
         "t": "${temperature}"
       },
       "timeout": 2000,
-      "url": "http://localhost:19128/c1/${id}"
+      "url": "http://localhost:<port>/c1/${id}"
     }
   },
   "format": "x-ngsiv2-normalized"
