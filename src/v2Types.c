@@ -375,7 +375,8 @@ static CorNode* typeBody(V2Type* typeP, bool withName, bool attrDetail)
   if (withName == true)
     corTreeChildAdd(bodyP, corTreeString(corRest.kallocP, "type", typeP->name));
 
-  qsort(typeP->attrV, typeP->attrN, sizeof(V2Attr), attrCompare);
+  if (typeP->attrN > 0)
+    qsort(typeP->attrV, typeP->attrN, sizeof(V2Attr), attrCompare);
 
   for (int ix = 0; ix < typeP->attrN; ix++)
   {
@@ -453,7 +454,8 @@ bool v2GetTypes(void)
   if (ok == false)
     return true;
 
-  qsort(types.typeV, types.n, sizeof(V2Type), typeCompare);
+  if (types.n > 0)
+    qsort(types.typeV, types.n, sizeof(V2Type), typeCompare);
 
   if (v2OptionIs("count"))
     v2CountHeader(types.n);
