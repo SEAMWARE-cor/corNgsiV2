@@ -69,7 +69,7 @@ bool v2NumberParse(const char* s, int len, double* valueP, bool* jsonP)
   int  fraction = 0;
   bool point    = false;
   bool plus     = (len > 0) && (s[0] == '+');
-  char buf[64];
+  char buf[352];                                           // DBL_MAX has 309 digits
 
   if ((len <= 0) || (len >= (int) sizeof(buf)))
     return false;
