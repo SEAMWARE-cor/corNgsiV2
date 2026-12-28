@@ -8,6 +8,7 @@
 //
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
+#include <stdio.h>                                      // snprintf
 #include <string.h>                                     // strcmp, strlen, memcpy, strchr
 #include <strings.h>                                    // strcasecmp
 
@@ -279,4 +280,21 @@ void v2ScopeCheck(void)
 
   if (v2ScopeIn(corRest.out.responseTree) == false)
     corRest.out.responseTree = NULL;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2CountHeader -
+//
+void v2CountHeader(int n)
+{
+  char* countBuf = corAlloc(corRest.kallocP, 16);
+
+  snprintf(countBuf, 16, "%d", n);
+
+  corRest.out.headerV[corRest.out.headerCount].key   = (char*) "Fiware-Total-Count";
+  corRest.out.headerV[corRest.out.headerCount].value = countBuf;
+  corRest.out.headerCount++;
 }

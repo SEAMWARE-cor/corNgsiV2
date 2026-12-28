@@ -1,0 +1,98 @@
+#
+# FILE            v2_values.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# options=values and unique: an entity as the array of its attributes' values, several as an array of such arrays - without
+# attrs in the entity's own order, with attrs in that one's, null for what an entity has not. The member names inside a value
+# are as they were written, in every representation.
+#
+--NAME--
+ngsiv2 - options=values and unique, one entity and several
+
+--TAGS--
+ngsiv2 retrieve query options
+
+--INIT--
+brokerStart
+
+--RUN--
+R1=urn:ngsi-ld:Room:R1
+
+v2Step "01. Three rooms - R3's values are those of R2"
+v2Line POST entities '{ "id": "'$R1'", "type": "Room", "temperature": { "value": 21 }, "size": { "value": { "w.idth": 3, "sides": [ 1, { "deep": 2 } ] } }, "tags": { "value": [ { "k": "a" }, [ { "k": "b" }, 5 ] ] } }'
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "temperature": { "value": 22 }, "copy": { "value": 22 }, "name": { "value": "two" } }'
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:R3", "type": "Room", "temperature": { "value": 22 }, "copy": { "value": 22 }, "name": { "value": "two" } }'
+
+
+v2Step "02. One entity: values, unique (a value once), keyValues beside them - the names inside the values the same"
+v2Line GET "entities/$R1?options=keyValues"
+v2Line GET "entities/$R1?options=values"
+v2Line GET "entities/$R1/attrs?options=values"
+v2Line GET entities/urn:ngsi-ld:Room:R2?options=values
+v2Line GET entities/urn:ngsi-ld:Room:R2?options=unique
+
+
+v2Step "03. Several, without attrs: a row for each; unique: R3's row is R2's, so it is left out"
+v2Line GET 'entities?options=values'
+v2Line GET 'entities?options=unique'
+
+
+v2Step "04. With attrs: its order, null for an attribute an entity has not; a builtin attribute; *"
+v2Line GET 'entities?options=values&attrs=name,temperature'
+v2Line GET 'entities?options=unique&attrs=name,temperature'
+v2Line GET "entities/$R1?options=values&attrs=size,nothing,temperature"
+v2Line GET "entities/$R1?options=unique&attrs=nothing,none,temperature"
+v2Line GET 'entities?options=values&attrs=temperature,*&id=urn:ngsi-ld:Room:R2'
+v2Line GET 'entities?options=values&attrs=dateExpires,temperature&id=urn:ngsi-ld:Room:R2'
+
+
+v2Step "05. No entity, one with no attributes, and POST /v2/op/query"
+v2Line GET 'entities?options=values&type=Hall'
+v2Line POST entities '{ "id": "urn:ngsi-ld:Hall:H1", "type": "Hall" }'
+v2Line GET 'entities?options=values&type=Hall'
+v2Line GET 'entities/urn:ngsi-ld:Hall:H1?options=values'
+v2Line POST 'op/query?options=values' '{ "entities": [ { "idPattern": "Room", "type": "Room" } ], "attrs": [ "size", "name" ] }'
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+
+01. Three rooms - R3's values are those of R2
+=============================================
+201
+201
+201
+
+02. One entity: values, unique (a value once), keyValues beside them - the names inside the values the same
+===========================================================================================================
+200 {"id": "urn:ngsi-ld:Room:R1", "size": {"sides": [1, {"deep": 2}], "w.idth": 3}, "tags": [{"k": "a"}, [{"k": "b"}, 5]], "temperature": 21, "type": "Room"}
+200 [21, {"sides": [1, {"deep": 2}], "w.idth": 3}, [{"k": "a"}, [{"k": "b"}, 5]]]
+200 [21, {"sides": [1, {"deep": 2}], "w.idth": 3}, [{"k": "a"}, [{"k": "b"}, 5]]]
+200 [22, 22, "two"]
+200 [22, "two"]
+
+03. Several, without attrs: a row for each; unique: R3's row is R2's, so it is left out
+=======================================================================================
+200 [[21, {"sides": [1, {"deep": 2}], "w.idth": 3}, [{"k": "a"}, [{"k": "b"}, 5]]], [22, 22, "two"], [22, 22, "two"]]
+200 [[21, {"sides": [1, {"deep": 2}], "w.idth": 3}, [{"k": "a"}, [{"k": "b"}, 5]]], [22, 22, "two"]]
+
+04. With attrs: its order, null for an attribute an entity has not; a builtin attribute; *
+==========================================================================================
+200 [[null, 21], ["two", 22], ["two", 22]]
+200 [[null, 21], ["two", 22]]
+200 [{"sides": [1, {"deep": 2}], "w.idth": 3}, null, 21]
+200 [null, 21]
+200 [[22, 22, "two"]]
+200 [[null, 22]]
+
+05. No entity, one with no attributes, and POST /v2/op/query
+============================================================
+200 []
+201
+200 [[]]
+200 []
+200 [[{"sides": [1, {"deep": 2}], "w.idth": 3}, null], [null, "two"], [null, "two"]]

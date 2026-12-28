@@ -441,7 +441,12 @@ bool v2GetTypes(void)
   corNgsild.rawResponse = true;
 
   if (requestCheck(&scoped) == false)
+  {
+    if ((corRest.out.problemType == NULL) && v2OptionIs("count"))   // no such tenant: no entities, no types
+      v2CountHeader(0);
+
     return true;
+  }
 
   bool ok = ((values == true) && (scoped == false)) ? typeNamesGet(&types) : typesScan(NULL, &types);
 
@@ -451,14 +456,7 @@ bool v2GetTypes(void)
   qsort(types.typeV, types.n, sizeof(V2Type), typeCompare);
 
   if (v2OptionIs("count"))
-  {
-    char* countBuf = corAlloc(corRest.kallocP, 16);
-
-    snprintf(countBuf, 16, "%d", types.n);
-    corRest.out.headerV[corRest.out.headerCount].key   = (char*) "Fiware-Total-Count";
-    corRest.out.headerV[corRest.out.headerCount].value = countBuf;
-    corRest.out.headerCount++;
-  }
+    v2CountHeader(types.n);
 
   CorNode* arrayP = corTreeArray(corRest.kallocP, NULL);
 

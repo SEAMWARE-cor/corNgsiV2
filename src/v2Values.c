@@ -15,6 +15,8 @@
 #include "corTree/corTreeChildReplace.h"                // corTreeChildReplace
 #include "corTree/corTreeEqual.h"                       // corTreeEqual
 #include "corTree/corTreeLookup.h"                      // corTreeLookup
+#include "corJsonld/corLdCompactTree.h"                 // corLdCompactTreeWith
+#include "corJsonld/corLdInit.h"                        // corLdCoreContext
 #include "corNgsild/CorTerm.h"                          // CorTermId, CorTermType
 #include "corNgsild/ldTermId.h"                         // ldTermId, ldNodeRename
 
@@ -128,5 +130,22 @@ void v2ValuesRows(CorNode* arrayP, char** attrsV, bool unique, CorAlloc* allocP)
       corTreeChildReplace(arrayP, entityP, rowP);
 
     entityP = nextP;
+  }
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2ValuesCompact -
+//
+void v2ValuesCompact(CorNode* arrayP, CorLdContext* contextP, CorAlloc* allocP)
+{
+  for (CorNode* itemP = arrayP->value.head; itemP != NULL; itemP = itemP->next)
+  {
+    if (itemP->type == CorObject)
+      corLdCompactTreeWith(itemP, (contextP != NULL) ? contextP : corLdCoreContext(), allocP);
+    else if (itemP->type == CorArray)
+      v2ValuesCompact(itemP, contextP, allocP);
   }
 }

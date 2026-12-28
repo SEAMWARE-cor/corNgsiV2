@@ -6,6 +6,7 @@
 // Copyright 2026 Seamware
 // SPDX-License-Identifier: Apache-2.0
 //
+#include <math.h>                                       // isfinite
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
 #include <stdlib.h>                                     // strtod
@@ -42,7 +43,7 @@ static bool geoError(const char* detail, const char* value)
 
 // -----------------------------------------------------------------------------
 //
-// Pair - one NGSIv2 coordinate pair, as the client wrote its two numbers
+// Pair - one NGSIv2 coordinate pair, its two numbers as the client wrote them (or JSON's: numberParse)
 //
 typedef struct Pair
 {
@@ -58,7 +59,79 @@ typedef struct Pair
 
 // -----------------------------------------------------------------------------
 //
-// numberParse - a number from s, up to the first of the stop characters (or the end); its text in *startP, *lenP
+// v2NumberParse -
+//
+bool v2NumberParse(const char* s, int len, double* valueP, bool* jsonP)
+{
+  int  ix       = 0;
+  int  intStart;
+  int  intLen;
+  int  fraction = 0;
+  bool point    = false;
+  bool plus     = (len > 0) && (s[0] == '+');
+  char buf[64];
+
+  if ((len <= 0) || (len >= (int) sizeof(buf)))
+    return false;
+
+  if ((s[0] == '+') || (s[0] == '-'))
+    ++ix;
+
+  for (intStart = ix; (ix < len) && (s[ix] >= '0') && (s[ix] <= '9'); ix++)
+    ;
+  intLen = ix - intStart;
+
+  if ((ix < len) && (s[ix] == '.'))
+  {
+    int start = ++ix;
+
+    while ((ix < len) && (s[ix] >= '0') && (s[ix] <= '9'))
+      ++ix;
+
+    point    = true;
+    fraction = ix - start;
+  }
+
+  if (intLen + fraction == 0)
+    return false;
+
+  if ((ix < len) && ((s[ix] == 'e') || (s[ix] == 'E')))
+  {
+    ++ix;
+    if ((ix < len) && ((s[ix] == '+') || (s[ix] == '-')))
+      ++ix;
+
+    int start = ix;
+
+    while ((ix < len) && (s[ix] >= '0') && (s[ix] <= '9'))
+      ++ix;
+
+    if (ix == start)
+      return false;
+  }
+
+  if (ix != len)
+    return false;
+
+  memcpy(buf, s, len);
+  buf[len] = 0;
+  *valueP  = strtod(buf, NULL);
+
+  if (isfinite(*valueP) == 0)
+    return false;
+
+  if (jsonP != NULL)
+    *jsonP = (plus == false) && (intLen > 0) && ((intLen == 1) || (s[intStart] != '0')) && ((point == false) || (fraction > 0));
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// numberParse - a number from s, up to the first of the stop characters (or the end); its text in *startP, *lenP - as JSON
+//               writes it, when the client's is no JSON number ("+40", ".5")
 //
 static const char* numberParse(const char* s, const char* stops, const char** startP, int* lenP, double* valueP)
 {
@@ -75,22 +148,19 @@ static const char* numberParse(const char* s, const char* stops, const char** st
   while ((end > start) && (end[-1] == ' '))
     --end;
 
-  if (end == start)
+  int  len  = end - start;
+  bool json = true;
+
+  if (v2NumberParse(start, len, valueP, &json) == false)
     return NULL;
 
-  char  buf[64];
-  int   len = end - start;
-  char* rest;
+  if (json == false)
+  {
+    char* text = corAlloc(corRest.kallocP, 32);
 
-  if (len >= (int) sizeof(buf))
-    return NULL;
-
-  memcpy(buf, start, len);
-  buf[len] = 0;
-  *valueP  = strtod(buf, &rest);
-
-  if (*rest != 0)
-    return NULL;
+    len   = snprintf(text, 32, "%.15g", *valueP);
+    start = text;
+  }
 
   *startP = start;
   *lenP   = len;
@@ -102,18 +172,16 @@ static const char* numberParse(const char* s, const char* stops, const char** st
 
 // -----------------------------------------------------------------------------
 //
-// coordsParse - NGSIv2's coords: "lat,lon;lat,lon;..." into pairV (at most pairMax); the number of pairs, -1 on error
+// coordsParse - NGSIv2's coords: "lat,lon;lat,lon;..." into pairV (as many as coords has ';', and one); the number of pairs,
+//               -1 on error
 //
-static int coordsParse(const char* coords, Pair* pairV, int pairMax)
+static int coordsParse(const char* coords, Pair* pairV)
 {
   const char* s = coords;
   int         n = 0;
 
   while (true)
   {
-    if (n == pairMax)
-      return -1;
-
     Pair* pP = &pairV[n];
 
     if ((s = numberParse(s, ",;", &pP->lat, &pP->latLen, &pP->latValue)) == NULL) return -1;
@@ -137,7 +205,7 @@ static int coordsParse(const char* coords, Pair* pairV, int pairMax)
 
 // -----------------------------------------------------------------------------
 //
-// pairOut - one pair as GeoJSON: [lon,lat], the client's own digits
+// pairOut - one pair as GeoJSON: [lon,lat], the digits of the Pair
 //
 static int pairOut(char* out, const char* lon, int lonLen, const char* lat, int latLen)
 {
@@ -165,13 +233,26 @@ static int pairOut(char* out, const char* lon, int lonLen, const char* lat, int 
 //
 static bool coordinatesFromV2(const char* geometry, const char* coords, const char** ldGeometryP, char** ldCoordinatesP)
 {
-  Pair pairV[512];
-  int  pairs = coordsParse(coords, pairV, 512);
+  int pairMax = 1;
+
+  for (const char* cP = coords; *cP != 0; cP++)
+  {
+    if (*cP == ';')
+      ++pairMax;
+  }
+
+  Pair* pairV = (Pair*) corAlloc(corRest.kallocP, pairMax * sizeof(Pair));
+  int   pairs = coordsParse(coords, pairV);
 
   if (pairs < 0)
     return geoError("coords must be lat,lon pairs separated by ';' (latitude -90..90, longitude -180..180)", coords);
 
-  char* out = corAlloc(corRest.kallocP, 3 * strlen(coords) + 8 * pairs + 160);   // a box writes its corners' numbers more than once
+  int size = 160;
+
+  for (int pIx = 0; pIx < pairs; pIx++)
+    size += 3 * (pairV[pIx].latLen + pairV[pIx].lonLen) + 8;       // a box writes its corners' numbers more than once
+
+  char* out = corAlloc(corRest.kallocP, size);
   int   ix  = 0;
 
   if (strcmp(geometry, "point") == 0)

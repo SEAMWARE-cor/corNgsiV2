@@ -189,6 +189,8 @@ static bool selectorAdd(CorNode* elemP, CorNode* selectorsP)
 //
 static bool expressionSet(CorNode* exprP)
 {
+  int geoMembers = 0;
+
   if (exprP->type != CorObject)
     return badRequest("expression", "not an object");
 
@@ -202,10 +204,16 @@ static bool expressionSet(CorNode* exprP)
     if ((memberP->type != CorString) || (memberP->value.s[0] == 0))
       return badRequest("expression", "q, mq, georel, geometry and coords are strings, not empty");
 
+    if ((name[0] == 'g') || (name[0] == 'c'))              // georel, geometry, coords
+      ++geoMembers;
+
     uint64_t bit = (strcmp(name, "georel") == 0) ? LD_PARAM_GEOREL : (strcmp(name, "geometry") == 0) ? LD_PARAM_GEOMETRY : 0;
 
     bodyParam(name, memberP->value.s, bit);
   }
+
+  if ((geoMembers != 0) && (geoMembers != 3))
+    return badRequest("expression", "a geo-query needs georel, geometry and coords");
 
   return true;
 }

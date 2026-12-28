@@ -129,6 +129,12 @@ static void responseToV2(V2Shape shape)
 
   v2ProjectionGet(&projection, corRest.kallocP);
 
+  if (corRest.out.problemType != NULL)                    // a name in metadata that cannot be one
+  {
+    corRest.out.responseTree = NULL;
+    return;
+  }
+
   if (corNgsild.sysAttrs == false)
     ldStripSysAttrs(treeP);
 
@@ -147,6 +153,9 @@ static void responseToV2(V2Shape shape)
     if (values)
       corRest.out.responseTree = v2ValuesOf(treeP, attrsV, unique, corRest.kallocP);
   }
+
+  if (values)
+    v2ValuesCompact(corRest.out.responseTree, corNgsild.contextP, corRest.kallocP);
 }
 
 
@@ -171,11 +180,7 @@ bool v2GetEntities(void)
   if ((v2FeaturesCheck() == false) || (v2QSet() == false) || (v2GeoSet() == false) || (v2OrderBySet() == false) || (v2TenantSet(false) == false) || (v2ScopeSet(false) == false))
   {
     if ((corRest.out.problemType == NULL) && (corNgsild.count == true))
-    {
-      corRest.out.headerV[corRest.out.headerCount].key   = (char*) "Fiware-Total-Count";
-      corRest.out.headerV[corRest.out.headerCount].value = (char*) "0";
-      corRest.out.headerCount++;
-    }
+      v2CountHeader(0);
 
     return true;
   }
