@@ -114,14 +114,15 @@ portWait() {
 
 # -----------------------------------------------------------------------------
 #
-# brokerStart [broker options...] - start the broker with the plugin; returns once the port answers
+# brokerStart [broker options...] - start the broker with the plugin; returns once the port answers. V2_CONTEXT= before it:
+#                                   with no default user @context
 #
 brokerStart() {
   brokerStop
   mkdir -p "$V2_TEST_DIR"
 
   # shellcheck disable=SC2046
-  "$V2_BROKER" --port "$V2_PORT" $(v2StoreArgs) --apiPlugins "${V2_API_PLUGINS:-$V2_PLUGIN}" --defaultUserContext "$V2_CONTEXT" "$@" \
+  "$V2_BROKER" --port "$V2_PORT" $(v2StoreArgs) --apiPlugins "${V2_API_PLUGINS:-$V2_PLUGIN}" ${V2_CONTEXT:+--defaultUserContext "$V2_CONTEXT"} "$@" \
                > "$V2_TEST_DIR/broker.log" 2>&1 &
   echo $! > "$V2_TEST_DIR/broker.pid"
 

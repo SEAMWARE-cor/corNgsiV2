@@ -1,0 +1,101 @@
+#
+# FILE            v2_notification_no_context.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# A broker with no default user @context: the names of an NGSIv2 request are expanded with NGSI-LD's core @context, and a
+# notification shows them as they were written - the plain one, a custom one with its macros, with contextReferences, and a
+# jexlExpression reads them.
+#
+--NAME--
+ngsiv2 - notifications in a broker with no default user @context
+
+--TAGS--
+ngsiv2 subscriptions notifications context
+
+--INIT--
+V2_CONTEXT= brokerStart
+receiverStart
+
+--RUN--
+RCV="http://localhost:$V2_RCV_PORT"
+rcv() { receiverWait $1; receiverDump | sed -E 's/"subscriptionId": "[0-9a-f]+:[0-9a-f]+"/"subscriptionId": "<id>"/'; }
+
+v2Step "01. A Hall, and three subscriptions: normalized with a metadata, custom, one with a jexlExpression that is not true"
+v2Line POST entities '{ "id": "urn:ngsi-ld:Hall:H1", "type": "Hall", "size": { "value": 5 } }'
+v2Line POST subscriptions '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:Room:R1", "type": "Room" } ] }, "notification": { "attrs": [ "t" ], "metadata": [ "m" ], "http": { "url": "'$RCV'/plain" } } }'
+v2Line POST subscriptions '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:Room:R2", "type": "Room" } ], "condition": { "attrs": [], "jexlExpression": "t > 1 && metadata.t.m == 2" } }, "notification": { "httpCustom": { "url": "'$RCV'/custom", "json": { "t": "${t}", "v": "${o.k}", "refs": "${contextReferences}" }, "contextReferences": [ { "id": "urn:ngsi-ld:Hall:H1", "type": "Hall" } ] } } }'
+v2Line POST subscriptions '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:Room:R2", "type": "Room" } ], "condition": { "attrs": [], "jexlExpression": "t > 9" } }, "notification": { "http": { "url": "'$RCV'/never" } } }'
+
+
+v2Step "02. R1, then R2"
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "t": { "value": 2, "metadata": { "m": { "value": 2 }, "n": { "value": 3 } } }, "o": { "value": 1 } }'
+rcv 1
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "t": { "value": 2, "metadata": { "m": { "value": 2 } } }, "o": { "value": { "k": "v" } } }'
+rcv 1
+
+
+v2Step "03. And the queries: values, attrs"
+v2Line GET 'entities?type=Room&options=values&attrs=o,t'
+
+
+--TEARDOWN--
+brokerStop
+receiverStop
+
+--EXPECT--
+
+01. A Hall, and three subscriptions: normalized with a metadata, custom, one with a jexlExpression that is not true
+===================================================================================================================
+201
+201
+201
+201
+
+02. R1, then R2
+===============
+201
+POST /plain
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:R1",
+      "t": {
+        "metadata": {
+          "m": {
+            "type": "Number",
+            "value": 2
+          }
+        },
+        "type": "Number",
+        "value": 2
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "<id>"
+}
+201
+POST /custom
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: custom
+{
+  "refs": [
+    {
+      "id": "urn:ngsi-ld:Hall:H1",
+      "size": 5,
+      "type": "Hall"
+    }
+  ],
+  "t": 2,
+  "v": "v"
+}
+
+03. And the queries: values, attrs
+==================================
+200 [[1, 2], [{"k": "v"}, 2]]

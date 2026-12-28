@@ -1,0 +1,134 @@
+#
+# FILE            v2_write_forms.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Entities and attributes in the forms a client may write them and seldom does: no value, no type, empty arrays, a Relationship to
+# several entities, metadata with no value, an Accept header with several media types, an append to an entity in a service path.
+#
+--NAME--
+ngsiv2 - the seldom forms of a write, and an Accept header that is a list
+
+--TAGS--
+ngsiv2 create update errors
+
+--INIT--
+brokerStart
+
+--RUN--
+R1=urn:ngsi-ld:Room:R1
+
+v2Step "01. No value, null, empty arrays - alone and inside a value -, metadata with no value, a unitCode that is an object"
+v2Line POST entities '{ "id": "'$R1'", "type": "Room", "nothing": {}, "typed": { "type": "Text" }, "empty": { "value": [] }, "inner": { "value": { "a": [ 1, [] ] } }, "md": { "value": 1, "metadata": { "none": {}, "typed": { "type": "Text" }, "unitCode": { "value": { "a": 1 } } } } }'
+v2Line GET "entities/$R1"
+ldGet "entities/$R1?attrs=inner,md" | sed 1d
+
+
+v2Step "02. A Relationship: one entity, several, a list with something that is no URI"
+v2Line POST "entities/$R1/attrs" '{ "one": { "type": "Relationship", "value": "urn:ngsi-ld:Hall:H1" }, "many": { "type": "Relationship", "value": [ "urn:ngsi-ld:Hall:H1", "urn:ngsi-ld:Hall:H2" ] }, "mixed": { "type": "Relationship", "value": [ "urn:ngsi-ld:Hall:H1", "H2" ] }, "ints": { "type": "Relationship", "value": [ 1 ] } }'
+v2Line GET "entities/$R1?attrs=one,many,mixed,ints"
+curl -s "localhost:$V2_PORT/ngsi-ld/v1/entities/$R1?attrs=one,many,mixed,ints" | jq -c 'to_entries[] | select(.value.type?) | [ .key, .value.type ]'
+
+
+v2Step "03. PUT .../value: no body, and an Accept header that lists several media types on the GET"
+v2Line PUT "entities/$R1/attrs/md/value" '' 'Content-Type: text/plain'
+v2Line PUT "entities/$R1/attrs/md/value" '' 'Content-Type: application/json'
+value() { curl -s -D "$V2_TEST_DIR/h" -o "$V2_TEST_DIR/b" "localhost:$V2_PORT/v2/entities/$R1/attrs/$1/value" -H "Accept: $2"; echo "$(tr -d '\r' < "$V2_TEST_DIR/h" | sed -n '1s/HTTP.1.1 //p; s/^Content-Type: //ip' | tr '\n' ' ')$(cat "$V2_TEST_DIR/b")"; }
+value inner 'text/html, application/json'
+value inner 'text/html,text/plain;q=0.5'
+value inner 'text/html, image/png'
+value md 'application/json , text/plain'
+value md 'application/json'
+
+
+v2Step "04. op/update append and appendStrict to R3, in a service path"
+v2Line POST op/update '{ "actionType": "append", "entities": [ { "id": "urn:ngsi-ld:Room:R3", "type": "Room", "a": { "value": 1 } } ] }' 'Fiware-ServicePath: /floor'
+v2Line POST op/update '{ "actionType": "append", "entities": [ { "id": "urn:ngsi-ld:Room:R3", "type": "Room", "a": { "value": 2 }, "b": { "value": 1 } } ] }' 'Fiware-ServicePath: /floor'
+v2Line POST op/update '{ "actionType": "appendStrict", "entities": [ { "id": "urn:ngsi-ld:Room:R3", "type": "Room", "a": { "value": 3 }, "c": { "value": 1 } } ] }' 'Fiware-ServicePath: /floor'
+v2Line POST op/update '{ "actionType": "append", "entities": [ { "id": "urn:ngsi-ld:Room:R3", "type": "Room", "a": { "value": 4 } } ] }' 'Fiware-ServicePath: /hall'
+v2Line GET 'entities?options=keyValues' '' 'Fiware-ServicePath: /floor'
+
+
+v2Step "05. PUT /attrs with no attributes: none left; then one"
+v2Line PUT "entities/$R1/attrs" '{}'
+v2Line GET "entities/$R1"
+v2Line PUT "entities/$R1/attrs" '{ "a": { "value": 1 } }'
+v2Line GET "entities/$R1?options=keyValues"
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+
+01. No value, null, empty arrays - alone and inside a value -, metadata with no value, a unitCode that is an object
+===================================================================================================================
+201
+200 {"empty": {"metadata": {}, "type": "StructuredValue", "value": []}, "id": "urn:ngsi-ld:Room:R1", "inner": {"metadata": {}, "type": "StructuredValue", "value": {"a": [1, []]}}, "md": {"metadata": {"none": {"type": "None", "value": null}, "typed": {"type": "Text", "value": null}, "unitCode": {"type": "StructuredValue", "value": {"a": 1}}}, "type": "Number", "value": 1}, "nothing": {"metadata": {}, "type": "None", "value": null}, "type": "Room", "typed": {"metadata": {}, "type": "Text", "value": null}}
+{
+  "id": "urn:ngsi-ld:Room:R1",
+  "inner": {
+    "json": {
+      "a": [
+        1,
+        []
+      ]
+    },
+    "type": "JsonProperty"
+  },
+  "md": {
+    "https://uri.fiware.org/ns/v2#unitCode": {
+      "type": "Property",
+      "value": {
+        "a": 1
+      }
+    },
+    "none": {
+      "json": null,
+      "type": "JsonProperty"
+    },
+    "type": "Property",
+    "typed": {
+      "json": null,
+      "type": "JsonProperty",
+      "valueType": "Text"
+    },
+    "value": 1
+  },
+  "type": "Room"
+}
+
+02. A Relationship: one entity, several, a list with something that is no URI
+=============================================================================
+204
+200 {"id": "urn:ngsi-ld:Room:R1", "ints": {"metadata": {}, "type": "Relationship", "value": [1]}, "many": {"metadata": {}, "type": "Relationship", "value": ["urn:ngsi-ld:Hall:H1", "urn:ngsi-ld:Hall:H2"]}, "mixed": {"metadata": {}, "type": "Relationship", "value": ["urn:ngsi-ld:Hall:H1", "H2"]}, "one": {"metadata": {}, "type": "Relationship", "value": "urn:ngsi-ld:Hall:H1"}, "type": "Room"}
+["one","Relationship"]
+["many","ListRelationship"]
+["mixed","Property"]
+["ints","JsonProperty"]
+
+03. PUT .../value: no body, and an Accept header that lists several media types on the GET
+==========================================================================================
+400 BadRequest: no payload
+400 BadRequest: no payload
+200 OK application/json {"a":[1,[]]}
+200 OK text/plain {"a":[1,[]]}
+406 Not Acceptable application/json {"error":"NotAcceptable","description":"accepted MIME types: application/json, text/plain"}
+200 OK text/plain 1
+406 Not Acceptable application/json {"error":"NotAcceptable","description":"accepted MIME types: text/plain"}
+
+04. op/update append and appendStrict to R3, in a service path
+==============================================================
+204
+204
+422 PartialUpdate: one or more of the attributes in the request already exist: urn:ngsi-ld:Room:R3/Room - [ a ]
+404 NotFound: do not exist: urn:ngsi-ld:Room:R3/Room - [entity itself]
+200 [{"a": 2, "b": 1, "c": 1, "id": "urn:ngsi-ld:Room:R3", "type": "Room"}]
+
+05. PUT /attrs with no attributes: none left; then one
+======================================================
+204
+200 {"id": "urn:ngsi-ld:Room:R1", "type": "Room"}
+204
+200 {"a": 1, "id": "urn:ngsi-ld:Room:R1", "type": "Room"}

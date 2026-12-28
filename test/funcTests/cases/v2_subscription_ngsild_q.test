@@ -1,0 +1,80 @@
+#
+# FILE            v2_subscription_ngsild_q.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# A subscription whose q is NGSI-LD's (NGSILD-Features: q), with Fiware-ServicePath: / - the entities with no service path. The
+# service path is a part of the NGSI-LD subscription's q (!scope), not of the q an NGSIv2 client sees.
+#
+--NAME--
+ngsiv2 - subscriptions: NGSI-LD's q, the root service path
+
+--TAGS--
+ngsiv2 subscriptions q tenant
+
+--INIT--
+brokerStart
+receiverStart
+
+--RUN--
+# sub <expression JSON or nothing> [header] - a subscription with Fiware-ServicePath: /, then its expression and NGSI-LD's q
+sub() {
+  local loc
+  loc=$(curl -s -D - -o "$V2_TEST_DIR/sub.body" "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -H 'Fiware-ServicePath: /' -H "${2:-X-None: 1}" \
+        -d '{ "subject": { "entities": [ { "idPattern": ".*", "type": "Room" } ], "condition": { "attrs": [] '"${1:+, \"expression\": $1}"' } }, "notification": { "attrs": [ "a" ], "http": { "url": "http://localhost:'$V2_RCV_PORT'/notify" } } }' \
+        | tr -d '\r' | sed -n 's/^Location: //p')
+  if [ "$loc" = "" ]; then
+    cat "$V2_TEST_DIR/sub.body"; echo
+    return
+  fi
+  curl -s "localhost:$V2_PORT$loc" | jq -c '.subject.condition.expression'
+  curl -s "localhost:$V2_PORT/ngsi-ld/v1/subscriptions/urn:ngsi-ld:Subscription:${loc##*/}" | jq -r '.q'
+}
+
+v2Step "01. No expression; NGSIv2's q; NGSI-LD's q, with a parenthesis in a string"
+sub
+sub '{ "q": "a==1;b" }'
+sub '{ "q": "a==\"x)\";b" }' 'NGSILD-Features: q'
+
+
+v2Step "02. mq is NGSIv2's; a q that is none"
+sub '{ "mq": "a.m==1" }' 'NGSILD-Features: q'
+sub '{ "q": "(a==1" }' 'NGSILD-Features: q'
+
+
+v2Step "03. Rooms in the root and in /floor: only the root's are notified, by the subscriptions their attributes fit"
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "a": { "value": 1 }, "b": { "value": 0 } }' 'Fiware-ServicePath: /floor'
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:R2", "type": "Room", "a": { "value": 1 }, "b": { "value": 0 } }'
+receiverWait 2
+receiverDump | command grep '"id"\|^Fiware-ServicePath'
+
+
+--TEARDOWN--
+brokerStop
+receiverStop
+
+--EXPECT--
+
+01. No expression; NGSIv2's q; NGSI-LD's q, with a parenthesis in a string
+==========================================================================
+null
+!scope
+{"q":"a==1;b"}
+a==1;b;!scope
+{"q":"a==\"x)\";b"}
+a=="x)";b;!scope
+
+02. mq is NGSIv2's; a q that is none
+====================================
+{"error":"BadRequest","description":"mq is NGSIv2's - with NGSILD-Features: q, NGSI-LD's q selects on sub-attributes (attr.metadata)"}
+{"error":"BadRequest","description":"missing ')' in q expression"}
+
+03. Rooms in the root and in /floor: only the root's are notified, by the subscriptions their attributes fit
+============================================================================================================
+201
+201
+Fiware-ServicePath: /
+      "id": "urn:ngsi-ld:Room:R2",
+Fiware-ServicePath: /
+      "id": "urn:ngsi-ld:Room:R2",

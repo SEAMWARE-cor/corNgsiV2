@@ -55,6 +55,8 @@ md '{ "accuracy": { "value": 1, "unit": "%" } }'
 md '{ "accuracy": { "value": 1, "type": "" } }'
 md '{ "since": { "value": "yesterday", "type": "DateTime" } }'
 md '{ "observedAt": { "value": "yesterday", "type": "DateTime" } }'
+md '{ "at": { "value": "91, 0", "type": "geo:point" } }'
+md '{ "unitCode": { "value": { "a": 1 }, "type": "geo:point" } }'
 
 
 v2Step "04. Values their type does not take: DateTime, geo:*, dateExpires"
@@ -302,6 +304,8 @@ brokerStop
 400 BadRequest: 'temperature': metadata 'accuracy': its type must be a non-empty string
 400 BadRequest: TemporalProperty 'https://uri.etsi.org/ngsi-ld/default-context/since': 'dateTimeValue' must be a DateTime (YYYY-MM-DDThh:mm:ss[.f][Z|+-hh:mm])
 400 BadRequest: Attribute 'https://example.org/temperature': 'observedAt' is not a valid ISO 8601 DateTime: 'yesterday'
+400 BadRequest: 'at': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'https://uri.fiware.org/ns/v2#unitCode': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
 
 04. Values their type does not take: DateTime, geo:*, dateExpires
 =================================================================

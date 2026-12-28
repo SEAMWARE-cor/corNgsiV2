@@ -103,6 +103,7 @@ v2Line GET 'entities?q=a==1&mq=a.m==2' '' 'NGSILD-Features: q'
 v2Line GET 'entities?q=a==' '' 'NGSILD-Features: q'
 v2Line GET 'entities?q=(a==1|s=="z")&options=values&attrs=a' '' 'NGSILD-Features: , Q ,'
 v2Line GET 'entities?q=a==1&options=values&attrs=a' '' 'NGSILD-Features: ,'
+v2Line GET 'entities?q=a%7Bs==1%7D&options=values&attrs=a' '' 'NGSILD-Features: q'
 v2Line GET 'entities?q=a==1&options=values&attrs=a' '' 'NGSILD-Features: q, geo'
 
 v2Step "13. orderBy, options, attrs, metadata, type, id, limit, offset"
@@ -131,6 +132,7 @@ v2Line GET entities '' 'Fiware-ServicePath: /a b'
 v2Line GET types '' 'Fiware-ServicePath: /a b'
 v2Line GET types/Room '' 'Fiware-ServicePath: /a b'
 v2Line GET types '' 'NGSILD-Features: x'
+curl -s "localhost:$V2_PORT/v2" -H 'NGSILD-Features: x'; echo
 v2Line GET types/Room '' 'Fiware-Service: nowhere'
 v2Line GET types '' 'Fiware-Service: nowhere'
 curl -s -D - -o /dev/null "localhost:$V2_PORT/v2/types?options=count" -H 'Fiware-Service: nowhere' | tr -d '\r' | command grep Fiware-Total-Count
@@ -144,6 +146,8 @@ query '{ "entities": {} }'
 query '{ "entities": [ "R1" ] }'
 query '{ "entities": [ { "type": "Room" } ] }'
 query '{ "entities": [ {} ] }'
+query '{ "entities": [ { "id": "urn:ngsi-ld:Room:R1", "service": "a" } ] }'
+query '{ "entities": [ { "idPattern": ".*", "type": "a room" } ] }'
 query '{ "entities": [ { "id": 1 } ] }'
 query '{ "entities": [ { "id": "", "type": "Room" } ] }'
 query '{ "entities": [ { "id": "R1", "type": "Room" } ] }'
@@ -161,6 +165,7 @@ query '{ "expression": { "q": "a==" } }'
 query '{ "expression": { "x": "a" } }'
 query '{ "expression": { "georel": "near;maxDistance:1", "geometry": "point" } }'
 v2Line POST op/query '{}' 'NGSILD-Features: x'
+v2Line POST op/query '{ "expression": { "q": "(a==1" }, "attrs": 7 }' 'NGSILD-Features: q'
 v2Line POST op/query '{}' 'Fiware-Service: nowhere'
 v2Line POST op/query '{}' 'Fiware-ServicePath: a'
 
@@ -317,6 +322,7 @@ brokerStop
 400 BadRequest: unfinished statement (operator with no value) in q expression
 400 BadRequest: NGSILD-Features: unknown feature 'Q' (known: q)
 200 [[1]]
+200 []
 400 BadRequest: NGSILD-Features: unknown feature 'geo' (known: q)
 
 13. orderBy, options, attrs, metadata, type, id, limit, offset
@@ -347,6 +353,7 @@ brokerStop
 400 BadRequest: a character that a Scope level does not allow
 400 BadRequest: a character that a Scope level does not allow
 400 BadRequest: NGSILD-Features: unknown feature 'x' (known: q)
+{"error":"BadRequest","description":"NGSILD-Features: unknown feature 'x' (known: q)"}
 404 NotFound: Entity type not found
 200 []
 Fiware-Total-Count: 0
@@ -360,6 +367,8 @@ Fiware-Total-Count: 0
 400 BadRequest: entities: each item an object
 400 BadRequest: entities: an item has id or idPattern
 400 BadRequest: entities: an item has id or idPattern
+400 BadRequest: entities: an item has id or idPattern, and type
+400 BadRequest: name 'a room' contains a forbidden character (0x20) — § 5.2.2.3
 400 BadRequest: entities: id, idPattern and type are strings, not empty
 400 BadRequest: entities: id, idPattern and type are strings, not empty
 400 BadRequest: Not a valid URI: 'R1'
@@ -377,5 +386,6 @@ Fiware-Total-Count: 0
 400 BadRequest: expression: its members are q, mq, georel, geometry and coords
 400 BadRequest: expression: a geo-query needs georel, geometry and coords
 400 BadRequest: NGSILD-Features: unknown feature 'x' (known: q)
+400 BadRequest: missing ')' in q expression
 200 []
 200 []
