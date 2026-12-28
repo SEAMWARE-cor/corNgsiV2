@@ -699,7 +699,7 @@ static CorNode* tToFixed(Jexl* jP, CorNode* inP, CorNode** argV, int argN)
   if (!isNumber(inP) || (argN != 1) || !isNumber(argV[0]) || (numberOf(argV[0]) < 0) || (numberOf(argV[0]) > 20))
     return nullNode(jP);
 
-  char buf[64];
+  char buf[340];                                           // the longest: -DBL_MAX, 310 characters, and 20 decimals
   snprintf(buf, sizeof(buf), "%.*f", (int) numberOf(argV[0]), numberOf(inP));
 
   return numberNode(jP, strtod(buf, NULL));

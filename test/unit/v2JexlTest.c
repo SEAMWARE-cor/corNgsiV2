@@ -242,7 +242,7 @@ COR_TEST(numberTransformations)
   CASES({ "'12.7'|parseInt", "12" }, { "' 12abc'|parseInt", "12" }, { "'-3'|parseInt", "-3" }, { "'abc'|parseInt", "null" }, { "''|parseInt", "null" }, { "12.7|parseInt", "12" }, { "(0-12.7)|parseInt", "-12" },
         { "t|parseInt", "null" }, { "'1.5x'|parseFloat", "1.5" }, { "f|parseFloat", "2.5" }, { "'x'|parseFloat", "null" }, { "'inf'|parseFloat", "null" }, { "'nan'|parseFloat", "null" }, { "t|parseFloat", "null" },
         { "1.5|floor", "1" }, { "(0-1.5)|floor", "-2" }, { "1.2|ceil", "2" }, { "2.5|round", "3" }, { "(0-2.5)|round", "-2" }, { "s|round", "null" }, { "1|log", "0" }, { "1000|log10", "3" }, { "8|log2", "3" },
-        { "16|sqrt", "4" }, { "0|log", "null" }, { "(0-1)|sqrt", "null" }, { "1.256|toFixed(2)", "1.26" }, { "2|toFixed(2)", "2" }, { "1.5|toFixed(0)", "2" }, { "1.5|toFixed(21)", "null" }, { "1.5|toFixed(0-1)", "null" },
+        { "16|sqrt", "4" }, { "0|log", "null" }, { "(0-1)|sqrt", "null" }, { "1.256|toFixed(2)", "1.26" }, { "2|toFixed(2)", "2" }, { "1.5|toFixed(0)", "2" }, { "(10 ^ 100)|toFixed(1)", "1e+100" }, { "((0-1) * 10 ^ 300)|toFixed(20)", "-1e+300" }, { "1.5|toFixed(21)", "null" }, { "1.5|toFixed(0-1)", "null" },
         { "1.5|toFixed", "null" }, { "1.5|toFixed('a')", "null" }, { "s|toFixed(1)", "null" }, { "'12'|isNaN", "false" }, { "' 1.5 '|isNaN", "false" }, { "'\t1\t'|isNaN", "false" }, { "'x'|isNaN", "true" },
         { "'1x'|isNaN", "true" }, { "''|isNaN", "true" }, { "'  '|isNaN", "true" }, { "i|isNaN", "false" }, { "a|isNaN", "true" }, { "missing|isNaN", "true" });
 }
