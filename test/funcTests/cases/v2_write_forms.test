@@ -28,7 +28,7 @@ ldGet "entities/$R1?attrs=inner,md" | sed 1d
 v2Step "02. A Relationship: one entity, several, a list with something that is no URI"
 v2Line POST "entities/$R1/attrs" '{ "one": { "type": "Relationship", "value": "urn:ngsi-ld:Hall:H1" }, "many": { "type": "Relationship", "value": [ "urn:ngsi-ld:Hall:H1", "urn:ngsi-ld:Hall:H2" ] }, "mixed": { "type": "Relationship", "value": [ "urn:ngsi-ld:Hall:H1", "H2" ] }, "ints": { "type": "Relationship", "value": [ 1 ] } }'
 v2Line GET "entities/$R1?attrs=one,many,mixed,ints"
-curl -s "localhost:$V2_PORT/ngsi-ld/v1/entities/$R1?attrs=one,many,mixed,ints" | jq -c 'to_entries[] | select(.value.type?) | [ .key, .value.type ]'
+curl -s "localhost:$V2_PORT/ngsi-ld/v1/entities/$R1?attrs=one,many,mixed,ints" | jq -c 'to_entries | sort_by(.key)[] | select(.value.type?) | [ .key, .value.type ]'
 
 
 v2Step "03. PUT .../value: no body, and an Accept header that lists several media types on the GET"
@@ -103,10 +103,10 @@ brokerStop
 =============================================================================
 204
 200 {"id": "urn:ngsi-ld:Room:R1", "ints": {"metadata": {}, "type": "Relationship", "value": [1]}, "many": {"metadata": {}, "type": "Relationship", "value": ["urn:ngsi-ld:Hall:H1", "urn:ngsi-ld:Hall:H2"]}, "mixed": {"metadata": {}, "type": "Relationship", "value": ["urn:ngsi-ld:Hall:H1", "H2"]}, "one": {"metadata": {}, "type": "Relationship", "value": "urn:ngsi-ld:Hall:H1"}, "type": "Room"}
-["one","Relationship"]
+["ints","JsonProperty"]
 ["many","ListRelationship"]
 ["mixed","Property"]
-["ints","JsonProperty"]
+["one","Relationship"]
 
 03. PUT .../value: no body, and an Accept header that lists several media types on the GET
 ==========================================================================================
