@@ -1,0 +1,365 @@
+#
+# FILE            v2_subscription_refusals.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# What POST and PATCH /v2/subscriptions refuse: each a 400 that names the member that is wrong, and nothing is created.
+#
+--NAME--
+ngsiv2 - /v2/subscriptions: the refusals
+
+--TAGS--
+ngsiv2 subscription errors
+
+--INIT--
+brokerStart --bridges mqtt,kafka
+
+--RUN--
+RCV="http://localhost:$V2_RCV_PORT/notify"
+
+# post <subject> <notification> [other members] - POST /v2/subscriptions
+post() { v2Line POST subscriptions '{ "subject": '"$1"', "notification": '"$2${3:+, $3}"' }'; }
+
+# entities, condition, expression, notification - POST with that part as given and the rest right
+subject()      { post "$1" '{ "http": { "url": "'$RCV'" } }'; }
+entities()     { subject '{ "entities": '"$1"' }'; }
+condition()    { subject '{ "entities": [ { "idPattern": ".*" } ], "condition": '"$1"' }'; }
+expression()   { condition '{ "expression": '"$1"' }'; }
+notification() { post '{ "entities": [ { "idPattern": ".*" } ] }' "$1"; }
+other()        { post '{ "entities": [ { "idPattern": ".*" } ] }' '{ "http": { "url": "'$RCV'" } }' "$1"; }
+
+v2Step "01. The subscription: not an object, no subject, no notification, a member NGSIv2 has not, an id"
+v2Line POST subscriptions '[]'
+v2Line POST subscriptions '{ "notification": { "http": { "url": "'$RCV'" } } }'
+v2Line POST subscriptions '{ "subject": { "entities": [ { "idPattern": ".*" } ] } }'
+other '"tag": "x"'
+other '"id": "s1"'
+
+
+v2Step "02. description, expires, throttling and status of the wrong type or value"
+other '"description": 1'
+other '"expires": 1'
+other '"expires": "tomorrow"'
+other '"throttling": "5"'
+other '"throttling": -1'
+other '"status": true'
+other '"status": "paused"'
+
+
+v2Step "03. subject: not an object, a member it has not, no entities"
+subject '[]'
+subject '{ "entities": [ { "idPattern": ".*" } ], "attrs": [] }'
+subject '{ "condition": {} }'
+
+
+v2Step "04. subject.entities: not an array, empty, an item that is no object, a member it has not, an empty value"
+entities '{}'
+entities '[]'
+entities '[ "R1" ]'
+entities '[ { "idPattern": ".*", "isPattern": "true" } ]'
+entities '[ { "id": "" } ]'
+entities '[ { "idPattern": ".*", "type": 1 } ]'
+
+
+v2Step "05. subject.entities: id and idPattern, neither, type and typePattern, an id that is no URI, a pattern that is no regular expression"
+entities '[ { "id": "urn:ngsi-ld:Room:R1", "idPattern": ".*" } ]'
+entities '[ { "type": "Room" } ]'
+entities '[ { "idPattern": ".*", "type": "Room", "typePattern": "R.*" } ]'
+entities '[ { "id": "R1" } ]'
+entities '[ { "idPattern": "*[" } ]'
+entities '[ { "idPattern": ".*", "typePattern": "*[" } ]'
+
+
+v2Step "06. subject.condition: not an object, a member it has not, attrs, alterationTypes, notifyOnMetadataChange, jexlExpression"
+condition '[]'
+condition '{ "attributes": [] }'
+condition '{ "attrs": "temperature" }'
+condition '{ "attrs": [ "temperature", "" ] }'
+condition '{ "attrs": [ "temperature", 1 ] }'
+condition '{ "attrs": [ "*" ] }'
+condition '{ "attrs": [ "1temperature" ] }'
+condition '{ "alterationTypes": "entityCreate" }'
+condition '{ "alterationTypes": [ "entityMoved" ] }'
+condition '{ "notifyOnMetadataChange": "no" }'
+condition '{ "jexlExpression": "" }'
+condition '{ "jexlExpression": 1 }'
+
+
+v2Step "07. subject.condition.expression: not an object, a member it has not, a value that is no string, q, mq, half a geo-query"
+expression '[]'
+expression '{ "query": "a>1" }'
+expression '{ "q": 1 }'
+expression '{ "q": "a>" }'
+expression '{ "mq": "a.b>" }'
+expression '{ "georel": "near;maxDistance:100", "geometry": "point" }'
+expression '{ "georel": "near;maxDistance:100", "geometry": "sphere", "coords": "1,2" }'
+v2Line POST subscriptions '{ "subject": { "entities": [ { "idPattern": ".*" } ], "condition": { "expression": { "mq": "a.b>1" } } }, "notification": { "http": { "url": "'$RCV'" } } }' 'NGSILD-Features: q'
+
+
+v2Step "08. notification: not an object, no endpoint, two, an endpoint that is no object, a member it has not"
+notification '[]'
+notification '{}'
+notification '{ "http": { "url": "'$RCV'" }, "httpCustom": { "url": "'$RCV'" } }'
+notification '{ "http": "'$RCV'" }'
+notification '{ "http": { "url": "'$RCV'" }, "attributes": [] }'
+
+
+v2Step "09. notification: attrs, exceptAttrs (one of them), attrsFormat, metadata, onlyChangedAttrs, covered, maxFailsLimit"
+HTTP='"http": { "url": "'$RCV'" }'
+notification "{ $HTTP, \"attrs\": \"temperature\" }"
+notification "{ $HTTP, \"attrs\": [ \"1a\" ] }"
+notification "{ $HTTP, \"exceptAttrs\": [ 1 ] }"
+notification "{ $HTTP, \"exceptAttrs\": [ \"*\" ] }"
+notification "{ $HTTP, \"attrs\": [ \"a\" ], \"exceptAttrs\": [ \"b\" ] }"
+notification "{ $HTTP, \"attrsFormat\": 1 }"
+notification "{ $HTTP, \"attrsFormat\": \"legacy\" }"
+notification "{ $HTTP, \"metadata\": \"dateCreated\" }"
+notification "{ $HTTP, \"onlyChangedAttrs\": \"true\" }"
+notification "{ $HTTP, \"covered\": 1 }"
+notification "{ $HTTP, \"attrs\": [ \"*\" ], \"covered\": true }"
+notification "{ $HTTP, \"maxFailsLimit\": \"3\" }"
+notification "{ $HTTP, \"maxFailsLimit\": -3 }"
+
+
+v2Step "10. http and httpCustom: no url, one that is no string, another scheme, timeout, a member it has not, the host a macro"
+notification '{ "http": {} }'
+notification '{ "http": { "url": 1 } }'
+notification '{ "http": { "url": "ftp://localhost/x" } }'
+notification '{ "http": { "url": "'$RCV'", "timeout": "10" } }'
+notification '{ "http": { "url": "'$RCV'", "timeout": -10 } }'
+notification '{ "http": { "url": "'$RCV'", "headers": {} } }'
+notification '{ "httpCustom": { "url": "'$RCV'", "verb": "PUT" } }'
+notification '{ "httpCustom": { "url": "http://${host}/x" } }'
+
+
+v2Step "11. httpCustom: each part of the template of the wrong type"
+custom() { notification '{ "httpCustom": { "url": "'$RCV'", '"$1"' } }'; }
+custom '"headers": [ "X-A" ]'
+custom '"headers": { "X-A": 1 }'
+custom '"qs": { "a": [] }'
+custom '"method": 1'
+custom '"payload": 1'
+custom '"json": "text"'
+custom '"ngsi": []'
+custom '"ngsi": { "id": 1 }'
+custom '"ngsi": { "temperature": 21 }'
+custom '"payload": "x", "json": {}'
+custom '"contextReferences": "urn:ngsi-ld:Room:R1"'
+
+
+v2Step "12. mqtt and mqttCustom: no topic, url, qos, retain, a password the URI cannot carry, a member it has not, the template"
+notification '{ "mqtt": { "url": "mqtt://localhost" } }'
+notification '{ "mqtt": { "url": "mqtt://localhost", "topic": "" } }'
+notification '{ "mqtt": { "url": "http://localhost", "topic": "t" } }'
+notification '{ "mqtt": { "url": "mqtt://localhost/t", "topic": "t" } }'
+notification '{ "mqtt": { "url": "mqtt://localhost", "topic": "t", "qos": 3 } }'
+notification '{ "mqtt": { "url": "mqtt://localhost", "topic": "t", "qos": "1" } }'
+notification '{ "mqtt": { "url": "mqtt://localhost", "topic": "t", "retain": 1 } }'
+notification '{ "mqtt": { "url": "mqtt://localhost", "topic": "t", "user": "u", "passwd": "a@b" } }'
+notification '{ "mqtt": { "url": "mqtt://localhost", "topic": "t", "payload": "x" } }'
+notification '{ "mqttCustom": { "url": "mqtt://localhost", "topic": "t", "payload": 1 } }'
+
+
+v2Step "13. kafka and kafkaCustom: no topic, url, user without passwd, no saslMechanism, securityProtocol, a member it has not, key and the template"
+notification '{ "kafka": { "url": "kafka://localhost:9092" } }'
+notification '{ "kafka": { "url": "kafka://localhost:9092", "topic": 1 } }'
+notification '{ "kafka": { "url": "localhost:9092", "topic": "t" } }'
+notification '{ "kafka": { "url": "kafka://localhost:9092", "topic": "t", "user": "u" } }'
+notification '{ "kafka": { "url": "kafka://localhost:9092", "topic": "t", "user": "u", "passwd": "p" } }'
+notification '{ "kafka": { "url": "kafka://localhost:9092", "topic": "t", "user": "u", "passwd": "p", "saslMechanism": "PLAIN", "securityProtocol": "SSL" } }'
+notification '{ "kafka": { "url": "kafka://localhost:9092", "topic": "t", "headers": {} } }'
+notification '{ "kafkaCustom": { "url": "kafka://localhost:9092", "topic": "t", "key": 1 } }'
+notification '{ "kafkaCustom": { "url": "kafka://localhost:9092", "topic": "t", "headers": { "a": 1 } } }'
+
+
+v2Step "14. Nothing was created; a subscription that is not there: 404 - its body is checked first"
+v2Line GET subscriptions
+v2Line GET subscriptions/65a1b2c3d4e5f6a7b8c9d0e1
+v2Line PATCH subscriptions/65a1b2c3d4e5f6a7b8c9d0e1 '{ "status": "active" }'
+v2Line PATCH subscriptions/65a1b2c3d4e5f6a7b8c9d0e1 '{ "status": "paused" }'
+v2Line DELETE subscriptions/65a1b2c3d4e5f6a7b8c9d0e1
+
+
+v2Step "15. A tenant that does not exist, a Fiware-Service that is no tenant name, an unknown NGSILD-Features"
+v2Line GET subscriptions/s1 '' 'Fiware-Service: nowhere'
+v2Line PATCH subscriptions/s1 '{ "status": "active" }' 'Fiware-Service: nowhere'
+v2Line DELETE subscriptions/s1 '' 'Fiware-Service: nowhere'
+v2Line POST subscriptions '{}' 'Fiware-Service: a.b'
+v2Line POST subscriptions '{}' 'Fiware-Service: acme' 'NGSILD-Tenant: other'
+v2Line GET subscriptions/s1 '' 'Fiware-Service: acme' 'NGSILD-Tenant: other'
+v2Line GET subscriptions '' 'NGSILD-Features: all'
+v2Line GET subscriptions/s1 '' 'NGSILD-Features: all'
+v2Line POST subscriptions '{}' 'NGSILD-Features: all'
+v2Line PATCH subscriptions/s1 '{}' 'NGSILD-Features: all'
+v2Line DELETE subscriptions/s1 '' 'NGSILD-Features: all'
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+
+01. The subscription: not an object, no subject, no notification, a member NGSIv2 has not, an id
+================================================================================================
+400 BadRequest: the subscription must be a JSON object
+400 BadRequest: subject is mandatory
+400 BadRequest: notification is mandatory
+400 BadRequest: Unrecognized field in JSON payload: /tag/
+400 BadRequest: id: the broker gives a subscription its id
+
+02. description, expires, throttling and status of the wrong type or value
+==========================================================================
+400 BadRequest: description must be a string
+400 BadRequest: expires must be a non-empty string
+400 BadRequest: 'expiresAt' is not a valid ISO 8601 DateTime
+400 BadRequest: throttling must be a number
+400 BadRequest: throttling must be 0 or more
+400 BadRequest: status must be a non-empty string
+400 BadRequest: status 'paused': active, inactive or oneshot
+
+03. subject: not an object, a member it has not, no entities
+============================================================
+400 BadRequest: subject must be a JSON object
+400 BadRequest: subject: unknown member /attrs/
+400 BadRequest: subject.entities is mandatory
+
+04. subject.entities: not an array, empty, an item that is no object, a member it has not, an empty value
+=========================================================================================================
+400 BadRequest: subject.entities must be a non-empty array
+400 BadRequest: subject.entities must be a non-empty array
+400 BadRequest: subject.entities: each entity must be a JSON object
+400 BadRequest: subject.entities: unknown member /isPattern/
+400 BadRequest: id must be a non-empty string
+400 BadRequest: type must be a non-empty string
+
+05. subject.entities: id and idPattern, neither, type and typePattern, an id that is no URI, a pattern that is no regular expression
+====================================================================================================================================
+400 BadRequest: subject.entities: id and idPattern - one of them
+400 BadRequest: subject.entities: an entity needs id or idPattern
+400 BadRequest: subject.entities: type and typePattern - one of them
+400 BadRequest: Not a valid URI: 'R1'
+400 BadRequest: 'entities[].idPattern' is not a valid regular expression: a duplication symbol at offset 0 has nothing to repeat - undefined in a POSIX extended regular expression
+400 BadRequest: 'entities[].x-ngsiv2-typePattern' is not a valid regular expression: a duplication symbol at offset 0 has nothing to repeat - undefined in a POSIX extended regular expression
+
+06. subject.condition: not an object, a member it has not, attrs, alterationTypes, notifyOnMetadataChange, jexlExpression
+=========================================================================================================================
+400 BadRequest: subject.condition must be a JSON object
+400 BadRequest: subject.condition: unknown member /attributes/
+400 BadRequest: subject.condition.attrs must be an array of strings
+400 BadRequest: subject.condition.attrs must be an array of non-empty strings
+400 BadRequest: subject.condition.attrs must be an array of non-empty strings
+400 BadRequest: subject.condition.attrs: '*' is no attribute name
+400 BadRequest: name '1temperature' must start with a letter (§ 5.2.2.3)
+400 BadRequest: subject.condition.alterationTypes must be an array of strings
+400 BadRequest: subject.condition.alterationTypes: unknown alteration type 'entityMoved' - entityCreate, entityUpdate, entityChange or entityDelete
+400 BadRequest: subject.condition.notifyOnMetadataChange must be a boolean
+400 BadRequest: subject.condition.jexlExpression must be a non-empty string
+400 BadRequest: subject.condition.jexlExpression must be a non-empty string
+
+07. subject.condition.expression: not an object, a member it has not, a value that is no string, q, mq, half a geo-query
+========================================================================================================================
+400 BadRequest: subject.condition.expression must be a JSON object
+400 BadRequest: subject.condition.expression: unknown member /query/
+400 BadRequest: subject.condition.expression: /q/ must be a string
+400 BadRequest: q: empty value, at ''
+400 BadRequest: mq: empty value, at ''
+400 BadRequest: a geo-query needs georel, geometry and coords: 'near;maxDistance:100'
+400 BadRequest: geometry must be point, line, polygon or box: 'sphere'
+400 BadRequest: mq is NGSIv2's - with NGSILD-Features: q, NGSI-LD's q selects on sub-attributes (attr.metadata)
+
+08. notification: not an object, no endpoint, two, an endpoint that is no object, a member it has not
+=====================================================================================================
+400 BadRequest: notification must be a JSON object
+400 BadRequest: notification needs one of http, httpCustom, mqtt, mqttCustom, kafka, kafkaCustom
+400 BadRequest: notification needs one of http, httpCustom, mqtt, mqttCustom, kafka, kafkaCustom
+400 BadRequest: notification.http must be a JSON object
+400 BadRequest: notification: unknown member /attributes/
+
+09. notification: attrs, exceptAttrs (one of them), attrsFormat, metadata, onlyChangedAttrs, covered, maxFailsLimit
+===================================================================================================================
+400 BadRequest: notification.attrs must be an array of strings
+400 BadRequest: name '1a' must start with a letter (§ 5.2.2.3)
+400 BadRequest: notification.exceptAttrs must be an array of non-empty strings
+400 BadRequest: notification.exceptAttrs: '*' is no attribute name
+400 BadRequest: notification: attrs and exceptAttrs - one of them
+400 BadRequest: notification.attrsFormat must be a non-empty string
+400 BadRequest: notification.attrsFormat 'legacy': normalized, keyValues, values, simplifiedNormalized or simplifiedKeyValues
+400 BadRequest: notification.metadata must be an array of strings
+400 BadRequest: onlyChangedAttrs must be a boolean
+400 BadRequest: covered must be a boolean
+400 BadRequest: notification: covered names the attributes it covers - not '*'
+400 BadRequest: notification.maxFailsLimit must be an integer, 0 or more
+400 BadRequest: notification.maxFailsLimit must be an integer, 0 or more
+
+10. http and httpCustom: no url, one that is no string, another scheme, timeout, a member it has not, the host a macro
+======================================================================================================================
+400 BadRequest: notification.http needs url
+400 BadRequest: url must be a non-empty string
+400 BadRequest: url 'ftp://localhost/x' must be http:// or https://
+400 BadRequest: notification.http.timeout must be an integer, 0 or more: milliseconds
+400 BadRequest: notification.http.timeout must be an integer, 0 or more: milliseconds
+400 BadRequest: notification.http: unknown member /headers/
+400 BadRequest: notification.httpCustom: unknown member /verb/
+400 BadRequest: notification.httpCustom.url 'http://${host}/x': the host cannot be a macro
+
+11. httpCustom: each part of the template of the wrong type
+===========================================================
+400 BadRequest: 'notification.endpoint.x-ngsiv2-httpCustom': headers must be an object of strings
+400 BadRequest: 'notification.endpoint.x-ngsiv2-httpCustom': headers must be an object of strings
+400 BadRequest: 'notification.endpoint.x-ngsiv2-httpCustom': qs must be an object of strings
+400 BadRequest: 'notification.endpoint.x-ngsiv2-httpCustom': method must be one of GET, PUT, POST, DELETE, PATCH, HEAD, OPTIONS
+400 BadRequest: 'notification.endpoint.x-ngsiv2-httpCustom': payload must be a string or null
+400 BadRequest: 'notification.endpoint.x-ngsiv2-httpCustom': json must be a JSON object or array
+400 BadRequest: 'notification.endpoint.x-ngsiv2-httpCustom': ngsi must be a JSON object
+400 BadRequest: 'notification.endpoint.x-ngsiv2-httpCustom': ngsi: id and type must be strings
+400 BadRequest: 'notification.endpoint.x-ngsiv2-httpCustom': ngsi: an attribute must be a JSON object (value, type, metadata)
+400 BadRequest: 'notification.endpoint.x-ngsiv2-httpCustom': payload, json and ngsi: one of them
+400 BadRequest: 'notification.endpoint.x-ngsiv2-httpCustom': contextReferences must be a non-empty array of { id, type }
+
+12. mqtt and mqttCustom: no topic, url, qos, retain, a password the URI cannot carry, a member it has not, the template
+=======================================================================================================================
+400 BadRequest: notification.mqtt needs url and topic
+400 BadRequest: topic must be a non-empty string
+400 BadRequest: notification.mqtt.url 'http://localhost' must be mqtt[s]://host[:port]
+400 BadRequest: notification.mqtt.url 'mqtt://localhost/t' must be mqtt[s]://host[:port]
+400 BadRequest: notification.mqtt.qos must be 0, 1 or 2
+400 BadRequest: notification.mqtt.qos must be 0, 1 or 2
+400 BadRequest: notification.mqtt.retain must be a boolean
+400 BadRequest: notification.mqtt.passwd with ':', '@' or '/' - the endpoint URI cannot carry it
+400 BadRequest: notification.mqtt: unknown member /payload/
+400 BadRequest: 'notification.endpoint.x-ngsiv2-mqttCustom': payload must be a string or null
+
+13. kafka and kafkaCustom: no topic, url, user without passwd, no saslMechanism, securityProtocol, a member it has not, key and the template
+============================================================================================================================================
+400 BadRequest: notification.kafka needs url and topic
+400 BadRequest: topic must be a non-empty string
+400 BadRequest: notification.kafka.url 'localhost:9092' must be kafka://host[:port][,host[:port]]
+400 BadRequest: notification.kafka: user and passwd go together
+400 BadRequest: notification.kafka.saslMechanism is mandatory with user and passwd
+400 BadRequest: notification.kafka.securityProtocol must be SASL_SSL or SASL_PLAINTEXT
+400 BadRequest: notification.kafka: unknown member /headers/
+400 BadRequest: key must be a non-empty string
+400 BadRequest: 'notification.endpoint.x-ngsiv2-kafkaCustom': headers must be a non-empty object of strings
+
+14. Nothing was created; a subscription that is not there: 404 - its body is checked first
+==========================================================================================
+200 []
+404 NotFound: The requested subscription has not been found. Check id
+404 NotFound: The requested subscription has not been found. Check id
+400 BadRequest: status 'paused': active, inactive or oneshot
+404 NotFound: The requested subscription has not been found. Check id
+
+15. A tenant that does not exist, a Fiware-Service that is no tenant name, an unknown NGSILD-Features
+=====================================================================================================
+404 NotFound: The requested subscription has not been found. Check id
+404 NotFound: The requested subscription has not been found. Check id
+404 NotFound: The requested subscription has not been found. Check id
+400 BadRequest: Fiware-Service: invalid tenant name: 'a.b' - letters, digits and '_' only
+404 NotFound: tenant 'other' does not exist
+404 NotFound: tenant 'other' does not exist
+400 BadRequest: NGSILD-Features: unknown feature 'all' (known: q)
+400 BadRequest: NGSILD-Features: unknown feature 'all' (known: q)
+400 BadRequest: NGSILD-Features: unknown feature 'all' (known: q)
+400 BadRequest: NGSILD-Features: unknown feature 'all' (known: q)
+400 BadRequest: NGSILD-Features: unknown feature 'all' (known: q)

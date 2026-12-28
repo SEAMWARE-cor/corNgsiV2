@@ -875,7 +875,7 @@ static CorNode* httpEndpoint(CorNode* httpP, bool custom)
     {
       if ((memberP->type != CorInt) || (memberP->value.i < 0))
       {
-        badRequest("%s.timeout must be an integer, milliseconds", what);
+        badRequest("%s.timeout must be an integer, 0 or more: milliseconds", what);
         return NULL;
       }
 
@@ -1003,7 +1003,7 @@ static bool notificationToLd(CorNode* v2P, CorNode* ldP, bool patch)
     else if (strcmp(name, "maxFailsLimit") == 0)
     {
       if ((memberP->type != CorInt) || (memberP->value.i < 0))
-        return badRequest("%s must be an integer", "notification.maxFailsLimit");
+        return badRequest("%s must be an integer, 0 or more", "notification.maxFailsLimit");
       if (memberP->value.i > 0)
         maxFailsP = memberP;
     }
@@ -1221,22 +1221,24 @@ static CorNode* subscriptionToLd(CorNode* v2P, bool patch)
 
 // -----------------------------------------------------------------------------
 //
-// pairsCollect - the innermost arrays of GeoJSON coordinates (the [lon, lat] pairs), in document order
+// pairsCollect - the innermost arrays of GeoJSON coordinates (the [lon, lat] pairs), in document order: how many, in *pairsP,
+//                and the arrays, in pairV - unless it is NULL
 //
-static void pairsCollect(CorNode* arrayP, CorNode** pairV, int* pairsP, int pairMax)
+static void pairsCollect(CorNode* arrayP, CorNode** pairV, int* pairsP)
 {
   if ((arrayP->type != CorArray) || (arrayP->value.head == NULL))
     return;
 
   if (arrayP->value.head->type != CorArray)
   {
-    if (*pairsP < pairMax)
-      pairV[(*pairsP)++] = arrayP;
+    if (pairV != NULL)
+      pairV[*pairsP] = arrayP;
+    ++(*pairsP);
     return;
   }
 
   for (CorNode* itemP = arrayP->value.head; itemP != NULL; itemP = itemP->next)
-    pairsCollect(itemP, pairV, pairsP, pairMax);
+    pairsCollect(itemP, pairV, pairsP);
 }
 
 
@@ -1292,10 +1294,14 @@ static void geoQToV2(CorNode* geoQP, CorNode* expressionP)
   //
   // coords: every [lon, lat] pair, in order, as "lat,lon"
   //
-  CorNode* pairV[512];
-  int      pairs = 0;
+  int pairs = 0;
 
-  pairsCollect(coordsP, pairV, &pairs, 512);
+  pairsCollect(coordsP, NULL, &pairs);
+
+  CorNode** pairV = (CorNode**) corAlloc(corRest.kallocP, (pairs + 1) * sizeof(CorNode*));
+
+  pairs = 0;
+  pairsCollect(coordsP, pairV, &pairs);
 
   char* coords = corAlloc(corRest.kallocP, 64 * pairs + 2);
   int   cIx    = 0;
@@ -1477,6 +1483,33 @@ static void endpointToV2(CorNode* endpointP, CorNode* v2NotifP)
 
 // -----------------------------------------------------------------------------
 //
+// inParentheses - are the first n characters of q one parenthesis - "(a|b)", not "(a|b);(c|d)"? Those of a string do not count
+//
+static bool inParentheses(const char* q, int n)
+{
+  int  depth    = 0;
+  bool inString = false;
+
+  if (q[0] != '(')
+    return false;
+
+  for (int ix = 0; ix < n; ix++)
+  {
+    if (q[ix] == '"')
+      inString = (inString == false);
+    else if ((inString == false) && (q[ix] == '('))
+      ++depth;
+    else if ((inString == false) && (q[ix] == ')') && (--depth == 0))
+      return (ix == n - 1);
+  }
+
+  return false;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // subscriptionToV2 - an NGSI-LD subscription (as NGSI-LD's GET gives it, compacted) as NGSIv2's; NULL: it notifies in
 //                    no NGSIv2 format - not an NGSIv2 subscription
 //
@@ -1547,7 +1580,7 @@ static CorNode* subscriptionToV2(CorNode* ldP)
       int   n     = len - (sizeof(";!scope") - 1);
       int   start = 0;
 
-      if ((q[0] == '(') && (q[n - 1] == ')'))
+      if (inParentheses(q, n) == true)
       {
         start = 1;
         n    -= 2;
@@ -1672,6 +1705,23 @@ static CorNode* subscriptionToV2(CorNode* ldP)
 
 // -----------------------------------------------------------------------------
 //
+// tenantSet - the request's tenant, for a request on one subscription: a tenant that does not exist has not got it (404)
+//
+static bool tenantSet(void)
+{
+  if (v2TenantSet(true) == true)
+    return true;
+
+  if (corRest.out.httpStatusCode == 404)
+    notFound();
+
+  return false;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // subscriptionRetrieve - the NGSIv2 subscription {subscriptionId} (wildcard 0, set to its NGSI-LD id), NGSI-LD form;
 //                        NULL: the 404 - also for one that notifies in an NGSI-LD format
 //
@@ -1716,7 +1766,12 @@ static CorNode* subscriptionRetrieve(void)
 bool v2GetSubscriptions(void)
 {
   if ((v2FeaturesCheck() == false) || (v2TenantSet(false) == false))
+  {
+    if ((corRest.out.problemType == NULL) && v2OptionIs("count"))   // no such tenant: no subscriptions
+      v2CountHeader(0);
+
     return true;
+  }
 
   int limit  = (corNgsild.limit > 0) ? corNgsild.limit : 20;
   int offset = corNgsild.offset;
@@ -1748,14 +1803,7 @@ bool v2GetSubscriptions(void)
   }
 
   if (v2OptionIs("count"))
-  {
-    char* countBuf = corAlloc(corRest.kallocP, 16);
-
-    snprintf(countBuf, 16, "%d", n);
-    corRest.out.headerV[corRest.out.headerCount].key   = (char*) "Fiware-Total-Count";
-    corRest.out.headerV[corRest.out.headerCount].value = countBuf;
-    corRest.out.headerCount++;
-  }
+    v2CountHeader(n);
 
   corRest.out.httpStatusCode = 200;
   corRest.out.responseTree   = arrayP;
@@ -1772,7 +1820,7 @@ bool v2GetSubscriptions(void)
 //
 bool v2GetSubscription(void)
 {
-  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false))
+  if ((v2FeaturesCheck() == false) || (tenantSet() == false))
     return true;
 
   CorNode* ldP = subscriptionRetrieve();
@@ -1843,7 +1891,7 @@ bool v2PostSubscriptions(void)
 //
 bool v2PatchSubscription(void)
 {
-  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false))
+  if ((v2FeaturesCheck() == false) || (tenantSet() == false))
     return true;
 
   CorNode* ldP = subscriptionToLd(corRest.in.requestTree, true);
@@ -1865,7 +1913,7 @@ bool v2PatchSubscription(void)
 //
 bool v2DeleteSubscription(void)
 {
-  if ((v2FeaturesCheck() == false) || (v2TenantSet(true) == false))
+  if ((v2FeaturesCheck() == false) || (tenantSet() == false))
     return true;
 
   if (subscriptionRetrieve() == NULL)

@@ -1,0 +1,200 @@
+#
+# FILE            v2_subscription_from_ld.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# Subscriptions made on /ngsi-ld/v1/subscriptions with an NGSIv2 notification format, as GET /v2/subscriptions/{id} shows
+# them: what NGSI-LD can say beyond what POST /v2/subscriptions makes - its geo-queries, triggers, q and notifierInfo.
+# And ids that are URIs, limit and offset, and the endpoints whose topic is a macro.
+#
+--NAME--
+ngsiv2 - subscriptions made with NGSI-LD, shown as NGSIv2's
+
+--TAGS--
+ngsiv2 subscription
+
+--INIT--
+brokerStart --bridges mqtt,kafka
+
+--RUN--
+# ld <id> <members> [endpoint] - an NGSI-LD subscription in an NGSIv2 format
+ld() {
+  local endpoint="$3"
+  [ -z "$endpoint" ] && endpoint='{ "uri": "http://localhost:9999/n" }'
+  ldPost subscriptions '{ "id": "'$1'", "type": "Subscription", "notification": { "format": "x-ngsiv2-normalized", "endpoint": '"$endpoint"' }'"${2:+, $2}"' }'
+}
+
+# v2 <id> <jq filter> - the part of it GET /v2/subscriptions/{id} gives
+v2() { curl -s "localhost:$V2_PORT/v2/subscriptions/$1" | jq -c "$2"; }
+
+GEO='"entities": [ { "type": "Room" } ], "geoQ"'
+
+v2Step "01. geoQ: within a polygon is coveredBy, near keeps its distance, a line, a point given as a string"
+ld urn:ngsi-ld:Subscription:G1 "$GEO"': { "georel": "within", "geometry": "Polygon", "coordinates": [ [ [ -4, 40 ], [ -3, 40 ], [ -3, 41 ], [ -4, 40 ] ] ] }'
+v2 G1 .subject.condition.expression
+ld urn:ngsi-ld:Subscription:G2 "$GEO"': { "georel": "near;minDistance==1000", "geometry": "Point", "coordinates": [ -3.7, 40.4 ] }'
+v2 G2 .subject.condition.expression
+ld urn:ngsi-ld:Subscription:G3 "$GEO"': { "georel": "intersects", "geometry": "LineString", "coordinates": [ [ -4, 40.5 ], [ -3, 41 ] ] }'
+v2 G3 .subject.condition.expression
+ld urn:ngsi-ld:Subscription:G4 "$GEO"': { "georel": "disjoint", "geometry": "Point", "coordinates": "[ -3.7, 40.4 ]" }'
+v2 G4 .subject.condition.expression
+
+
+v2Step "02. A polygon of 601 points: all of them in coords"
+COORDS=$(python3 -c 'import math; p = [ [ round(math.cos(a * math.pi / 300), 6), round(math.sin(a * math.pi / 300), 6) ] for a in range(600) ]; print([ p + [ p[0] ] ])')
+ld urn:ngsi-ld:Subscription:G5 "$GEO"': { "georel": "within", "geometry": "Polygon", "coordinates": '"$COORDS"' }'
+v2 G5 '.subject.condition.expression.coords | split(";") | [ length, .[0], .[599], .[600] ]'
+
+
+v2Step "03. q: its last term is !scope - what goes before it is shown"
+ld urn:ngsi-ld:Subscription:Q1 '"entities": [ { "type": "Room" } ], "q": "!scope"'
+v2 Q1 .subject.condition.expression
+ld urn:ngsi-ld:Subscription:Q2 '"entities": [ { "type": "Room" } ], "q": "a==1;!scope"'
+v2 Q2 .subject.condition.expression
+
+
+v2Step "04. notificationTrigger: attributes only (no alteration type says it), entityCreated alone, entityUpdated alone"
+ld urn:ngsi-ld:Subscription:T1 '"entities": [ { "type": "Room" } ], "notificationTrigger": [ "attributeCreated" ]'
+v2 T1 .subject.condition
+ld urn:ngsi-ld:Subscription:T2 '"entities": [ { "type": "Room" } ], "notificationTrigger": [ "entityCreated" ]'
+v2 T2 .subject.condition
+ld urn:ngsi-ld:Subscription:T3 '"entities": [ { "type": "Room" } ], "notificationTrigger": [ "entityUpdated" ]'
+v2 T3 .subject.condition
+
+
+v2Step "05. No entities: watchedAttributes alone"
+ld urn:ngsi-ld:Subscription:W1 '"watchedAttributes": [ "temperature" ]'
+v2 W1 .subject
+
+
+v2Step "06. Kafka: notifierInfo's known keys, any case, and one NGSIv2 has not; the topic with no user"
+ld urn:ngsi-ld:Subscription:K1 '"entities": [ { "type": "Room" } ]' '{ "uri": "kafka://localhost:9092/rooms", "notifierInfo": [ { "key": "kafka-key", "value": "k1" }, { "key": "X-Other", "value": "x" } ] }'
+v2 K1 .notification.kafka
+
+
+v2Step "07. MQTT: a user without a password, a topic with an @, qos 2, retain false"
+ld urn:ngsi-ld:Subscription:M1 '"entities": [ { "type": "Room" } ]' '{ "uri": "mqtt://bridge@localhost:1883/rooms/all", "notifierInfo": [ { "key": "MQTT-QoS", "value": "2" }, { "key": "MQTT-Retain", "value": "false" } ] }'
+v2 M1 .notification.mqtt
+ld urn:ngsi-ld:Subscription:M2 '"entities": [ { "type": "Room" } ]' '{ "uri": "mqtt://localhost:1883/rooms@north" }'
+v2 M2 .notification.mqtt
+
+
+v2Step "08. An id that is a URI of another kind is itself in NGSIv2: GET, PATCH and DELETE by it"
+ld http://example.org/subs/1 '"entities": [ { "type": "Room" } ]'
+ld urn:uuid:0b1b2c3d '"entities": [ { "type": "Room" } ]'
+v2 urn:uuid:0b1b2c3d .id
+v2 http%3A%2F%2Fexample.org%2Fsubs%2F1 .id
+v2Line PATCH subscriptions/urn:uuid:0b1b2c3d '{ "description": "d" }'
+v2 urn:uuid:0b1b2c3d .description
+v2Line DELETE subscriptions/urn:uuid:0b1b2c3d
+v2Line GET subscriptions/urn:uuid:0b1b2c3d
+
+
+v2Step "09. The list: limit and offset beside the count; a tenant that does not exist has none; limit=0 is refused"
+curl -s -D - -o "$V2_TEST_DIR/list" "localhost:$V2_PORT/v2/subscriptions?options=count&limit=2&offset=1" | tr -d '\r' | command grep Fiware-Total-Count
+jq -c 'map(.id)' "$V2_TEST_DIR/list"
+curl -s -D - "localhost:$V2_PORT/v2/subscriptions?options=count" -H 'Fiware-Service: nowhere' | tr -d '\r' | command grep 'Fiware-Total-Count\|\['
+v2Line GET 'subscriptions?limit=0'
+v2Line GET 'subscriptions?limit=x'
+v2Line GET 'subscriptions?offset=-1'
+
+
+v2Step "10. POST mqttCustom and kafkaCustom whose topic is a macro, a Kafka key null (none): GET gives the topic back"
+N='"subject": { "entities": [ { "idPattern": ".*" } ] }, "notification"'
+for n in '{ "mqttCustom": { "url": "mqtt://localhost:1883", "topic": "rooms/${id}", "payload": "x" } }' \
+         '{ "kafkaCustom": { "url": "kafka://localhost:9092", "topic": "${type}", "key": null, "payload": "x" } }' \
+         '{ "kafkaCustom": { "url": "kafka://localhost:9092", "topic": "rooms-${type}", "key": "${id}", "payload": "x" } }' \
+         '{ "kafka": { "url": "kafka://localhost:9092", "topic": "rooms", "key": null } }'; do
+  curl -s -D "$V2_TEST_DIR/post.h" "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -d "{ $N: $n }"
+  SUB=$(tr -d '\r' < "$V2_TEST_DIR/post.h" | sed -n 's|^Location: .*/||p')
+  v2 "$SUB" '.notification | { mqttCustom, kafkaCustom, kafka } | del(.[] | nulls)'
+  curl -s "localhost:$V2_PORT/ngsi-ld/v1/subscriptions/urn:ngsi-ld:Subscription:$SUB" | jq -c .notification.endpoint.uri
+done
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+
+01. geoQ: within a polygon is coveredBy, near keeps its distance, a line, a point given as a string
+===================================================================================================
+201
+{"georel":"coveredBy","geometry":"polygon","coords":"40,-4;40,-3;41,-3;40,-4"}
+201
+{"georel":"near;minDistance:1000","geometry":"point","coords":"40.4,-3.7"}
+201
+{"georel":"intersects","geometry":"line","coords":"40.5,-4;41,-3"}
+201
+{"georel":"disjoint","geometry":"point","coords":"40.4,-3.7"}
+
+02. A polygon of 601 points: all of them in coords
+==================================================
+201
+[601,"0,1","-0.010472,0.999945","0,1"]
+
+03. q: its last term is !scope - what goes before it is shown
+=============================================================
+201
+null
+201
+{"q":"a==1"}
+
+04. notificationTrigger: attributes only (no alteration type says it), entityCreated alone, entityUpdated alone
+===============================================================================================================
+201
+{"attrs":[],"alterationTypes":[]}
+201
+{"attrs":[],"alterationTypes":["entityCreate"]}
+201
+{"attrs":[],"alterationTypes":["entityUpdate"]}
+
+05. No entities: watchedAttributes alone
+========================================
+201
+{"entities":[],"condition":{"attrs":["temperature"],"alterationTypes":[]}}
+
+06. Kafka: notifierInfo's known keys, any case, and one NGSIv2 has not; the topic with no user
+==============================================================================================
+201
+{"url":"kafka://localhost:9092","topic":"rooms","key":"k1"}
+
+07. MQTT: a user without a password, a topic with an @, qos 2, retain false
+===========================================================================
+201
+{"url":"mqtt://localhost:1883","topic":"rooms/all","qos":2,"user":"bridge"}
+201
+{"url":"mqtt://localhost:1883","topic":"rooms@north"}
+
+08. An id that is a URI of another kind is itself in NGSIv2: GET, PATCH and DELETE by it
+========================================================================================
+201
+201
+"urn:uuid:0b1b2c3d"
+"http://example.org/subs/1"
+204
+"d"
+204
+404 NotFound: The requested subscription has not been found. Check id
+
+09. The list: limit and offset beside the count; a tenant that does not exist has none; limit=0 is refused
+==========================================================================================================
+Fiware-Total-Count: 15
+["G2","G3"]
+Fiware-Total-Count: 0
+[]
+400 BadRequest: limit=0 is only valid when count=true
+400 BadRequest: 'limit' must be a non-negative integer (got 'x')
+400 BadRequest: 'offset' must be a non-negative integer (got '-1')
+
+10. POST mqttCustom and kafkaCustom whose topic is a macro, a Kafka key null (none): GET gives the topic back
+=============================================================================================================
+{"mqttCustom":{"url":"mqtt://localhost:1883","topic":"rooms/${id}","qos":0,"payload":"x"}}
+"mqtt://localhost:1883/rooms/"
+{"kafkaCustom":{"url":"kafka://localhost:9092","topic":"${type}","payload":"x"}}
+"kafka://localhost:9092/_"
+{"kafkaCustom":{"url":"kafka://localhost:9092","topic":"rooms-${type}","payload":"x","key":"${id}"}}
+"kafka://localhost:9092/rooms-"
+{"kafka":{"url":"kafka://localhost:9092","topic":"rooms"}}
+"kafka://localhost:9092/rooms"

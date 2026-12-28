@@ -1,0 +1,219 @@
+#
+# FILE            v2_subscription_patch.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# PATCH /v2/subscriptions/{id}, one member at a time: status, throttling, description, expires, the condition (its q, geo-query,
+# alterationTypes and jexlExpression replaced, or removed when the new condition has none), the endpoint - each step the PATCH's
+# status and the members it is about as GET gives them. And what GET gives back is taken as a PATCH: the counters the
+# broker keeps are left to it.
+#
+--NAME--
+ngsiv2 - PATCH /v2/subscriptions/{id}, member by member
+
+--TAGS--
+ngsiv2 subscription
+
+--INIT--
+brokerStart
+receiverStart
+
+--RUN--
+# create <condition> [other members] - a subscription for every Room; its id in SUB
+create() {
+  local body='{ "subject": { "entities": [ { "idPattern": ".*", "type": "Room" } ], "condition": '"$1"' }, "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/notify" } }'${2:+, $2}' }'
+
+  curl -s -D "$V2_TEST_DIR/post.h" -o "$V2_TEST_DIR/post.b" "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -d "$body"
+  head -1 "$V2_TEST_DIR/post.h" | awk '{print $2}'
+  SUB=$(tr -d '\r' < "$V2_TEST_DIR/post.h" | sed -n 's|^Location: .*/||p')
+}
+
+# show <jq filter> - a part of the subscription, as GET gives it
+show() { curl -s "localhost:$V2_PORT/v2/subscriptions/$SUB" | jq -c "$1" | sed "s/localhost:$V2_RCV_PORT/localhost:RECEIVER/g"; }
+
+# patch <body> <jq filter> - PATCH it, then show
+patch() { v2Line PATCH "subscriptions/$SUB" "$1"; show "$2"; }
+
+# room <temperature> <n> - Room R1 with that temperature: how many notifications there are (waits for n)
+room() {
+  v2Line POST 'entities?options=upsert' '{ "id": "urn:ngsi-ld:Room:R1", "type": "Room", "temperature": { "value": '$1' } }'
+  if [ "$2" == 0 ]; then sleep 0.3; else receiverWait "$2"; fi
+  echo "notifications: $(curl -s "localhost:$V2_RCV_PORT/count")"
+}
+
+v2Step "01. status: active, inactive (no notification), active again (one)"
+create '{}'
+show .status
+patch '{ "status": "inactive" }' .status
+room 20 0
+patch '{ "status": "active" }' .status
+room 21 1
+
+
+v2Step "02. status oneshot: one notification, then inactive; active: every one again"
+patch '{ "status": "oneshot" }' .status
+room 22 2
+show .status
+room 23 0
+patch '{ "status": "active" }' .status
+room 24 3
+patch '{ "status": "active" }' .status
+
+
+v2Step "03. throttling 5, then 0: none; a decimal"
+patch '{ "throttling": 5 }' .throttling
+patch '{ "throttling": 0 }' .throttling
+patch '{ "throttling": 0.5 }' .throttling
+patch '{ "throttling": 0.0 }' .throttling
+
+
+v2Step "04. description and expires"
+patch '{ "description": "rooms", "expires": "2040-01-01T00:00:00Z" }' '.description, .expires'
+patch '{ "description": "all the rooms" }' '.description, .expires'
+
+
+v2Step "05. alterationTypes: entityChange without metadata changes; all but entityChange; entityDelete alone; none: the default"
+SUBJECT='"entities": [ { "idPattern": ".*", "type": "Room" } ]'
+patch "{ \"subject\": { $SUBJECT, \"condition\": { \"notifyOnMetadataChange\": false } } }" .subject.condition
+patch "{ \"subject\": { $SUBJECT, \"condition\": { \"alterationTypes\": [ \"entityCreate\", \"entityUpdate\", \"entityDelete\" ] } } }" .subject.condition
+patch "{ \"subject\": { $SUBJECT, \"condition\": { \"alterationTypes\": [ \"entityDelete\" ] } } }" .subject.condition
+patch "{ \"subject\": { $SUBJECT, \"condition\": { \"alterationTypes\": [] } } }" .subject.condition
+
+
+v2Step "06. attrs, q and mq, a geo-query and a jexlExpression; a subject without a condition removes them all"
+patch "{ \"subject\": { $SUBJECT, \"condition\": { \"attrs\": [ \"temperature\" ], \"expression\": { \"q\": \"temperature>20\", \"mq\": \"temperature.accuracy<1\", \"georel\": \"coveredBy\", \"geometry\": \"polygon\", \"coords\": \"40,-4;40,-3;41,-3;40,-4\" }, \"jexlExpression\": \"temperature > 30\" } } }" .subject.condition
+patch "{ \"subject\": { $SUBJECT } }" .subject.condition
+
+
+v2Step "07. The members of an expression that are empty strings are none, as Orion takes them"
+patch "{ \"subject\": { $SUBJECT, \"condition\": { \"expression\": { \"q\": \"temperature>20\", \"mq\": \"\", \"georel\": \"\", \"geometry\": \"\", \"coords\": \"\" } } } }" .subject.condition
+
+
+v2Step "08. maxFailsLimit 3; a notification without one: none; covered and onlyChangedAttrs false are the default"
+patch '{ "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/notify" }, "maxFailsLimit": 3, "covered": true, "attrs": [ "temperature" ] } }' '.notification | [ .maxFailsLimit, .covered, .attrs ]'
+patch '{ "notification": { "http": { "url": "http://localhost:'$V2_RCV_PORT'/notify" }, "maxFailsLimit": 0, "covered": false, "onlyChangedAttrs": false, "metadata": [], "exceptAttrs": [] } }' '.notification | [ .maxFailsLimit, .covered, .attrs, .exceptAttrs, .metadata ]'
+
+
+v2Step "09. The notification GET gives, with its counters and times, as a PATCH: 204, and it is as it was"
+curl -s "localhost:$V2_PORT/v2/subscriptions/$SUB" | jq -c .notification > "$V2_TEST_DIR/before"
+jq -c keys "$V2_TEST_DIR/before"
+v2Line PATCH "subscriptions/$SUB" "{ \"notification\": $(jq -c '. + { "failsCounter": 1, "lastFailure": "2026-01-01T00:00:00.000Z", "lastFailureReason": "Timeout", "lastSuccessCode": 200 }' "$V2_TEST_DIR/before") }"
+curl -s "localhost:$V2_PORT/v2/subscriptions/$SUB" | jq -c .notification > "$V2_TEST_DIR/after"
+cmp "$V2_TEST_DIR/before" "$V2_TEST_DIR/after" && echo same
+
+
+v2Step "10. A PATCH that is refused leaves the subscription as it was"
+v2Line PATCH "subscriptions/$SUB" '{ "description": "x", "throttling": -1 }'
+v2Line PATCH "subscriptions/$SUB" '{ "description": "x", "expires": "tomorrow" }'
+v2Line PATCH "subscriptions/$SUB" '[]'
+show .description
+
+
+v2Step "11. DELETE: 204, then a 404"
+v2Line DELETE "subscriptions/$SUB"
+v2Line DELETE "subscriptions/$SUB"
+
+
+--TEARDOWN--
+receiverStop
+brokerStop
+
+--EXPECT--
+
+01. status: active, inactive (no notification), active again (one)
+==================================================================
+201
+"active"
+204
+"inactive"
+201
+notifications: 0
+204
+"active"
+204
+notifications: 1
+
+02. status oneshot: one notification, then inactive; active: every one again
+============================================================================
+204
+"oneshot"
+204
+notifications: 2
+"inactive"
+204
+notifications: 2
+204
+"active"
+204
+notifications: 3
+204
+"active"
+
+03. throttling 5, then 0: none; a decimal
+=========================================
+204
+5
+204
+null
+204
+0.5
+204
+null
+
+04. description and expires
+===========================
+204
+"rooms"
+"2040-01-01T00:00:00Z"
+204
+"all the rooms"
+"2040-01-01T00:00:00Z"
+
+05. alterationTypes: entityChange without metadata changes; all but entityChange; entityDelete alone; none: the default
+=======================================================================================================================
+204
+{"attrs":[],"alterationTypes":["entityCreate","entityChange"],"notifyOnMetadataChange":false}
+204
+{"attrs":[],"alterationTypes":["entityCreate","entityUpdate","entityDelete"]}
+204
+{"attrs":[],"alterationTypes":["entityDelete"]}
+204
+{"attrs":[]}
+
+06. attrs, q and mq, a geo-query and a jexlExpression; a subject without a condition removes them all
+=====================================================================================================
+204
+{"attrs":["temperature"],"expression":{"q":"temperature>20;temperature.accuracy<1","georel":"coveredBy","geometry":"polygon","coords":"40,-4;40,-3;41,-3;40,-4"},"jexlExpression":"temperature > 30"}
+204
+{"attrs":[]}
+
+07. The members of an expression that are empty strings are none, as Orion takes them
+=====================================================================================
+204
+{"attrs":[],"expression":{"q":"temperature>20"}}
+
+08. maxFailsLimit 3; a notification without one: none; covered and onlyChangedAttrs false are the default
+=========================================================================================================
+204
+[3,true,["temperature"]]
+204
+[null,false,[],null,null]
+
+09. The notification GET gives, with its counters and times, as a PATCH: 204, and it is as it was
+=================================================================================================
+["attrs","attrsFormat","covered","http","lastNotification","lastSuccess","onlyChangedAttrs","timesSent"]
+204
+same
+
+10. A PATCH that is refused leaves the subscription as it was
+=============================================================
+400 BadRequest: throttling must be 0 or more
+400 BadRequest: 'expiresAt' is not a valid ISO 8601 DateTime
+400 BadRequest: the subscription must be a JSON object
+"all the rooms"
+
+11. DELETE: 204, then a 404
+===========================
+204
+404 NotFound: The requested subscription has not been found. Check id
