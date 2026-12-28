@@ -208,7 +208,8 @@ whole. A subscription in an NGSI-LD format notifies the id as it is.
 The names are compacted with the broker's default user @context (`--defaultUserContext`), as `GET /v2` compacts
 them, whatever `jsonldContext` the subscription has. A notification is `application/json` and carries
 `Ngsiv2-AttrsFormat` (the attrsFormat), `Fiware-Service` (the tenant; none on the default tenant) and
-`Fiware-ServicePath` (the entities' Scope, `/` for an entity with none; several comma-separated), none of NGSI-LD's
+`Fiware-ServicePath` (the entities' Scope, `/` for an entity with none; several comma-separated; over Kafka, where
+the case of a header's name matters, `Fiware-Servicepath`, as Orion writes it), none of NGSI-LD's
 headers (`Link`, `NGSILD-Tenant`, `Ngsild-Attribute-Format`).
 
 Refused (400): another `x-ngsiv2-` name, `showChanges` true, an `endpoint.accept` other than `application/json` -

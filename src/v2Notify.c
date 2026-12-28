@@ -148,9 +148,10 @@ static const char* servicePathAdd(const char* list, const char* servicePath, Cor
 // -----------------------------------------------------------------------------
 //
 // bodyInit - a body with room for n headers, NGSIv2's own put first: Ngsiv2-AttrsFormat, Fiware-Service (not on the
-//            default tenant), Fiware-ServicePath
+//            default tenant), Fiware-ServicePath - to Kafka Fiware-Servicepath, as Orion writes it: the names of a
+//            Kafka message's headers are case-sensitive
 //
-static void bodyInit(LdNotifyBody* bodyP, int n, const char* attrsFormat, const char* tenant, const char* servicePath, CorAlloc* allocP)
+static void bodyInit(LdNotifyBody* bodyP, int n, const char* uri, const char* attrsFormat, const char* tenant, const char* servicePath, CorAlloc* allocP)
 {
   memset(bodyP, 0, sizeof(LdNotifyBody));
 
@@ -168,7 +169,9 @@ static void bodyInit(LdNotifyBody* bodyP, int n, const char* attrsFormat, const 
     bodyP->headerN++;
   }
 
-  bodyP->headerNameV[bodyP->headerN]  = "Fiware-ServicePath";
+  bool kafka = (uri != NULL) && (strncmp(uri, "kafka://", sizeof("kafka://") - 1) == 0);
+
+  bodyP->headerNameV[bodyP->headerN]  = (kafka == true) ? "Fiware-Servicepath" : "Fiware-ServicePath";
   bodyP->headerValueV[bodyP->headerN] = servicePath;
   bodyP->headerN++;
 }
@@ -794,7 +797,7 @@ static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* en
       ++headers;
   }
 
-  bodyInit(bodyP, headers, attrsFormat, tenant, servicePath, allocP);
+  bodyInit(bodyP, headers, itemP->endpointUri, attrsFormat, tenant, servicePath, allocP);
 
   //
   // The body
@@ -1109,7 +1112,7 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
     corTreeChildAdd(notificationP, corTreeString(allocP, "subscriptionId", v2SubIdOf(itemP->subId)));
     corTreeChildAdd(notificationP, dataP);   // the broker's "data", taken out of its Notification
 
-    bodyInit(bodyP, 0, attrsFormat, tenant, servicePaths, allocP);
+    bodyInit(bodyP, 0, itemP->endpointUri, attrsFormat, tenant, servicePaths, allocP);
     bodyP->treeP = notificationP;
 
     *bodyVP = bodyP;
@@ -1148,7 +1151,7 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
       customRender(&bodyV[ix], itemP, entityP, (contextV[ix] != NULL) ? contextV[ix] : entityP, contextP, tenant, servicePathV[ix], attrsV, allocP);
     else
     {
-      bodyInit(&bodyV[ix], 0, attrsFormat, tenant, servicePathV[ix], allocP);
+      bodyInit(&bodyV[ix], 0, itemP->endpointUri, attrsFormat, tenant, servicePathV[ix], allocP);
       bodyV[ix].treeP = entityP;
     }
 
