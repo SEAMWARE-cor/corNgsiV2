@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # NGSIv2's kafka and kafkaCustom on /v2/subscriptions, as Orion has them: the message is the NGSIv2 notification alone,
-# with the headers Fiware-Service, Fiware-ServicePath and Ngsiv2-AttrsFormat, and no key unless the subscription gives
+# with the headers Fiware-Service, Fiware-Servicepath (Orion's spelling - to Kafka it matters) and Ngsiv2-AttrsFormat, and no key unless the subscription gives
 # one. kafkaCustom: macros in topic, key, headers and payload; its headers' names in lowercase. The NGSI-LD endpoint is
 # kafka://host:port/<topic> with the rest in notifierInfo; a GET shows the password as *****.
 # The Kafka server is coraine's test/funcTests/tools/kafkaMock.c.
@@ -114,7 +114,7 @@ pidStop "$V2_TEST_DIR/kafka.pid"
 201
 topic: plain
 key: none
-header: Fiware-ServicePath: /
+header: Fiware-Servicepath: /
 header: Ngsiv2-AttrsFormat: normalized
 value: {"subscriptionId":"S","data":[{"id":"urn:ngsi-ld:Room:R0","type":"Room","temperature":{"type":"Number","value":20,"metadata":{}}}]}
 
@@ -127,7 +127,7 @@ value: {"subscriptionId":"S","data":[{"id":"urn:ngsi-ld:Room:R0","type":"Room","
 201
 topic: room-R1
 key: k-R1
-header: Fiware-ServicePath: /
+header: Fiware-Servicepath: /
 header: Ngsiv2-AttrsFormat: custom
 header: x-temp: 21
 value: T=21

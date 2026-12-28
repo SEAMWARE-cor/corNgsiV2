@@ -46,6 +46,7 @@
 #include "corNgsild/ldError.h"                           // ldError
 #include "corNgsild/LdProblem.h"                         // LD_ERROR_*
 #include "corNgsild/ldTermId.h"                          // ldNodeRename
+#include "corJsonld/corLdCompact.h"                      // corLdCompact
 #include "corJsonld/corLdExpand.h"                       // corLdExpand
 #include "corJsonld/corLdInit.h"                         // corLdCoreContext
 
@@ -121,6 +122,28 @@ static CorNode* renamed(CorNode* nodeP, const char* name)
   CorNode* cloneP = corTreeClone(corRest.kallocP, nodeP);
 
   ldNodeRename(cloneP, name);                            // its term id with it
+  return cloneP;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// attrNames - an array of attribute names, named name, each name as GET /v2/entities gives it: compacted with the broker's
+//             default user @context. A subscription can have them expanded in the store (a migrated one has)
+//
+static CorNode* attrNames(CorNode* arrayP, const char* name)
+{
+  CorNode* cloneP = renamed(arrayP, name);
+
+  for (CorNode* nameP = cloneP->value.head; nameP != NULL; nameP = nameP->next)
+  {
+    const char* shortName = (nameP->type == CorString) ? corLdCompact(corNgsild.contextP, nameP->value.s, corRest.kallocP) : NULL;
+
+    if (shortName != NULL)
+      nameP->value.s = (char*) shortName;
+  }
+
   return cloneP;
 }
 
@@ -1506,7 +1529,7 @@ static CorNode* subscriptionToV2(CorNode* ldP)
 
   CorNode* watchedP = corTreeLookup(ldP, "watchedAttributes");
 
-  add(conditionP, (watchedP != NULL) ? renamed(watchedP, "attrs") : corTreeArray(corRest.kallocP, "attrs"));
+  add(conditionP, (watchedP != NULL) ? attrNames(watchedP, "attrs") : corTreeArray(corRest.kallocP, "attrs"));
 
   CorNode* expressionP = corTreeObject(corRest.kallocP, "expression");
   CorNode* qP          = corTreeLookup(ldP, "q");
@@ -1593,9 +1616,9 @@ static CorNode* subscriptionToV2(CorNode* ldP)
   CorNode* omitP       = corTreeLookup(ldNotifP, "omit");
 
   if (omitP != NULL)
-    add(v2NotifP, renamed(omitP, "exceptAttrs"));
+    add(v2NotifP, attrNames(omitP, "exceptAttrs"));
   else
-    add(v2NotifP, (attributesP != NULL) ? renamed(attributesP, "attrs") : corTreeArray(corRest.kallocP, "attrs"));
+    add(v2NotifP, (attributesP != NULL) ? attrNames(attributesP, "attrs") : corTreeArray(corRest.kallocP, "attrs"));
 
   add(v2NotifP, str("attrsFormat", &formatP->value.s[9]));
 
