@@ -12,6 +12,8 @@
 #   make install         into $(PLUGIN_DIR) (/opt/seamware/plugins/api)
 #   make di / ci         install / clean + install
 #   make test            the functional tests (test/funcTests/cases), coraine on PATH
+#   make unit            the unit tests (test/unit): no broker, no database
+#   make coverage        the lines of each source file, and how many of them the unit and the functional tests ran
 #
 PLUGIN        = ngsiv2.so
 CC           ?= gcc
@@ -108,9 +110,79 @@ $(HARNESS): test/vectors/v2QHarness.c src/v2Q.c src/v2Geo.c
 vectors: $(HARNESS)
 	python3 $(CORAINE)/tools/migrate/test/v2QTest.py --c $(HARNESS)
 
+#
+# The unit tests - test/unit/<source>Test.c, one program of them all with the plugin's own sources, the cor libs' archives,
+# corBase's runner (corUnitTest.h: each test in a process of its own) and test/unit/broker.c, which stands in for the routines
+# of coraine the plugin calls. v2Register.c is the one source left out: it needs the broker's interface stamp.
+#
+#   make unit                          build and run them; T="<text> ..." - only those with the text in <file>.<test>
+#   make unit-san, make unit-valgrind  under the address and undefined-behaviour sanitizers, under valgrind
+#
+# Objects in obj/<UNIT_BUILD>, apart from the plugin's own: another build's flags never reach the plugin.
+#
+UNIT_BUILD   ?= debug
+UNIT_DIR      = obj/$(UNIT_BUILD)
+UNIT_SOURCES  = $(filter-out src/v2Register.c,$(SOURCES)) $(wildcard test/unit/*.c)
+UNIT_OBJS     = $(UNIT_SOURCES:%.c=$(UNIT_DIR)/%.o) $(UNIT_DIR)/corUnitTest.o
+UNIT_CFLAGS   = -std=gnu11 -Wall -Werror $(INCLUDE) -Itest/unit -MMD -MP -g -O0 -DDEBUG -DCOR_T_ON $(UNIT_EXTRA)
+UNIT_LIB_DIRS = corNgsild corJsonld corRest corHttp corProm corPlugin corJson corTree corAlloc corLog corHash corBase
+UNIT_LIBS     = $(foreach d,$(UNIT_LIB_DIRS),$(COR_LIBS)/$(d)/lib$(d).a)
+UNIT_LDLIBS   = -lssl -lcrypto -lm -lpthread
+
+$(UNIT_DIR)/.flags: FORCE
+	@mkdir -p $(UNIT_DIR)
+	@echo '$(CC) $(UNIT_CFLAGS)' | cmp -s - $@ || echo '$(CC) $(UNIT_CFLAGS)' > $@
+
+$(UNIT_DIR)/%.o: %.c $(UNIT_DIR)/.flags
+	@mkdir -p $(@D)
+	$(CC) $(UNIT_CFLAGS) -c $< -o $@
+
+$(UNIT_DIR)/corUnitTest.o: $(COR_LIBS)/corBase/corUnitTest.c $(UNIT_DIR)/.flags
+	$(CC) $(UNIT_CFLAGS) -D_GNU_SOURCE -c $< -o $@
+
+$(UNIT_DIR)/unitTest: $(UNIT_OBJS) $(UNIT_LIBS)
+	$(CC) $(UNIT_EXTRA) -o $@ $(UNIT_OBJS) -Wl,--start-group $(UNIT_LIBS) -Wl,--end-group $(UNIT_LDLIBS)
+
+unit: $(UNIT_DIR)/unitTest
+	$(UNIT_DIR)/unitTest $(T)
+
+unit-san:
+	$(MAKE) UNIT_BUILD=san UNIT_EXTRA="-fsanitize=address,undefined -fno-sanitize-recover=undefined" T="$(T)" unit
+
+unit-valgrind: $(UNIT_DIR)/unitTest
+	valgrind -q --leak-check=full --errors-for-leak-kinds=definite,indirect --error-exitcode=9 $(UNIT_DIR)/unitTest $(T)
+
+#
+# coverage - the plugin built with gcov's counters in obj/covPlugin, the functional tests run on it, the unit tests built with
+#            them in obj/cov, and the lines of both together, per source file (test/coverage.sh). The source with the count
+#            of each line, "#####" on one nothing ran: obj/coverage/<source>.gcov
+#
+COV_PLUGIN    = obj/covPlugin/$(PLUGIN)
+COV_OBJS      = $(SOURCES:%.c=obj/covPlugin/%.o) obj/covPlugin/apiPluginAbi.o
+COV_CFLAGS    = -std=gnu11 -Wall -Werror -fPIC -fvisibility=hidden $(INCLUDE) -MMD -MP -g -O0 -DDEBUG -DCOR_T_ON --coverage
+
+obj/covPlugin/%.o: %.c | $(CORAINE)/src/lib/plugin/ApiPlugin.h
+	@mkdir -p $(@D)
+	$(CC) $(COV_CFLAGS) -c $< -o $@
+
+obj/covPlugin/apiPluginAbi.o: $(ABI_PLUGIN) src/apiAbiStamp.h
+	@mkdir -p $(@D)
+	$(CC) $(COV_CFLAGS) -c $< -o $@
+
+$(COV_PLUGIN): $(COV_OBJS)
+	$(CC) -shared --coverage $(COV_OBJS) -o $@ -lm
+
+coverage: $(COV_PLUGIN)
+	$(MAKE) UNIT_BUILD=cov UNIT_EXTRA=--coverage obj/cov/unitTest
+	find obj/cov obj/covPlugin -name '*.gcda' -delete
+	obj/cov/unitTest > obj/cov/unit.log || { cat obj/cov/unit.log; exit 1; }
+	COR_TEST_NO_REAP=on V2_PLUGIN=$(CURDIR)/$(COV_PLUGIN) $(CORTEST) --noColor > obj/covPlugin/test.log 2>&1 || { cat obj/covPlugin/test.log; exit 1; }
+	@test/coverage.sh $(SOURCES)
+
 clean:
 	rm -f src/*.o src/*.d src/apiAbiStamp.h *.so *~ .flags $(HARNESS)
+	rm -f $(wildcard obj/*/.flags obj/*/*.* obj/*/unitTest obj/*/src/* obj/*/test/unit/*)
 
--include $(DEPS)
+-include $(DEPS) $(UNIT_OBJS:.o=.d) $(COV_OBJS:.o=.d)
 
-.PHONY: all install di ci clean test vectors FORCE
+.PHONY: all install di ci clean test unit unit-san unit-valgrind coverage vectors FORCE
