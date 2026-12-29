@@ -618,9 +618,9 @@ Lines run, 2026-12-28:
 | v2Q.c | 314 | 100.0 % |
 | v2Register.c | 11 | 100.0 % |
 | v2Subscriptions.c | 951 | 100.0 % |
-| v2Types.c | 175 | 100.0 % |
+| v2Types.c | 177 | 100.0 % |
 | v2Values.c | 50 | 100.0 % |
-| all | 5184 | 99.98 % |
+| all | 5186 | 99.98 % |
 
 The line left is the `default` of a `switch` in v2Jexl.c over every arithmetic operator there is.
 
