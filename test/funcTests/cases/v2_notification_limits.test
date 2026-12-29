@@ -73,7 +73,7 @@ v2Step "06. A header whose name has a line break, a url with one: refused"
 custom urn:ngsi-ld:Room:N7 '"headers": { "X-S\r\nX-Injected": "b" }'
 subFile
 echo '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:Room:N7", "type": "Room" } ] }, "notification": { "http": { "url": "'$RCV'/a\r\nX-Injected: b" } } }' > "$V2_TEST_DIR/sub.json"
-subFile
+subFile | sed "s,localhost:$V2_RCV_PORT,localhost:RCV,"
 
 
 v2Step "07. A Scope with a line break, that would be the Fiware-ServicePath of a notification: refused"
@@ -155,7 +155,7 @@ X-Injected: b]
 06. A header whose name has a line break, a url with one: refused
 =================================================================
 {"error":"BadRequest","description":"'notification.endpoint.x-ngsiv2-httpCustom': headers: a name has a character that the name of an HTTP header cannot have"}400
-{"error":"BadRequest","description":"Not a valid URI: 'http://localhost:19162/a\r\nX-Injected: b'"}400
+{"error":"BadRequest","description":"Not a valid URI: 'http://localhost:RCV/a\r\nX-Injected: b'"}400
 
 07. A Scope with a line break, that would be the Fiware-ServicePath of a notification: refused
 ==============================================================================================
