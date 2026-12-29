@@ -67,7 +67,16 @@ typedef struct Jexl
   CorAlloc*    allocP;
   bool         failed;      // an evaluation failed - the value is null (a branch not taken does not count)
   bool         syntaxError; // the text is no expression - always null
+  int          depth;       // expressions inside expressions, and signs before signs: depthMax at most
+  unsigned long long bytesMax;  // allocP->bytesUsed may not pass it: more, and the evaluation fails
 } Jexl;
+
+//
+// An expression and its value are as deep as the JSON the broker takes: 100 levels. The evaluation of one uses 16 MiB at most - a
+// value can double with each transformation, and a request runs on a stack of 256 KiB
+//
+static const int    depthMax = 100;
+static const size_t sizeMax  = 16 * 1024 * 1024;
 
 
 
@@ -127,6 +136,18 @@ static CorNode* syntax(Jexl* jP)
   jP->syntaxError = true;
   jP->failed      = true;
   return NULL;
+}
+
+static bool enter(Jexl* jP)            // one level deeper; false: too deep, or too much memory - the expression is null
+{
+  if ((jP->depth >= depthMax) || (jP->allocP->bytesUsed > jP->bytesMax))
+  {
+    syntax(jP);
+    return false;
+  }
+
+  ++jP->depth;
+  return true;
 }
 
 static void skipSpace(Jexl* jP)
@@ -209,10 +230,39 @@ static CorNode* numberNode(Jexl* jP, double d)
 
 // -----------------------------------------------------------------------------
 //
+// v2DeeperThan -
+//
+bool v2DeeperThan(CorNode* valueP, int levels)
+{
+  if ((valueP->type != CorArray) && (valueP->type != CorObject))
+    return false;
+
+  if (levels == 0)
+    return true;
+
+  for (CorNode* childP = valueP->value.head; childP != NULL; childP = childP->next)
+  {
+    if (v2DeeperThan(childP, levels - 1) == true)
+      return true;
+  }
+
+  return false;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // item - a value as an item of a new array or object: a copy, named (the values can be the context's own nodes)
 //
 static CorNode* item(Jexl* jP, CorNode* valueP, const char* name)
 {
+  if ((valueP != NULL) && (v2DeeperThan(valueP, depthMax - 1) == true))
+  {
+    syntax(jP);
+    valueP = NULL;
+  }
+
   CorNode* itemP = (valueP != NULL) ? corTreeClone(jP->allocP, valueP) : nullNode(jP);
 
   ldNodeRename(itemP, name);
@@ -341,10 +391,81 @@ static char* substr(Jexl* jP, const char* s, int len)
 
 // -----------------------------------------------------------------------------
 //
+// regexCheap - may regcomp have the regular expression? It follows the parentheses by recursion, and writes a{n} out as n a's: 100
+//              levels and 10000 characters written out, at most
+//
+static bool regexCheap(const char* js)
+{
+  double costV[101];                              // what each open parenthesis has inside it so far
+  double last    = 0;                             // the last character, class or parenthesis: what a {n} repeats
+  int    level   = 0;
+  bool   bracket = false;
+
+  costV[0] = 0;
+
+  for (const char* p = js; *p != 0; p++)
+  {
+    if (bracket == true)
+    {
+      bracket = (*p != ']') || (p[-1] == '[') || ((p[-1] == '^') && (p[-2] == '['));
+      continue;
+    }
+
+    if (*p == '(')
+    {
+      if (level == 100)
+        return false;
+      costV[++level] = 1;
+      continue;
+    }
+
+    if ((*p == '{') && (p[1] >= '0') && (p[1] <= '9'))
+    {
+      char*  endP;
+      double n = strtod(&p[1], &endP);
+
+      if ((*endP == ',') && (endP[1] >= '0') && (endP[1] <= '9'))
+        n = strtod(&endP[1], &endP);
+
+      costV[level] += last * n;
+      last         *= n + 1;                      // a{2}{3}: regcomp takes one after the other
+
+      endP += (*endP == ',') ? 1 : 0;             // a{2,}
+      if (*endP == '}')
+        p = endP;
+    }
+    else if ((*p == ')') && (level > 0))
+    {
+      last          = costV[level--];
+      costV[level] += last;
+    }
+    else
+    {
+      bracket = (*p == '[');
+      if ((*p == '\\') && (p[1] != 0))
+        ++p;
+      last          = 1;
+      costV[level] += 1;
+    }
+
+    if (costV[level] > 10000)
+      return false;
+  }
+
+  return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
 // regexCompile - a JavaScript regular expression as a POSIX extended one: \d \w \s and their negations as classes
 //
 static bool regexCompile(Jexl* jP, const char* js, regex_t* reP)
 {
+  if (regexCheap(js) == false)
+    return false;
+
   int   len     = strlen(js);
   char* ere     = corAlloc(jP->allocP, len * 16 + 1);
   int   ix      = 0;
@@ -715,13 +836,16 @@ static CorNode* tReplaceStr(Jexl* jP, CorNode* inP, CorNode** argV, int argN)
   const char* to     = argV[1]->value.s;
   int         fLen   = strlen(from);
   int         tLen   = strlen(to);
-  int         hits   = 0;
+  size_t      hits   = 0;
 
   if (fLen == 0)
     return inP;
 
   for (const char* p = strstr(s, from); p != NULL; p = strstr(p + fLen, from))
     ++hits;
+
+  if (strlen(s) + hits * tLen > sizeMax)
+    return syntax(jP);
 
   char* outP = corAlloc(jP->allocP, strlen(s) + hits * tLen + 1);
   int   ix   = 0;
@@ -755,14 +879,20 @@ static CorNode* tReplaceRegex(Jexl* jP, CorNode* inP, CorNode** argV, int argN)
   const char* s     = inP->value.s;
   const char* to    = argV[1]->value.s;
   int         tLen  = strlen(to);
-  int         size  = strlen(s) + 1;
+  size_t      size  = strlen(s) + 1;
   char*       outP  = NULL;
-  int         ix    = 0;
+  size_t      ix    = 0;
 
   for (int pass = 0; pass < 2; pass++)            // the size, then the text
   {
     const char* p     = s;
     int         flags = 0;
+
+    if (size > sizeMax)
+    {
+      regfree(&re);
+      return syntax(jP);
+    }
 
     if (pass == 1)
       outP = corAlloc(jP->allocP, size);
@@ -1462,7 +1592,12 @@ static CorNode* unary(Jexl* jP)
 {
   if (next(jP, '!'))
   {
+    if (enter(jP) == false)
+      return NULL;
+
     CorNode* valueP = unary(jP);
+
+    --jP->depth;
     return boolNode(jP, !truthy(valueP));
   }
 
@@ -1470,8 +1605,12 @@ static CorNode* unary(Jexl* jP)
   if ((jP->p < jP->end) && (*jP->p == '-'))
   {
     ++jP->p;
+    if (enter(jP) == false)
+      return NULL;
+
     CorNode* valueP = unary(jP);
 
+    --jP->depth;
     return isNumber(valueP) ? numberNode(jP, -numberOf(valueP)) : failure(jP);
   }
 
@@ -1644,9 +1783,23 @@ static CorNode* binary(Jexl* jP, int minPrec)
 
 // -----------------------------------------------------------------------------
 //
-// expression - a ternary (condition ? a : b) or a binary; the failure of the branch not taken does not count
+// expression - a ternary (condition ? a : b) or a binary; the failure of the branch not taken does not count. Everything that nests
+//              does it through here, or through unary: the levels are counted there
 //
+static CorNode* ternary(Jexl* jP);
+
 static CorNode* expression(Jexl* jP)
+{
+  if (enter(jP) == false)
+    return NULL;
+
+  CorNode* valueP = ternary(jP);
+
+  --jP->depth;
+  return valueP;
+}
+
+static CorNode* ternary(Jexl* jP)
 {
   CorNode* condP = binary(jP, 0);
 
@@ -1683,7 +1836,7 @@ static CorNode* expression(Jexl* jP)
 //
 CorNode* v2JexlEval(const char* expr, int len, V2JexlLookup lookup, void* lookupCtx, CorAlloc* allocP)
 {
-  Jexl jexl = { expr, expr + len, lookup, lookupCtx, allocP, false, false };
+  Jexl jexl = { expr, expr + len, lookup, lookupCtx, allocP, false, false, 0, allocP->bytesUsed + sizeMax };
 
   CorNode* valueP = expression(&jexl);
 

@@ -9,6 +9,8 @@
 // Copyright 2026 Seamware
 // SPDX-License-Identifier: Apache-2.0
 //
+#include <stdbool.h>                                    // bool
+
 #include "corAlloc/CorAlloc.h"                           // CorAlloc
 #include "corTree/CorNode.h"                             // CorNode
 
@@ -31,5 +33,13 @@ typedef CorNode* (*V2JexlLookup)(void* lookupCtx, const char* name);
 // value - a node of the context's, or one made in allocP: never changed, cloned before it is put in a tree.
 //
 extern CorNode* v2JexlEval(const char* expr, int len, V2JexlLookup lookup, void* lookupCtx, CorAlloc* allocP);
+
+
+
+// -----------------------------------------------------------------------------
+//
+// v2DeeperThan - has the value more than levels arrays and objects inside each other?
+//
+extern bool v2DeeperThan(CorNode* valueP, int levels);
 
 #endif  // SRC_V2_JEXL_H_
