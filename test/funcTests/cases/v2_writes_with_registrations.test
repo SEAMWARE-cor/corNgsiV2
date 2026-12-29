@@ -1,0 +1,155 @@
+#
+# FILE            v2_writes_with_registrations.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# The NGSIv2 writes in a broker that has registrations: the attributes are read by NGSI-LD's Retrieve Entity first, which asks the
+# Context Source too, and written by Append Entity Attributes, which forwards what the source has. The answers are those of a
+# broker with no registration, the metadata rule too: a metadata the request does not name is kept.
+#
+--NAME--
+ngsiv2 - writes in a broker with registrations: attributes, values, metadata, op/update
+
+--TAGS--
+ngsiv2 distributed update batch
+
+--INIT--
+cpStart
+brokerStart --distributed
+
+--RUN--
+R1=urn:ngsi-ld:Room:R1
+
+# show - R1 without its times
+show() { v2Line GET "entities/$R1" '' 'Fiware-ServicePath: /floor/f1'; }
+
+v2Step "01. A registration for Halls (the CP is their source), and R1 on the broker, in /floor/f1"
+ldPost csourceRegistrations '{ "id": "urn:ngsi-ld:ContextSourceRegistration:cp", "type": "ContextSourceRegistration", "information": [ { "entities": [ { "type": "Hall" } ] } ], "operations": [ "federationOps", "redirectionOps" ], "endpoint": "http://localhost:'$V2_CP_PORT'" }'
+v2Line POST entities '{ "id": "'$R1'", "type": "Room", "t": { "value": 20, "metadata": { "accuracy": { "value": 1 } } }, "o": { "value": { "a": 1 }, "metadata": { "m": { "value": "x" } } }, "place": { "type": "geo:point", "value": "40, -3" } }' 'Fiware-ServicePath: /floor/f1'
+
+
+v2Step "02. PUT /attrs/{attrName}: the metadata kept, then overridden; an attribute, an entity that is not there"
+v2Line PUT "entities/$R1/attrs/t" '{ "value": 21, "metadata": { "source": { "value": "s1" } } }'
+v2Line GET "entities/$R1/attrs/t"
+v2Line PUT "entities/$R1/attrs/t?options=overrideMetadata" '{ "value": 22 }'
+v2Line GET "entities/$R1/attrs/t"
+v2Line PUT "entities/$R1/attrs/none" '{ "value": 21 }'
+v2Line PUT entities/urn:ngsi-ld:Room:R9/attrs/t '{ "value": 21 }'
+
+
+v2Step "03. PUT /attrs/{attrName}/value: type and metadata kept; what its type does not take; nothing there"
+v2Line PUT "entities/$R1/attrs/o/value" '[ 1, { "b": 2 } ]'
+v2Line PUT "entities/$R1/attrs/t/value" '23.5' 'Content-Type: text/plain'
+v2Line PUT "entities/$R1/attrs/place/value" '"41, -4"' 'Content-Type: text/plain'
+v2Line PUT "entities/$R1/attrs/place/value" '"91, -4"' 'Content-Type: text/plain'
+v2Line PUT "entities/$R1/attrs/none/value" '{ "a": 1 }'
+v2Line PUT entities/urn:ngsi-ld:Room:R9/attrs/t/value '{ "a": 1 }'
+show
+
+
+v2Step "04. POST and PATCH /attrs, upsert: written, not there, already there (append), in its own service path only"
+v2Line POST "entities/$R1/attrs" '{ "t": { "value": 24 }, "n": { "value": "new" } }'
+v2Line PATCH "entities/$R1/attrs" '{ "t": { "value": 25 }, "none": { "value": 1 } }'
+v2Line PATCH "entities/$R1/attrs" '{ "none": { "value": 1 } }'
+v2Line POST "entities/$R1/attrs?options=append" '{ "t": { "value": 26 }, "p": { "value": 1 } }'
+v2Line POST 'entities?options=upsert' '{ "id": "'$R1'", "type": "Room", "t": { "value": 27 } }' 'Fiware-ServicePath: /floor/f1'
+v2Line POST 'entities?options=upsert' '{ "id": "'$R1'", "type": "Room", "t": { "value": 28 } }' 'Fiware-ServicePath: /floor/f2'
+v2Line POST entities/urn:ngsi-ld:Room:R9/attrs '{ "t": { "value": 24 } }'
+show
+
+
+v2Step "05. PUT /attrs: the attributes replaced, type and service path kept; with none, and then into the empty entity"
+v2Line PUT "entities/$R1/attrs" '{ "t": { "value": 30 } }' 'Fiware-ServicePath: /floor/f1'
+show
+v2Line PUT "entities/$R1/attrs" '{}' 'Fiware-ServicePath: /floor/f1'
+show
+v2Line PUT "entities/$R1/attrs" '{ "t": { "value": 31 } }' 'Fiware-ServicePath: /floor/f1'
+show
+
+
+v2Step "06. POST /v2/op/update, each entity on its own: append to what is there and is not, update, appendStrict, replace, delete"
+v2Line POST op/update '{ "actionType": "append", "entities": [ { "id": "'$R1'", "type": "Room", "t": { "value": 32 }, "u": { "value": 1 } }, { "id": "urn:ngsi-ld:Room:R2", "type": "Room", "t": { "value": 1 } } ] }' 'Fiware-ServicePath: /floor/f1'
+v2Line POST op/update '{ "actionType": "update", "entities": [ { "id": "'$R1'", "type": "Room", "t": { "value": 33 }, "x": { "value": 1 }, "y": { "value": 1 } }, { "id": "urn:ngsi-ld:Room:R9", "type": "Room", "t": { "value": 1 } } ] }' 'Fiware-ServicePath: /floor/f1'
+v2Line POST op/update '{ "actionType": "appendStrict", "entities": [ { "id": "'$R1'", "type": "Room", "t": { "value": 34 }, "v": { "value": 1 } } ] }' 'Fiware-ServicePath: /floor/f1'
+v2Line POST op/update '{ "actionType": "replace", "entities": [ { "id": "urn:ngsi-ld:Room:R2", "type": "Room", "w": { "value": 1 } }, { "id": "urn:ngsi-ld:Room:R9", "type": "Room", "w": { "value": 1 } } ] }' 'Fiware-ServicePath: /floor/f1'
+v2Line POST op/update '{ "actionType": "delete", "entities": [ { "id": "'$R1'", "type": "Room", "u": {}, "v": {}, "z": {} }, { "id": "urn:ngsi-ld:Room:R2", "type": "Room" } ] }' 'Fiware-ServicePath: /floor/f1'
+v2Line GET entities
+
+
+v2Step "07. H1, that only the source has: its attribute written there, its metadata kept"
+ldPost entities '{ "id": "urn:ngsi-ld:Hall:H1", "type": "Hall", "t": { "type": "Property", "value": 1, "accuracy": { "type": "Property", "value": 5 } } }' '' $V2_CP_PORT
+v2Line GET entities/urn:ngsi-ld:Hall:H1
+v2Line PUT entities/urn:ngsi-ld:Hall:H1/attrs/t '{ "value": 2 }'
+v2Line PUT entities/urn:ngsi-ld:Hall:H1/attrs/t/value 3 'Content-Type: text/plain'
+v2Line PATCH entities/urn:ngsi-ld:Hall:H1/attrs '{ "t": { "value": 4 } }'
+v2Line GET entities/urn:ngsi-ld:Hall:H1
+
+
+--TEARDOWN--
+brokerStop
+cpStop
+
+--EXPECT--
+
+01. A registration for Halls (the CP is their source), and R1 on the broker, in /floor/f1
+=========================================================================================
+201
+201
+
+02. PUT /attrs/{attrName}: the metadata kept, then overridden; an attribute, an entity that is not there
+========================================================================================================
+204
+200 {"metadata": {"accuracy": {"type": "Number", "value": 1}, "source": {"type": "Text", "value": "s1"}}, "type": "Number", "value": 21}
+204
+200 {"metadata": {}, "type": "Number", "value": 22}
+404 NotFound: The entity does not have such an attribute
+404 NotFound: entity 'urn:ngsi-ld:Room:R9' not found
+
+03. PUT /attrs/{attrName}/value: type and metadata kept; what its type does not take; nothing there
+===================================================================================================
+204
+204
+204
+400 BadRequest: 'place': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+404 NotFound: The entity does not have such an attribute
+404 NotFound: entity 'urn:ngsi-ld:Room:R9' not found
+200 {"id": "urn:ngsi-ld:Room:R1", "o": {"metadata": {"m": {"type": "Text", "value": "x"}}, "type": "StructuredValue", "value": [1, {"b": 2}]}, "place": {"metadata": {}, "type": "geo:point", "value": "41, -4"}, "t": {"metadata": {}, "type": "Number", "value": 23.5}, "type": "Room"}
+
+04. POST and PATCH /attrs, upsert: written, not there, already there (append), in its own service path only
+===========================================================================================================
+204
+422 PartialUpdate: do not exist: urn:ngsi-ld:Room:R1 - [ none ]
+422 Unprocessable: do not exist: urn:ngsi-ld:Room:R1 - [ none ]
+422 PartialUpdate: one or more of the attributes in the request already exist: urn:ngsi-ld:Room:R1 - [ t ]
+204
+404 NotFound: entity 'urn:ngsi-ld:Room:R1' not found
+404 NotFound: entity 'urn:ngsi-ld:Room:R9' not found
+200 {"id": "urn:ngsi-ld:Room:R1", "n": {"metadata": {}, "type": "Text", "value": "new"}, "o": {"metadata": {"m": {"type": "Text", "value": "x"}}, "type": "StructuredValue", "value": [1, {"b": 2}]}, "p": {"metadata": {}, "type": "Number", "value": 1}, "place": {"metadata": {}, "type": "geo:point", "value": "41, -4"}, "t": {"metadata": {}, "type": "Number", "value": 27}, "type": "Room"}
+
+05. PUT /attrs: the attributes replaced, type and service path kept; with none, and then into the empty entity
+==============================================================================================================
+204
+200 {"id": "urn:ngsi-ld:Room:R1", "t": {"metadata": {}, "type": "Number", "value": 30}, "type": "Room"}
+204
+200 {"id": "urn:ngsi-ld:Room:R1", "type": "Room"}
+204
+200 {"id": "urn:ngsi-ld:Room:R1", "t": {"metadata": {}, "type": "Number", "value": 31}, "type": "Room"}
+
+06. POST /v2/op/update, each entity on its own: append to what is there and is not, update, appendStrict, replace, delete
+=========================================================================================================================
+204
+422 PartialUpdate: do not exist: urn:ngsi-ld:Room:R1/Room - [ x, y ], urn:ngsi-ld:Room:R9/Room [entity itself]
+422 PartialUpdate: one or more of the attributes in the request already exist: urn:ngsi-ld:Room:R1/Room - [ t ]
+422 PartialUpdate: do not exist: urn:ngsi-ld:Room:R9/Room - [entity itself]
+422 PartialUpdate: do not exist: urn:ngsi-ld:Room:R1/Room - [ z ]
+200 [{"id": "urn:ngsi-ld:Room:R1", "t": {"metadata": {}, "type": "Number", "value": 33}, "type": "Room"}]
+
+07. H1, that only the source has: its attribute written there, its metadata kept
+================================================================================
+201
+200 {"id": "urn:ngsi-ld:Hall:H1", "t": {"metadata": {"accuracy": {"type": "Number", "value": 5}}, "type": "Number", "value": 1}, "type": "Hall"}
+204
+204
+204
+200 {"id": "urn:ngsi-ld:Hall:H1", "t": {"metadata": {"accuracy": {"type": "Number", "value": 5}}, "type": "Number", "value": 4}, "type": "Hall"}

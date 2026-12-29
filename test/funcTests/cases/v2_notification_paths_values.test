@@ -1,0 +1,278 @@
+#
+# FILE            v2_notification_paths_values.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# One notification of several entities: Fiware-ServicePath names the service path of each, once. And the custom notifications of what
+# the other tests leave out: the format x-ngsiv2-values, a template whose text only looks like a macro, qs with reserved characters,
+# headers over NGSIv2's own, evalPriority, a referenced entity in another service path; and the templates refused.
+#
+--NAME--
+ngsiv2 - notifications of several entities and their service paths; custom ones with x-ngsiv2-values, odd templates, refused ones
+
+--TAGS--
+ngsiv2 subscriptions notifications
+
+--INIT--
+brokerStart
+receiverStart
+
+--RUN--
+RCV="http://localhost:$V2_RCV_PORT"
+
+# sub <id> <idPattern> <attrs> <attrsFormat> <http or httpCustom> - an NGSIv2 subscription for Rooms; its status
+sub() {
+  local status
+  status=$(curl -s -o "$V2_TEST_DIR/sub.body" -w '%{http_code}' -X POST "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' \
+           -d '{ "description": "'$1'", "subject": { "entities": [ { "idPattern": "'$2'", "type": "Room" } ] }, "notification": { '"$3"' "attrsFormat": "'$4'", '"$5"' } }')
+  echo "$status $(cat "$V2_TEST_DIR/sub.body")"
+}
+
+# rcv <n> - the n notifications, the subscription's id out
+rcv() { receiverWait $1; receiverDump | sed -E 's/"subscriptionId": "[0-9a-f]+:[0-9a-f]+"/"subscriptionId": "<id>"/'; }
+
+v2Step "01. Three subscriptions: every Room, values with attrs in a custom notification, values without"
+sub all    'urn:ngsi-ld:Room:A.*' ''                                normalized '"http": { "url": "'$RCV'/all" }'
+sub values 'urn:ngsi-ld:Room:V1'  '"attrs": [ "name", "t", "x" ],' values     '"httpCustom": { "url": "'$RCV'/values" }'
+sub novals 'urn:ngsi-ld:Room:V2'  ''                                values     '"httpCustom": { "url": "'$RCV'/novals", "method": "PUT" }'
+
+
+v2Step "02. Four Rooms in one request, two of them in /floor/f1: one notification, each service path once"
+ldPost entityOperations/create '[ { "id": "urn:ngsi-ld:Room:A1", "type": "Room", "scope": "/floor/f1", "t": { "type": "Property", "value": 1 } }, { "id": "urn:ngsi-ld:Room:A2", "type": "Room", "scope": [ "/floor/f2", "/b" ], "t": { "type": "Property", "value": 2 } }, { "id": "urn:ngsi-ld:Room:A3", "type": "Room", "scope": "/floor/f1", "t": { "type": "Property", "value": 3 } }, { "id": "urn:ngsi-ld:Room:A4", "type": "Room", "t": { "type": "Property", "value": 4 } } ]'
+rcv 1
+
+
+v2Step "03. x-ngsiv2-values in a custom notification: attrs and its order, null for x; without attrs every value"
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:V1", "type": "Room", "t": { "value": 5 }, "name": { "value": "v one" }, "other": { "value": 6 } }'
+rcv 1
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:V2", "type": "Room", "t": { "value": 5 }, "o": { "value": { "a.b": 6 } } }'
+rcv 1
+
+
+v2Step "04. A text that is no macro: \${ with no end, a quote not closed; braces and quotes inside one; qs escaped, a url with a ?"
+sub text 'urn:ngsi-ld:Room:T1' '' normalized '"httpCustom": { "url": "'$RCV'/text?a=1", "qs": { "q s": "${name}&=/%", "authToken": "[${authToken}]" }, "headers": { "X-Obj": "${{\"a\": \"}\"}.a} ${t", "fiware-servicepath": "/mine", "NGSIV2-attrsformat": "", "Content-Type": "text/x-room" }, "payload": "1 ${name + '"'\\\\\\\\'}'"'} 2 ${'"'"'open} 3 ${o} 4 ${t} 5 $ {t}" }'
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:T1", "type": "Room", "t": { "value": 7 }, "name": { "value": "åä b" }, "o": { "value": { "k": [ 1, null ] } } }'
+rcv 1
+
+
+v2Step "05. ngsi: evalPriority as a decimal, an attribute with no value, one the entity has; text in id and type"
+sub prio 'urn:ngsi-ld:Room:P1' '' normalized '"httpCustom": { "url": "'$RCV'/prio", "ngsi": { "id": "urn:${type}", "type": "${type}s", "b": { "value": "${a + 1}", "metadata": { "evalPriority": { "value": 2.5 } } }, "a": { "value": "${t * 2}", "metadata": { "evalPriority": { "value": 1 } } }, "c": { "type": "Text" }, "d": { "value": "${c}" }, "t": { "value": "${t + 1}" } } }'
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:P1", "type": "Room", "t": { "value": 7 } }'
+rcv 1
+
+
+v2Step "06. contextReferences: a Room in the entity's service path, in another, of another type, not there, no id"
+v2Line POST op/update '{ "actionType": "append", "entities": [ { "id": "urn:ngsi-ld:Room:N1", "type": "Room", "n": { "value": 1 } } ] }' 'Fiware-ServicePath: /floor/f1'
+v2Line POST op/update '{ "actionType": "append", "entities": [ { "id": "urn:ngsi-ld:Room:N2", "type": "Room", "n": { "value": 2 } } ] }' 'Fiware-ServicePath: /floor/f2'
+curl -s -o /dev/null -w '%{http_code}\n' "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -H 'Fiware-ServicePath: /floor/f1' -d '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:Room:Q1", "type": "Room" } ] }, "notification": { "httpCustom": { "url": "'$RCV'/refs", "json": { "refs": "${contextReferences}" }, "contextReferences": [ { "id": "urn:ngsi-ld:Room:N1", "type": "Room" }, { "id": "urn:ngsi-ld:Room:N2", "type": "Room" }, { "id": "urn:ngsi-ld:Room:N1", "type": "Hall" }, { "id": "urn:ngsi-ld:Room:N9", "type": "Room" }, { "id": "${none}", "type": "Room" } ] } } }'
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:Q1", "type": "Room", "n": { "value": 3 } }' 'Fiware-ServicePath: /floor/f1'
+rcv 1
+
+
+v2Step '07. payload "" is none: the notification of the format; a simplified format: the entity alone, a template that adds to it'
+sub empty  'urn:ngsi-ld:Room:S1' '' keyValues            '"httpCustom": { "url": "'$RCV'/empty", "payload": "" }'
+sub simple 'urn:ngsi-ld:Room:S2' '' simplifiedKeyValues  '"httpCustom": { "url": "'$RCV'/simple", "ngsi": { "twice": { "value": "${t * 2}" } } }'
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:S1", "type": "Room", "t": { "value": 7 } }'
+rcv 1
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:S2", "type": "Room", "t": { "value": 7 } }'
+rcv 1
+
+
+--TEARDOWN--
+brokerStop
+receiverStop
+
+--EXPECT--
+
+01. Three subscriptions: every Room, values with attrs in a custom notification, values without
+===============================================================================================
+201 
+201 
+201 
+
+02. Four Rooms in one request, two of them in /floor/f1: one notification, each service path once
+=================================================================================================
+201
+POST /all
+Content-Type: application/json
+Fiware-ServicePath: /floor/f1,/floor/f2,/
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:A1",
+      "t": {
+        "metadata": {},
+        "type": "Number",
+        "value": 1
+      },
+      "type": "Room"
+    },
+    {
+      "id": "urn:ngsi-ld:Room:A2",
+      "t": {
+        "metadata": {},
+        "type": "Number",
+        "value": 2
+      },
+      "type": "Room"
+    },
+    {
+      "id": "urn:ngsi-ld:Room:A3",
+      "t": {
+        "metadata": {},
+        "type": "Number",
+        "value": 3
+      },
+      "type": "Room"
+    },
+    {
+      "id": "urn:ngsi-ld:Room:A4",
+      "t": {
+        "metadata": {},
+        "type": "Number",
+        "value": 4
+      },
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "<id>"
+}
+
+03. x-ngsiv2-values in a custom notification: attrs and its order, null for x; without attrs every value
+========================================================================================================
+201
+POST /values
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: values
+{
+  "data": [
+    [
+      "v one",
+      5,
+      null
+    ]
+  ],
+  "subscriptionId": "<id>"
+}
+201
+PUT /novals
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: values
+{
+  "data": [
+    [
+      5,
+      {
+        "a.b": 6
+      }
+    ]
+  ],
+  "subscriptionId": "<id>"
+}
+
+04. A text that is no macro: ${ with no end, a quote not closed; braces and quotes inside one; qs escaped, a url with a ?
+=========================================================================================================================
+201 
+201
+POST /text?a=1&q s=åä b&=/%&authToken=[]
+Content-Type: text/x-room
+Fiware-ServicePath: /mine
+X-Obj: } ${t
+1 åä b\'} 2 ${'open} 3 {"k":[1,null]} 4 7 5 $ {t}
+
+05. ngsi: evalPriority as a decimal, an attribute with no value, one the entity has; text in id and type
+========================================================================================================
+201 
+201
+POST /prio
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: normalized
+{
+  "data": [
+    {
+      "a": {
+        "metadata": {},
+        "value": 14
+      },
+      "b": {
+        "metadata": {},
+        "value": 15
+      },
+      "c": {
+        "metadata": {},
+        "type": "Text"
+      },
+      "d": {
+        "metadata": {},
+        "value": null
+      },
+      "id": "urn:Room",
+      "t": {
+        "metadata": {},
+        "value": 8
+      },
+      "type": "Rooms"
+    }
+  ],
+  "subscriptionId": "<id>"
+}
+
+06. contextReferences: a Room in the entity's service path, in another, of another type, not there, no id
+=========================================================================================================
+204
+204
+201
+201
+POST /refs
+Content-Type: application/json
+Fiware-ServicePath: /floor/f1
+Ngsiv2-AttrsFormat: custom
+{
+  "refs": [
+    {
+      "id": "urn:ngsi-ld:Room:N1",
+      "n": 1,
+      "type": "Room"
+    },
+    null,
+    null,
+    null,
+    null
+  ]
+}
+
+07. payload "" is none: the notification of the format; a simplified format: the entity alone, a template that adds to it
+=========================================================================================================================
+201 
+201 
+201
+POST /empty
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: keyValues
+{
+  "data": [
+    {
+      "id": "urn:ngsi-ld:Room:S1",
+      "t": 7,
+      "type": "Room"
+    }
+  ],
+  "subscriptionId": "<id>"
+}
+201
+POST /simple
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: simplifiedKeyValues
+{
+  "id": "urn:ngsi-ld:Room:S2",
+  "t": 7,
+  "twice": 14,
+  "type": "Room"
+}

@@ -8,6 +8,7 @@
 //
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
+#include <stdio.h>                                      // snprintf
 #include <stdlib.h>                                     // strtod
 #include <string.h>                                     // strcmp, strlen, memcpy, strncmp
 #include <strings.h>                                    // strcasecmp, strncasecmp
@@ -21,6 +22,7 @@
 #include "corNgsild/LdProblem.h"                        // LD_ERROR_*
 
 #include "v2Builtins.h"                                 // v2AttrsHook, v2MetadataHook
+#include "v2Geo.h"                                      // v2NumberParse
 #include "v2Headers.h"                                  // v2HeaderValue
 #include "v2Options.h"                                  // v2OptionsSet
 #include "v2Q.h"                                        // Own interface
@@ -347,35 +349,6 @@ static bool pathTranslate(Out* outP, const char* s, const char* end, bool mq, co
 
 // -----------------------------------------------------------------------------
 //
-// isNumber - the whole of s..end is a JSON-style number
-//
-static bool isNumber(const char* s, const char* end)
-{
-  char buf[64];
-  int  len = end - s;
-
-  if ((len == 0) || (len >= (int) sizeof(buf)))
-    return false;
-
-  for (const char* cP = s; cP < end; ++cP)
-  {
-    if (((*cP < '0') || (*cP > '9')) && (*cP != '-') && (*cP != '+') && (*cP != '.') && (*cP != 'e') && (*cP != 'E'))
-      return false;
-  }
-
-  memcpy(buf, s, len);
-  buf[len] = 0;
-
-  char* rest;
-  strtod(buf, &rest);
-
-  return (*rest == 0);
-}
-
-
-
-// -----------------------------------------------------------------------------
-//
 // dateStarts - does s..end start with an ISO 8601 date, YYYY-MM-DD?
 //
 static bool dateStarts(const char* s, const char* end)
@@ -404,7 +377,7 @@ static bool dateStarts(const char* s, const char* end)
 // atomTranslate - one NGSIv2 value (s up to end) as an NGSI-LD one
 //
 // 'text'          a string: "text"
-// a number        a number
+// a number        a number, as JSON writes it: ".5" is 0.5, "+1.5" is 1.5 (NGSI-LD's q has JSON's numbers only)
 // true, false     a boolean
 // a date          YYYY-MM-DD[Thh:mm:ss...] compared with a time (time: a builtin attribute or metadata, observedAt):
 //                 a date, unquoted as NGSI-LD's q takes it; with anything else a string, as NGSIv2's value is
@@ -415,6 +388,9 @@ static bool atomTranslate(Out* outP, const char* s, const char* end, bool time, 
   if (s == end)
     return qError(param, "empty value", s);
 
+  double number;
+  bool   json = true;
+
   if (*s == '\'')
   {
     if ((end - s < 2) || (end[-1] != '\''))
@@ -422,9 +398,23 @@ static bool atomTranslate(Out* outP, const char* s, const char* end, bool time, 
     ++s;
     --end;
   }
-  else if (isNumber(s, end) == true)
+  else if (v2NumberParse(s, end - s, &number, &json) == true)
   {
-    outMem(outP, s, end - s);
+    if (json == true)
+      outMem(outP, s, end - s);
+    else
+    {
+      char text[32];
+      int  len = 0;
+
+      for (int digits = 15; digits <= 17; digits++)        // the shortest text that is the same number
+      {
+        len = snprintf(text, sizeof(text), "%.*g", digits, number);
+        if (strtod(text, NULL) == number)
+          break;
+      }
+      outMem(outP, text, len);
+    }
     return true;
   }
   else if (((end - s == 4) && (strncmp(s, "true", 4) == 0)) || ((end - s == 5) && (strncmp(s, "false", 5) == 0)))
@@ -635,19 +625,10 @@ void v2QDefaultInstance(LdQNode* nodeP)
 // unitCodeBoth - mq's attr.unitCode, in a parsed and expanded q: NGSI-LD's unitCode member, or the sub-attribute
 //                https://uri.fiware.org/ns/v2#unitCode where NGSI-LD has none (v2UnitCodeToLd, v2EntityToLd.c) - which
 //                a q cannot name (no '/' in a name): the term made "(term | the same on the sub-attribute)"; for
-//                !attr.unitCode, "(... ; ...)": neither there
+//                !attr.unitCode, "(... ; ...)": neither there. An NGSIv2 mq has no linked entities (rel{q})
 //
 static void unitCodeBoth(LdQNode* nodeP)
 {
-  if (nodeP == NULL)
-    return;
-
-  if (nodeP->type == LdQLinkedNode)
-  {
-    unitCodeBoth(nodeP->linked.subQ);
-    return;
-  }
-
   if (nodeP->type != LdQTermNode)
   {
     for (int ix = 0; ix < nodeP->group.count; ix++)

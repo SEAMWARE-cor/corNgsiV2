@@ -575,12 +575,54 @@ refuses the other when the stamps differ, exit 1 with a message - coraine's doc/
     make BUILD=release   release build
     make install         into /opt/seamware/plugins/api
     make test            the functional tests (test/funcTests/cases)
+    make unit            the unit tests (test/unit)
+    make coverage        both, and the share of each source file's lines they run
 
-The tests start their own broker on port 19126 (`V2_PORT`), with ramDB as its store, loading this
+The functional tests start their own broker on port 19126 (`V2_PORT`), with ramDB as its store, loading this
 build of the plugin by path. Entities are created through NGSI-LD and read through NGSIv2.
 
 Needs a broker whose corRest has `problemRender` and `paramHook` (SEAMWARE-cor/corRest#71, #72) and whose corNgsild
 has the `mq` parameter (SEAMWARE-cor/corNgsild#145).
+
+### Tests
+
+    make test                      ramDB; V2_DATABASE=corDB or V2_DATABASE=mongoc (V2_MONGO_HOST, V2_MONGO_PORT) for another store
+    make unit [T="<text> ..."]     no broker, no database; T: only the tests with the text in <file>.<test>
+    make unit-san                  the unit tests under the address and undefined-behaviour sanitizers
+    make unit-valgrind             ... and under valgrind
+    make coverage                  the unit tests, and the functional tests on a plugin built with gcov's counters
+
+The functional tests send what an NGSIv2 client sends and compare the whole answer. The unit tests (corBase's corUnitTest.h) cover
+the pure functions - JEXL, q, geo values, errors - and what no request brings about: a database that fails, a tenant that cannot be
+set up. test/unit/broker.c stands in for the broker there. `make coverage` leaves each source with its counts in
+obj/coverage/<source>.gcov.
+
+Lines run, 2026-12-28:
+
+| Source | Lines | Run |
+|---|---|---|
+| v2Builtins.c | 98 | 100.0 % |
+| v2Entities.c | 133 | 100.0 % |
+| v2EntitiesWrite.c | 901 | 100.0 % |
+| v2EntityFromLd.c | 265 | 100.0 % |
+| v2EntityToLd.c | 211 | 100.0 % |
+| v2EntryPoint.c | 15 | 100.0 % |
+| v2Geo.c | 327 | 100.0 % |
+| v2Headers.c | 102 | 100.0 % |
+| v2Jexl.c | 788 | 99.9 % |
+| v2Notify.c | 613 | 100.0 % |
+| v2OpQuery.c | 117 | 100.0 % |
+| v2Options.c | 33 | 100.0 % |
+| v2OrderBy.c | 56 | 100.0 % |
+| v2Problem.c | 24 | 100.0 % |
+| v2Q.c | 314 | 100.0 % |
+| v2Register.c | 11 | 100.0 % |
+| v2Subscriptions.c | 951 | 100.0 % |
+| v2Types.c | 177 | 100.0 % |
+| v2Values.c | 50 | 100.0 % |
+| all | 5186 | 99.98 % |
+
+The line left is the `default` of a `switch` in v2Jexl.c over every arithmetic operator there is.
 
 ## Licence
 

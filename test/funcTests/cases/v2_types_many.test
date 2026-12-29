@@ -1,0 +1,59 @@
+#
+# FILE            v2_types_many.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# GET /v2/types and /v2/types/{type} with more types, more attributes of a type and more attribute types than one: in order, each once
+#
+--NAME--
+ngsiv2 - types: many types, many attributes, many types of an attribute
+
+--TAGS--
+ngsiv2 types
+
+--INIT--
+brokerStart
+
+--RUN--
+v2Step "01. Twelve entity types; type T5 with twenty attributes; its attribute a of ten types"
+ENTITIES=$(python3 - <<'PY'
+import json
+e = [ { "id": "urn:ngsi-ld:T:%d" % n, "type": "T%d" % n, "a": { "value": n } } for n in range(12) ]
+e += [ { "id": "urn:ngsi-ld:T5:%d" % n, "type": "T5", "a": { "type": "Kind%d" % n, "value": n }, "b%d" % n: { "value": n }, "c%d" % n: { "value": "x" } } for n in range(10) ]
+print(json.dumps({ "actionType": "append", "entities": e }))
+PY
+)
+v2Line POST op/update "$ENTITIES"
+
+
+v2Step "02. The types: values, and with count"
+v2Line GET 'types?options=values'
+v2Line GET 'types?limit=2&offset=4'
+v2Line GET types/T5
+
+
+v2Step "03. limit and offset at the end and past it"
+v2Line GET 'types?options=values&limit=3&offset=10'
+v2Line GET 'types?options=values&offset=12'
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+
+01. Twelve entity types; type T5 with twenty attributes; its attribute a of ten types
+=====================================================================================
+204
+
+02. The types: values, and with count
+=====================================
+200 ["T0", "T1", "T10", "T11", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9"]
+200 [{"attrs": {"a": {"types": ["Number"]}}, "count": 1, "type": "T2"}, {"attrs": {"a": {"types": ["Number"]}}, "count": 1, "type": "T3"}]
+200 {"attrs": {"a": {"types": ["Kind0", "Kind1", "Kind2", "Kind3", "Kind4", "Kind5", "Kind6", "Kind7", "Kind8", "Kind9", "Number"]}, "b0": {"types": ["Number"]}, "b1": {"types": ["Number"]}, "b2": {"types": ["Number"]}, "b3": {"types": ["Number"]}, "b4": {"types": ["Number"]}, "b5": {"types": ["Number"]}, "b6": {"types": ["Number"]}, "b7": {"types": ["Number"]}, "b8": {"types": ["Number"]}, "b9": {"types": ["Number"]}, "c0": {"types": ["Text"]}, "c1": {"types": ["Text"]}, "c2": {"types": ["Text"]}, "c3": {"types": ["Text"]}, "c4": {"types": ["Text"]}, "c5": {"types": ["Text"]}, "c6": {"types": ["Text"]}, "c7": {"types": ["Text"]}, "c8": {"types": ["Text"]}, "c9": {"types": ["Text"]}}, "count": 11}
+
+03. limit and offset at the end and past it
+===========================================
+200 ["T8", "T9"]
+200 []

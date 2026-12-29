@@ -27,6 +27,7 @@
 //
 #define _DEFAULT_SOURCE                                  // gmtime_r, timegm under a strict -std=c17
 #include <stdbool.h>                                     // bool
+#include <limits.h>                                      // INT_MAX
 #include <stddef.h>                                      // NULL
 #include <stdio.h>                                       // snprintf
 #include <stdlib.h>                                      // strtod, strtoll, qsort
@@ -222,13 +223,10 @@ static CorNode* item(Jexl* jP, CorNode* valueP, const char* name)
 
 // -----------------------------------------------------------------------------
 //
-// textOf - a value as a text: a string as it is, a number as JavaScript writes it, anything else as JSON
+// textOf - a value (not NULL) as a text: a string as it is, a number as JavaScript writes it, anything else as JSON
 //
 static const char* textOf(Jexl* jP, CorNode* valueP)
 {
-  if (valueP == NULL)
-    return "undefined";
-
   if (valueP->type == CorString)
     return valueP->value.s;
 
@@ -701,7 +699,7 @@ static CorNode* tToFixed(Jexl* jP, CorNode* inP, CorNode** argV, int argN)
   if (!isNumber(inP) || (argN != 1) || !isNumber(argV[0]) || (numberOf(argV[0]) < 0) || (numberOf(argV[0]) > 20))
     return nullNode(jP);
 
-  char buf[64];
+  char buf[340];                                           // the longest: -DBL_MAX, 310 characters, and 20 decimals
   snprintf(buf, sizeof(buf), "%.*f", (int) numberOf(argV[0]), numberOf(inP));
 
   return numberNode(jP, strtod(buf, NULL));
@@ -1112,7 +1110,13 @@ static CorNode* tGetTime(Jexl* jP, CorNode* inP, CorNode** argV, int argN)
   tm.tm_year -= 1900;
   tm.tm_mon  -= 1;
 
-  return numberNode(jP, (double) (timegm(&tm) - offset) + frac);
+  struct tm given = tm;                           // timegm makes a date that is none another one: February 30 is March 2
+  time_t    t     = timegm(&tm);
+
+  if ((tm.tm_mon != given.tm_mon) || (tm.tm_mday != given.tm_mday) || (tm.tm_hour != given.tm_hour) || (tm.tm_min != given.tm_min))
+    return nullNode(jP);
+
+  return numberNode(jP, (double) (t - offset) + frac);
 }
 
 
@@ -1242,7 +1246,7 @@ static CorNode* member(Jexl* jP, CorNode* valueP, CorNode* keyP)
   {
     double d = numberOf(keyP);
 
-    if ((d < 0) || (d != floor(d)))
+    if ((d < 0) || (d != floor(d)) || (d > INT_MAX))
       return NULL;
 
     if (valueP->type == CorArray)
@@ -1687,7 +1691,7 @@ CorNode* v2JexlEval(const char* expr, int len, V2JexlLookup lookup, void* lookup
   if (jexl.p < jexl.end)                          // something after the expression
     jexl.failed = true;
 
-  if (jexl.failed)
+  if (jexl.failed || jexl.syntaxError)            // a syntax error in a branch not taken too
     return corTreeNull(allocP, NULL);
 
   return valueP;

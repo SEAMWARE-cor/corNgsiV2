@@ -87,4 +87,12 @@ extern bool v2ScopeIn(CorNode* entityP);
 //
 extern void v2ScopeCheck(void);
 
+
+
+// -----------------------------------------------------------------------------
+//
+// v2CountHeader - options=count: the response header Fiware-Total-Count, with n
+//
+extern void v2CountHeader(int n);
+
 #endif  // V2_HEADERS_H_

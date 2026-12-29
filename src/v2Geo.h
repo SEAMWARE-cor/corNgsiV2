@@ -51,4 +51,11 @@ extern bool v2GeoToLd(const char* georel, const char* geometry, const char* coor
 
 
 
+// -----------------------------------------------------------------------------
+//
+// v2NumberParse - are the len characters at s a decimal number ("40", "+40.5", ".5", "4e1"; not "nan", "inf" or "0x28"), and
+//                 not too big for a double? Its value in *valueP; in *jsonP (or NULL), whether JSON writes it so
+//
+extern bool v2NumberParse(const char* s, int len, double* valueP, bool* jsonP);
+
 #endif  // V2_GEO_H_

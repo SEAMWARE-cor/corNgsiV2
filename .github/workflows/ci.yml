@@ -75,6 +75,12 @@ jobs:
           make clean
           make
 
+      - name: Unit tests, plain and under the address and undefined-behaviour sanitizers
+        working-directory: stack/corNgsiV2
+        run: |
+          make unit
+          make unit-san
+
       - name: Build and install coraine
         working-directory: stack/coraine
         run: |
@@ -100,6 +106,12 @@ jobs:
         env:
           CORJSON: ${{ github.workspace }}/stack/corJson/bin/corJson
         run: make test CORTEST=../corLibs/bin/corTest
+
+      - name: Coverage - the unit and the functional tests together, per source file
+        working-directory: stack/corNgsiV2
+        env:
+          CORJSON: ${{ github.workspace }}/stack/corJson/bin/corJson
+        run: make coverage CORTEST=../corLibs/bin/corTest
 
       - name: Keep what a failing test left
         if: failure()

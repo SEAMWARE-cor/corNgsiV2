@@ -15,3 +15,4 @@ test/funcTests/cases/*.expect
 test/funcTests/cases/*.log
 test/vectors/v2QHarness
 src/apiAbiStamp.h
+obj/

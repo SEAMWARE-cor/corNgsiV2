@@ -8,7 +8,7 @@
 //
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
-#include <stdlib.h>                                     // strtod
+#include <stdlib.h>                                     // qsort
 #include <string.h>                                     // strcmp, strlen, memcpy, strcasecmp
 
 #include "corAlloc/corAllocLib.h"                       // corAlloc
@@ -30,6 +30,7 @@
 #include "corNgsild/CorTerm.h"                          // CorTermType, CorTermScope, ...
 #include "corNgsild/ldRegCache.h"                       // ldRegCacheItemsTotal
 #include "corNgsild/ldCheckDateTime.h"                  // ldIsoToNanoseconds
+#include "corNgsild/ldCheckEntity.h"                    // ldCheckEntity
 
 #include "serviceRoutines/postEntities.h"               // postEntities
 #include "serviceRoutines/postEntityAttrs.h"            // postEntityAttrs
@@ -46,6 +47,7 @@
 #include "v2Builtins.h"                                 // V2Projection, v2ProjectionGet
 #include "v2Headers.h"                                  // v2TenantSet, v2TenantCreateSet, v2ScopeSet, v2ScopeCheck, v2ScopeIn, v2ScopeCreateSet, v2HeaderValue
 #include "v2Q.h"                                        // v2FeaturesCheck
+#include "v2Geo.h"                                      // v2NumberParse
 #include "v2Options.h"                                  // v2OptionIs
 #include "v2EntitiesWrite.h"                            // Own interface
 
@@ -467,11 +469,15 @@ static CorNode* valueAttrMake(CorNode* oldP, CorNode* valueP)
   corTreeChildAdd(copyP, corTreeClone(corRest.kallocP, oldP));
   v2EntityFromLd(copyP, false, &projection, corRest.kallocP);
 
-  CorNode* v2TypeP = corTreeLookup(copyP->value.head, "type");    // the copy: oldP keeps its metadata for metadataKeep
-  CorNode* v2AttrP = corTreeObject(corRest.kallocP, corRest.in.wildcard[1]);
+  //
+  // The type short, as a client writes it: one that came from the attribute's valueType is expanded here, and v2AttrToLd
+  // knows geo:point, DateTime and Relationship by their names
+  //
+  CorNode*    v2TypeP = corTreeLookup(copyP->value.head, "type");    // the copy: oldP keeps its metadata for metadataKeep
+  CorNode*    v2AttrP = corTreeObject(corRest.kallocP, corRest.in.wildcard[1]);
+  const char* v2Type  = corLdCompact(corNgsild.contextP, v2TypeP->value.s, corRest.kallocP);
 
-  if ((v2TypeP != NULL) && (v2TypeP->type == CorString))
-    corTreeChildAdd(v2AttrP, corTreeString(corRest.kallocP, "type", v2TypeP->value.s));
+  corTreeChildAdd(v2AttrP, corTreeString(corRest.kallocP, "type", (v2Type != NULL) ? v2Type : v2TypeP->value.s));
 
   corTreeChildAdd(v2AttrP, valueP);
 
@@ -767,7 +773,7 @@ bool v2PatchEntityAttrs(void)
 //
 // attrsReplaceRun - the attributes of the entity {entityId} (wildcard 0) replaced by attrsP (NGSI-LD, names expanded):
 //                   NGSI-LD's Replace Entity, the entity's id, type and scope (its Fiware-ServicePath) those it has.
-//                   false: the entity is not there (404) - raised.
+//                   false: the entity is not there (404), or another error - raised.
 //
 static bool attrsReplaceRun(CorNode* attrsP)
 {
@@ -800,7 +806,7 @@ static bool attrsReplaceRun(CorNode* attrsP)
   corRest.in.requestTree = attrsP;
   replaceEntity();
 
-  return true;
+  return (corRest.out.problemType == NULL);
 }
 
 
@@ -940,10 +946,9 @@ static CorNode* textValue(void)
   if ((strcmp(text, "null") == 0) || (strcmp(text, "Null") == 0) || (strcmp(text, "NULL") == 0))
     return corTreeNull(corRest.kallocP, "value");
 
-  char*  endP = NULL;
-  double d    = strtod(text, &endP);
+  double d;
 
-  if ((endP == text) || (*endP != 0))
+  if (v2NumberParse(text, len, &d, NULL) == false)
   {
     ldError(400, LD_ERROR_BAD_REQUEST_DATA, "Bad Request", "attribute value type not recognized");
     return NULL;
@@ -1589,6 +1594,7 @@ static bool batchUpdateRun(CorNode* entitiesP, V2BatchItem* itemV, int itemN, bo
 
     if (status != 404)
     {
+      corRest.out.responseTree = NULL;                             // NGSI-LD's batch result
       ldError(status, LD_ERROR_INTERNAL_ERROR, "Batch Entity Update", "%s", ((detailP != NULL) && (detailP->type == CorString)) ? detailP->value.s : "error");
       return false;
     }
@@ -1645,6 +1651,18 @@ static void batchRun(V2Action action, V2Action (*actionOf)(CorNode* entityP), Co
   {
     if (itemV[ix].action != V2ActionDelete)
       corNgsild.contextP = corLdExpandTree(itemV[ix].treeP, corNgsild.contextP, corRest.kallocP);
+  }
+
+  //
+  // Each entity as NGSI-LD checks one, before any is written
+  //
+  for (ix = 0; ix < itemN; ix++)
+  {
+    V2Action a      = itemV[ix].action;
+    bool     append = (a == V2ActionAppend) || (a == V2ActionAppendStrict);
+
+    if ((a != V2ActionDelete) && (ldCheckEntity(itemV[ix].treeP, (append == true) ? LdOpCreateEntity : LdOpAppendAttrs, NULL, &corRest.kalloc) == false))
+      return;
   }
 
   //
@@ -2099,6 +2117,18 @@ bool v2PostOpNotify(void)
 
   CorNode* deletesP = corTreeArray(corRest.kallocP, NULL);
   int      deleteN  = (v2OptionIs("keyValues") == true) ? 0 : notifyDeletesSplit(dataP, deletesP);   // keyValues: no metadata, no actionType
+
+  //
+  // The deletions run last, but one that is not right is a 400 before anything is written (checked on a copy: the check takes
+  // the id and the type out)
+  //
+  for (CorNode* deleteP = deletesP->value.head; deleteP != NULL; deleteP = deleteP->next)
+  {
+    V2BatchItem item;
+
+    if (batchEntityToLd(corTreeClone(corRest.kallocP, deleteP), V2ActionDelete, false, &item) == false)
+      return true;
+  }
 
   itemN = 0;
   for (CorNode* entityP = dataP->value.head; entityP != NULL; entityP = entityP->next)

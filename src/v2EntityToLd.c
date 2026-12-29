@@ -104,8 +104,14 @@ static bool reservedIs(const char* name, const char** listV)
   return false;
 }
 
-static const char* reservedAttrNameV[]     = { "dateCreated", "dateModified", "geo:distance", "*", NULL };
-static const char* reservedMetadataNameV[] = { "dateCreated", "dateModified", "previousValue", "actionType", "*", NULL };
+//
+// Names no attribute, no metadata of a write may have: NGSIv2's builtin ones, and NGSI-LD's own members of an entity, of an
+// attribute - its scope and its times (an attribute createdAt would be dropped, the write a success)
+//
+static const char* reservedAttrNameV[]     = { "dateCreated", "dateModified", "geo:distance", "*",
+                                               "scope", "createdAt", "modifiedAt", "deletedAt", "expiresAt", NULL };
+static const char* reservedMetadataNameV[] = { "dateCreated", "dateModified", "previousValue", "actionType", "*",
+                                               "createdAt", "modifiedAt", "deletedAt", NULL };
 
 
 

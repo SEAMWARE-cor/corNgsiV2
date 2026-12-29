@@ -1,0 +1,536 @@
+#
+# FILE            v2_entity_refusals.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# What the routes that write entities refuse: POST /v2/entities, POST, PATCH and PUT .../attrs, PUT .../attrs/{name} and its
+# value, POST /v2/op/update and /v2/op/notify - each a 400 that names what is wrong, and nothing is written, not a part of a
+# batch either. Then what is not there (404), a tenant that does not exist, and the headers.
+#
+--NAME--
+ngsiv2 - writing entities: the refusals
+
+--TAGS--
+ngsiv2 create update errors
+
+--INIT--
+brokerStart
+
+--RUN--
+R1=urn:ngsi-ld:Room:R1
+
+# entity <members> [options] - POST /v2/entities of Room R9 with these members
+entity() { v2Line POST "entities${2:+?options=$2}" '{ "id": "urn:ngsi-ld:Room:R9", "type": "Room"'"${1:+, $1}"' }'; }
+
+v2Step "01. POST /v2/entities: no object, no id, an id that is no URI or no string, a wrong type"
+v2Line POST entities '[]'
+v2Line POST entities '{ "type": "Room" }'
+v2Line POST entities '{ "id": "", "type": "Room" }'
+v2Line POST entities '{ "id": 1, "type": "Room" }'
+v2Line POST entities '{ "id": "R9", "type": "Room" }'
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:R9", "type": "" }'
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:R9", "type": 1 }'
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:R9", "type": "a room" }'
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:R9", '
+
+
+v2Step "02. An attribute: a reserved name, a name NGSI-LD cannot hold, no object, a member it has not, its type"
+for name in dateCreated geo:distance scope createdAt modifiedAt deletedAt expiresAt; do entity '"'$name'": { "value": "/a" }'; done
+entity '"room temperature": { "value": 1 }'
+entity '"temperature": 21'
+entity '"temperature": { "value": 21, "unit": "C" }'
+entity '"temperature": { "value": 21, "type": "" }'
+entity '"temperature": { "value": 21, "type": 1 }'
+entity '"1a": 21' keyValues
+
+
+v2Step "03. Its metadata: no object, a reserved name, a wrong name, no object, a member it has not, its type"
+md() { entity '"temperature": { "value": 21, "metadata": '"$1"' }'; }
+md '[]'
+for name in previousValue createdAt modifiedAt deletedAt; do md '{ "'$name'": { "value": 1 } }'; done
+md '{ "a b": { "value": 1 } }'
+md '{ "accuracy": 1 }'
+md '{ "accuracy": { "value": 1, "unit": "%" } }'
+md '{ "accuracy": { "value": 1, "type": "" } }'
+md '{ "since": { "value": "yesterday", "type": "DateTime" } }'
+md '{ "observedAt": { "value": "yesterday", "type": "DateTime" } }'
+md '{ "at": { "value": "91, 0", "type": "geo:point" } }'
+md '{ "unitCode": { "value": { "a": 1 }, "type": "geo:point" } }'
+
+
+v2Step "04. Values their type does not take: DateTime, geo:*, dateExpires"
+entity '"since": { "value": "yesterday", "type": "DateTime" }'
+entity '"since": { "value": 7, "type": "DateTime" }'
+entity '"dateExpires": { "value": 7, "type": "DateTime" }'
+entity '"dateExpires": 7'
+entity '"dateExpires": { "value": "tomorrow", "type": "DateTime" }'
+entity '"dateExpires": "tomorrow"' keyValues
+
+
+v2Step "05. geo:point: another type, one number, three, text, not a number, hexadecimal, out of range"
+point() { entity '"place": { "type": "geo:point", "value": '"$1"' }'; }
+point '[ 40, -3 ]'
+point '"40"'
+point '"40, -3, 1"'
+point '"forty, -3"'
+point '"nan, nan"'
+point '"inf, 0"'
+point '"0x28, -3"'
+point '"40, -3x"'
+point '"91, 0"'
+point '"0, -181"'
+
+
+v2Step "06. geo:line, geo:polygon, geo:box: no array, too few points, a point that is none; geo:json without a geometry"
+geo() { entity '"place": { "type": "'$1'", "value": '"$2"' }'; }
+geo geo:line '"40, -3"'
+geo geo:line '[ "40, -3" ]'
+geo geo:line '[ "40, -3", 41 ]'
+geo geo:polygon '[ "40, -3", "41, -3" ]'
+geo geo:polygon '[ "40, -3", "41, -3", "40, -3" ]'
+geo geo:box '[ "40, -3" ]'
+geo geo:box '[ "40, -3", "41, -3", "41, -4" ]'
+geo geo:json '"40, -3"'
+v2Line GET entities
+
+
+v2Step "07. The decimal numbers a geo:point takes, and how it is given back"
+for p in "40.4,-3.7" " +40.4 , -3.70 " ".5, 5." "4e1, -3E0" "090, 007"; do
+  v2Line POST entities '{ "id": "urn:ngsi-ld:Place:P1", "type": "Place", "place": { "type": "geo:point", "value": "'"$p"'" } }'
+  v2Line GET 'entities/urn:ngsi-ld:Place:P1?options=keyValues'
+  v2Line DELETE entities/urn:ngsi-ld:Place:P1
+done
+
+
+v2Step "08. The attributes of an update: no object, an id, a wrong attribute - POST, PATCH, PUT: R1 is as it was"
+v2Line POST entities '{ "id": "'$R1'", "type": "Room", "temperature": { "value": 21, "metadata": { "accuracy": { "value": 0.5 } } }, "name": { "value": "one" } }'
+for verb in POST PATCH PUT; do
+  v2Line $verb "entities/$R1/attrs" '[]'
+  v2Line $verb "entities/$R1/attrs" '{ "temperature": { "value": 22 }, "id": "'$R1'" }'
+  v2Line $verb "entities/$R1/attrs" '{ "temperature": { "value": 22 }, "since": { "value": "yesterday", "type": "DateTime" } }'
+done
+v2Line PUT "entities/$R1/attrs/temperature" '[]'
+v2Line PUT "entities/$R1/attrs/temperature" '{ "value": 22, "unit": "C" }'
+v2Line PUT "entities/$R1/attrs/a%20b" '{ "value": 22 }'
+v2Line GET "entities/$R1"
+
+
+v2Step "09. PUT .../value: JSON that is no object or array, no value; a text that is none of NGSIv2's"
+text() { v2Line PUT "entities/$R1/attrs/temperature/value" "$1" 'Content-Type: text/plain'; }
+v2Line PUT "entities/$R1/attrs/temperature/value" 22
+v2Line PUT "entities/$R1/attrs/temperature/value" '' 'Content-Type: text/plain'
+text 'warm'
+text '"warm'
+text '"'
+text nan
+text inf
+text 1e999
+text 0x16
+text 22,5
+text 5-
+text 1e
+v2Line GET "entities/$R1/attrs/temperature"
+
+
+v2Step "10. PUT .../value of an attribute whose type does not take it"
+v2Line POST "entities/$R1/attrs" '{ "since": { "value": "2026-01-01T00:00:00Z", "type": "DateTime" }, "place": { "value": "40, -3", "type": "geo:point" } }'
+v2Line PUT "entities/$R1/attrs/since/value" '"yesterday"' 'Content-Type: text/plain'
+v2Line PUT "entities/$R1/attrs/place/value" '{ "a": 1 }'
+v2Line PUT "entities/$R1/attrs/place/value" '"91, 0"' 'Content-Type: text/plain'
+v2Line GET "entities/$R1?options=keyValues"
+
+
+v2Step "11. PUT .../value, a text of each kind, and an empty string"
+for t in true False NULL -7 +7 .5 1.5e3 '"warm"' '""'; do
+  text "$t"
+  v2Line GET "entities/$R1/attrs/temperature"
+done
+
+
+v2Step "12. POST /v2/op/update: no entities, no actionType, wrong ones, a member it has not, none"
+v2Line POST op/update '[]'
+v2Line POST op/update '{ "actionType": "append" }'
+v2Line POST op/update '{ "entities": [] }'
+v2Line POST op/update '{ "entities": {}, "actionType": "append" }'
+v2Line POST op/update '{ "entities": [], "actionType": "append" }'
+v2Line POST op/update '{ "entities": [ { "id": "'$R1'" } ], "actionType": "APPEND" }'
+v2Line POST op/update '{ "entities": [ { "id": "'$R1'" } ], "actionType": 1 }'
+v2Line POST op/update '{ "entities": [ { "id": "'$R1'" } ], "actionType": "append", "x": 1 }'
+
+
+v2Step "13. POST /v2/op/update: the second entity is wrong - nothing of the first is written"
+batch() { v2Line POST op/update '{ "actionType": "'$1'", "entities": [ { "id": "'$R1'", "type": "Room", "name": { "value": "two" } }, '"$2"' ] }'; }
+batch update '"R2"'
+batch update '{ "type": "Room" }'
+batch update '{ "id": 1 }'
+batch update '{ "id": "R2" }'
+batch update '{ "id": "urn:ngsi-ld:Room:R2", "type": "" }'
+batch update '{ "id": "urn:ngsi-ld:Room:R2", "type": "a room" }'
+batch update '{ "id": "urn:ngsi-ld:Room:R2", "temperature": 1 }'
+batch append '{ "id": "urn:ngsi-ld:Room:R2", "temperature": 1 }'
+batch append '{ "id": "urn:ngsi-ld:Room:R2", "scope": { "value": "/a" } }'
+batch appendStrict '{ "id": "urn:ngsi-ld:Room:R2", "type": "a room" }'
+batch replace '{ "id": "urn:ngsi-ld:Room:R2", "temperature": 1 }'
+batch delete '{ "id": "urn:ngsi-ld:Room:R2", "a b": 1 }'
+v2Line GET 'entities?options=keyValues&attrs=name'
+
+
+v2Step "14. A DateTime that is none, in each actionType: 400, not a 204"
+for a in append appendStrict update replace; do
+  v2Line POST op/update '{ "actionType": "'$a'", "entities": [ { "id": "'$R1'", "type": "Room", "since": { "value": "yesterday", "type": "DateTime" } } ] }'
+done
+v2Line GET "entities/$R1/attrs/since"
+
+
+v2Step "15. POST /v2/op/notify: no data, wrong members, none, a wrong entity"
+v2Line POST op/notify '[]'
+v2Line POST op/notify '{ "subscriptionId": "s1" }'
+v2Line POST op/notify '{ "subscriptionId": "s1", "data": {} }'
+v2Line POST op/notify '{ "subscriptionId": 1, "data": [] }'
+v2Line POST op/notify '{ "subscriptionId": "s1", "data": [] }'
+v2Line POST op/notify '{ "data": [ { "id": "'$R1'" } ], "x": 1 }'
+v2Line POST op/notify '{ "data": [ "R1" ] }'
+
+
+v2Step "16. POST /v2/op/notify: a deleted attribute of an entity with no id, a wrong one, a wrong name - nothing of the first is written"
+GONE='{ "value": null, "type": "Number", "metadata": { "actionType": { "value": "delete", "type": "Text" } } }'
+notify() { v2Line POST op/notify '{ "data": [ { "id": "'$R1'", "type": "Room", "name": { "value": "two" } }, '"$1"' ] }'; }
+notify "{ \"type\": \"Room\", \"temperature\": $GONE }"
+notify "{ \"id\": \"R1\", \"type\": \"Room\", \"temperature\": $GONE }"
+notify "{ \"id\": \"$R1\", \"type\": \"Room\", \"a b\": $GONE }"
+v2Line GET 'entities?options=keyValues&attrs=name'
+
+
+v2Step "17. What is not there: the entity, the attribute"
+R2=urn:ngsi-ld:Room:R2
+v2Line PATCH "entities/$R2/attrs" '{ "name": { "value": "two" } }'
+v2Line PUT "entities/$R2/attrs" '{ "name": { "value": "two" } }'
+v2Line PUT "entities/$R2/attrs/name" '{ "value": "two" }'
+v2Line PUT "entities/$R2/attrs/name/value" '{ "a": 1 }'
+v2Line DELETE "entities/$R2"
+v2Line DELETE "entities/$R2/attrs/name"
+v2Line PUT "entities/$R1/attrs/humidity" '{ "value": 50 }'
+v2Line PUT "entities/$R1/attrs/humidity/value" '{ "a": 1 }'
+v2Line DELETE "entities/$R1/attrs/humidity"
+v2Line GET "entities/$R1/attrs/humidity/value"
+
+
+v2Step "18. A tenant that does not exist: 404 for a write, none is created; two tenants in one request; a wrong name"
+NO='Fiware-Service: nowhere'
+v2Line POST "entities/$R1/attrs" '{ "name": { "value": "two" } }' "$NO"
+v2Line PATCH "entities/$R1/attrs" '{ "name": { "value": "two" } }' "$NO"
+v2Line PUT "entities/$R1/attrs" '{ "name": { "value": "two" } }' "$NO"
+v2Line PUT "entities/$R1/attrs/name" '{ "value": "two" }' "$NO"
+v2Line PUT "entities/$R1/attrs/name/value" '{ "a": 1 }' "$NO"
+v2Line DELETE "entities/$R1" '' "$NO"
+v2Line DELETE "entities/$R1/attrs/name" '' "$NO"
+v2Line GET "entities/$R1/attrs" '' "$NO"
+v2Line GET "entities/$R1/attrs/name" '' "$NO"
+v2Line POST op/update '{ "actionType": "update", "entities": [ { "id": "'$R1'", "type": "Room", "name": { "value": "two" } }, { "id": "'$R2'" } ] }' "$NO"
+v2Line POST op/notify '{ "data": [ { "id": "'$R1'", "type": "Room", "alterationType": { "value": "entityDelete" } } ] }' "$NO"
+v2Line GET entities '' "$NO"
+v2Line POST entities '{ "id": "'$R2'" }' 'Fiware-Service: acme'
+v2Line POST entities '{ "id": "'$R2'" }' 'Fiware-Service: umbrella' 'NGSILD-Tenant: acme'
+v2Line POST op/update '{ "actionType": "append", "entities": [ { "id": "'$R2'" } ] }' 'Fiware-Service: umbrella' 'NGSILD-Tenant: acme'
+v2Line POST op/update '{ "actionType": "update", "entities": [ { "id": "'$R2'" } ] }' 'Fiware-Service: umbrella' 'NGSILD-Tenant: acme'
+v2Line GET entities '' 'Fiware-Service: umbrella' 'NGSILD-Tenant: acme'
+v2Line GET 'entities?options=keyValues' '' 'Fiware-Service: ACME' 'NGSILD-Tenant: acme'
+v2Line POST entities '{ "id": "'$R2'" }' 'Fiware-Service: a-b'
+
+
+v2Step "19. A Fiware-ServicePath an update cannot have, and an unknown NGSILD-Features, on every route"
+v2Line POST entities '{ "id": "'$R2'" }' 'Fiware-ServicePath: /a,/b'
+v2Line POST entities '{ "id": "'$R2'" }' 'Fiware-ServicePath: /a/#'
+v2Line POST entities '{ "id": "'$R2'" }' 'Fiware-ServicePath: a'
+v2Line POST op/update '{ "actionType": "append", "entities": [ { "id": "'$R2'" } ] }' 'Fiware-ServicePath: a'
+for path in "PATCH entities/$R1/attrs" "PUT entities/$R1/attrs" "PUT entities/$R1/attrs/name" "PUT entities/$R1/attrs/name/value" "DELETE entities/$R1" "DELETE entities/$R1/attrs/name"; do
+  v2Line $path '{ "value": { "value": 1 } }' 'Fiware-ServicePath: a b'
+  v2Line $path '{ "value": { "value": 1 } }' 'NGSILD-Features: q2'
+done
+v2Line POST op/update '{ "actionType": "update", "entities": [ { "id": "'$R1'", "name": { "value": "two" } } ] }' 'Fiware-ServicePath: a b'
+v2Line POST op/update '{ "actionType": "delete", "entities": [ { "id": "'$R1'", "name": { "value": "two" } } ] }' 'Fiware-ServicePath: a b'
+v2Line POST op/update '{}' 'NGSILD-Features: q2'
+v2Line POST op/notify '{}' 'NGSILD-Features: q2'
+v2Line POST entities '{}' 'NGSILD-Features: q2'
+v2Line GET "entities/$R1/attrs" '' 'NGSILD-Features: q2'
+v2Line GET "entities/$R1/attrs/name" '' 'Fiware-ServicePath: a b'
+v2Line GET 'entities?options=keyValues&attrs=name'
+
+
+--TEARDOWN--
+brokerStop
+
+--EXPECT--
+
+01. POST /v2/entities: no object, no id, an id that is no URI or no string, a wrong type
+========================================================================================
+400 BadRequest: the entity must be a JSON object
+400 BadRequest: entity id: a non-empty string is mandatory
+400 BadRequest: entity id: a non-empty string is mandatory
+400 BadRequest: entity id: a non-empty string is mandatory
+400 BadRequest: Not a valid URI: 'R9'
+400 BadRequest: entity type must be a non-empty string
+400 BadRequest: entity type must be a non-empty string
+400 BadRequest: entity type 'a room': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI
+400 BadRequest: request body is not valid JSON
+
+02. An attribute: a reserved name, a name NGSI-LD cannot hold, no object, a member it has not, its type
+=======================================================================================================
+400 BadRequest: attribute name 'dateCreated' is reserved
+400 BadRequest: attribute name 'geo:distance' is reserved
+400 BadRequest: attribute name 'scope' is reserved
+400 BadRequest: attribute name 'createdAt' is reserved
+400 BadRequest: attribute name 'modifiedAt' is reserved
+400 BadRequest: attribute name 'deletedAt' is reserved
+400 BadRequest: attribute name 'expiresAt' is reserved
+400 BadRequest: attribute name 'room temperature': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI
+400 BadRequest: attribute 'temperature' must be a JSON object, unless keyValues option is used
+400 BadRequest: attribute 'temperature': unrecognized property 'unit'
+400 BadRequest: attribute 'temperature': its type must be a non-empty string
+400 BadRequest: attribute 'temperature': its type must be a non-empty string
+400 BadRequest: attribute name '1a': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI
+
+03. Its metadata: no object, a reserved name, a wrong name, no object, a member it has not, its type
+====================================================================================================
+400 BadRequest: 'temperature': metadata must be a JSON object
+400 BadRequest: 'temperature': metadata name 'previousValue' is reserved
+400 BadRequest: 'temperature': metadata name 'createdAt' is reserved
+400 BadRequest: 'temperature': metadata name 'modifiedAt' is reserved
+400 BadRequest: 'temperature': metadata name 'deletedAt' is reserved
+400 BadRequest: 'temperature': metadata name 'a b': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI
+400 BadRequest: 'temperature': metadata 'accuracy' must be a JSON object
+400 BadRequest: 'temperature': metadata 'accuracy': unrecognized property 'unit'
+400 BadRequest: 'temperature': metadata 'accuracy': its type must be a non-empty string
+400 BadRequest: TemporalProperty 'https://uri.etsi.org/ngsi-ld/default-context/since': 'dateTimeValue' must be a DateTime (YYYY-MM-DDThh:mm:ss[.f][Z|+-hh:mm])
+400 BadRequest: Attribute 'https://example.org/temperature': 'observedAt' is not a valid ISO 8601 DateTime: 'yesterday'
+400 BadRequest: 'at': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'https://uri.fiware.org/ns/v2#unitCode': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+
+04. Values their type does not take: DateTime, geo:*, dateExpires
+=================================================================
+400 BadRequest: TemporalProperty 'https://uri.etsi.org/ngsi-ld/default-context/since': 'dateTimeValue' must be a DateTime (YYYY-MM-DDThh:mm:ss[.f][Z|+-hh:mm])
+400 BadRequest: TemporalProperty 'https://uri.etsi.org/ngsi-ld/default-context/since': 'dateTimeValue' must be a DateTime (YYYY-MM-DDThh:mm:ss[.f][Z|+-hh:mm])
+400 BadRequest: dateExpires must be a DateTime string
+400 BadRequest: dateExpires must be a DateTime string
+400 BadRequest: Entity 'expiresAt' is not a valid DateTime ('tomorrow')
+400 BadRequest: Entity 'expiresAt' is not a valid DateTime ('tomorrow')
+
+05. geo:point: another type, one number, three, text, not a number, hexadecimal, out of range
+=============================================================================================
+400 BadRequest: 'place': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+
+06. geo:line, geo:polygon, geo:box: no array, too few points, a point that is none; geo:json without a geometry
+===============================================================================================================
+400 BadRequest: 'place': not a value of type geo:line ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:line ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:line ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:polygon ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:polygon ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:box ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:box ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: GeoJSON value must be an object
+200 []
+
+07. The decimal numbers a geo:point takes, and how it is given back
+===================================================================
+201
+200 {"id": "urn:ngsi-ld:Place:P1", "place": "40.4, -3.7", "type": "Place"}
+204
+201
+200 {"id": "urn:ngsi-ld:Place:P1", "place": "40.4, -3.7", "type": "Place"}
+204
+201
+200 {"id": "urn:ngsi-ld:Place:P1", "place": "0.5, 5", "type": "Place"}
+204
+201
+200 {"id": "urn:ngsi-ld:Place:P1", "place": "40, -3", "type": "Place"}
+204
+201
+200 {"id": "urn:ngsi-ld:Place:P1", "place": "90, 7", "type": "Place"}
+204
+
+08. The attributes of an update: no object, an id, a wrong attribute - POST, PATCH, PUT: R1 is as it was
+========================================================================================================
+201
+400 BadRequest: the attributes must be a JSON object
+400 BadRequest: 'id' is not allowed in an update: an entity's id and type do not change
+400 BadRequest: TemporalProperty 'https://uri.etsi.org/ngsi-ld/default-context/since': 'dateTimeValue' must be a DateTime (YYYY-MM-DDThh:mm:ss[.f][Z|+-hh:mm])
+400 BadRequest: the attributes must be a JSON object
+400 BadRequest: 'id' is not allowed in an update: an entity's id and type do not change
+400 BadRequest: TemporalProperty 'https://uri.etsi.org/ngsi-ld/default-context/since': 'dateTimeValue' must be a DateTime (YYYY-MM-DDThh:mm:ss[.f][Z|+-hh:mm])
+400 BadRequest: the attributes must be a JSON object
+400 BadRequest: 'id' is not allowed in an update: an entity's id and type do not change
+400 BadRequest: TemporalProperty 'https://uri.etsi.org/ngsi-ld/default-context/since': 'dateTimeValue' must be a DateTime (YYYY-MM-DDThh:mm:ss[.f][Z|+-hh:mm])
+400 BadRequest: the attribute must be a JSON object
+400 BadRequest: attribute 'temperature': unrecognized property 'unit'
+400 BadRequest: invalid attribute name 'a b' (§ 5.2.2.3)
+200 {"id": "urn:ngsi-ld:Room:R1", "name": {"metadata": {}, "type": "Text", "value": "one"}, "temperature": {"metadata": {"accuracy": {"type": "Number", "value": 0.5}}, "type": "Number", "value": 21}, "type": "Room"}
+
+09. PUT .../value: JSON that is no object or array, no value; a text that is none of NGSIv2's
+=============================================================================================
+400 BadRequest: Neither JSON Object nor JSON Array for attribute::value
+400 BadRequest: no payload
+400 BadRequest: attribute value type not recognized
+400 BadRequest: Missing citation-mark at end of string
+400 BadRequest: Missing citation-mark at end of string
+400 BadRequest: attribute value type not recognized
+400 BadRequest: attribute value type not recognized
+400 BadRequest: attribute value type not recognized
+400 BadRequest: attribute value type not recognized
+400 BadRequest: attribute value type not recognized
+400 BadRequest: attribute value type not recognized
+400 BadRequest: attribute value type not recognized
+200 {"metadata": {"accuracy": {"type": "Number", "value": 0.5}}, "type": "Number", "value": 21}
+
+10. PUT .../value of an attribute whose type does not take it
+=============================================================
+204
+400 BadRequest: TemporalProperty 'https://uri.etsi.org/ngsi-ld/default-context/since': 'dateTimeValue' must be a DateTime (YYYY-MM-DDThh:mm:ss[.f][Z|+-hh:mm])
+400 BadRequest: 'place': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+400 BadRequest: 'place': not a value of type geo:point ('lat, lon' strings, latitude -90..90, longitude -180..180)
+200 {"id": "urn:ngsi-ld:Room:R1", "name": "one", "place": "40, -3", "since": "2026-01-01T00:00:00Z", "temperature": 21, "type": "Room"}
+
+11. PUT .../value, a text of each kind, and an empty string
+===========================================================
+204
+200 {"metadata": {"accuracy": {"type": "Number", "value": 0.5}}, "type": "Number", "value": true}
+204
+200 {"metadata": {"accuracy": {"type": "Number", "value": 0.5}}, "type": "Number", "value": false}
+204
+200 {"metadata": {"accuracy": {"type": "Number", "value": 0.5}}, "type": "Number", "value": null}
+204
+200 {"metadata": {"accuracy": {"type": "Number", "value": 0.5}}, "type": "Number", "value": -7}
+204
+200 {"metadata": {"accuracy": {"type": "Number", "value": 0.5}}, "type": "Number", "value": 7}
+204
+200 {"metadata": {"accuracy": {"type": "Number", "value": 0.5}}, "type": "Number", "value": 0.5}
+204
+200 {"metadata": {"accuracy": {"type": "Number", "value": 0.5}}, "type": "Number", "value": 1500}
+204
+200 {"metadata": {"accuracy": {"type": "Number", "value": 0.5}}, "type": "Number", "value": "warm"}
+204
+200 {"metadata": {"accuracy": {"type": "Number", "value": 0.5}}, "type": "Number", "value": ""}
+
+12. POST /v2/op/update: no entities, no actionType, wrong ones, a member it has not, none
+=========================================================================================
+400 BadRequest: Invalid JSON payload, mandatory field /entities/ not found
+400 BadRequest: Invalid JSON payload, mandatory field /entities/ not found
+400 BadRequest: Invalid JSON payload, mandatory field /actionType/ not found
+400 BadRequest: /entities/ must be a JSON array
+400 BadRequest: empty entities vector
+400 BadRequest: invalid update action type: right ones are: append, appendStrict, delete, replace, update
+400 BadRequest: invalid update action type: right ones are: append, appendStrict, delete, replace, update
+400 BadRequest: Unrecognized field in JSON payload: /x/
+
+13. POST /v2/op/update: the second entity is wrong - nothing of the first is written
+====================================================================================
+400 BadRequest: the entity must be a JSON object
+400 BadRequest: entity id: a non-empty string is mandatory
+400 BadRequest: entity id: a non-empty string is mandatory
+400 BadRequest: entity id 'R2' is not a URI
+400 BadRequest: entity type must be a non-empty string
+400 BadRequest: entity type 'a room': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI
+400 BadRequest: attribute 'temperature' must be a JSON object, unless keyValues option is used
+400 BadRequest: attribute 'temperature' must be a JSON object, unless keyValues option is used
+400 BadRequest: attribute name 'scope' is reserved
+400 BadRequest: entity type 'a room': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI
+400 BadRequest: attribute 'temperature' must be a JSON object, unless keyValues option is used
+400 BadRequest: attribute name 'a b': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI
+200 [{"id": "urn:ngsi-ld:Room:R1", "name": "one", "type": "Room"}]
+
+14. A DateTime that is none, in each actionType: 400, not a 204
+===============================================================
+400 BadRequest: TemporalProperty 'https://uri.etsi.org/ngsi-ld/default-context/since': 'dateTimeValue' must be a DateTime (YYYY-MM-DDThh:mm:ss[.f][Z|+-hh:mm])
+400 BadRequest: TemporalProperty 'https://uri.etsi.org/ngsi-ld/default-context/since': 'dateTimeValue' must be a DateTime (YYYY-MM-DDThh:mm:ss[.f][Z|+-hh:mm])
+400 BadRequest: TemporalProperty 'https://uri.etsi.org/ngsi-ld/default-context/since': 'dateTimeValue' must be a DateTime (YYYY-MM-DDThh:mm:ss[.f][Z|+-hh:mm])
+400 BadRequest: TemporalProperty 'https://uri.etsi.org/ngsi-ld/default-context/since': 'dateTimeValue' must be a DateTime (YYYY-MM-DDThh:mm:ss[.f][Z|+-hh:mm])
+200 {"metadata": {}, "type": "DateTime", "value": "2026-01-01T00:00:00Z"}
+
+15. POST /v2/op/notify: no data, wrong members, none, a wrong entity
+====================================================================
+400 BadRequest: Invalid JSON payload, mandatory field /data/ not found
+400 BadRequest: Invalid JSON payload, mandatory field /data/ not found
+400 BadRequest: /data/ must be a JSON array
+400 BadRequest: /subscriptionId/ must be a string
+400 BadRequest: empty entities vector
+400 BadRequest: Unrecognized field in JSON payload: /x/
+400 BadRequest: the entity must be a JSON object
+
+16. POST /v2/op/notify: a deleted attribute of an entity with no id, a wrong one, a wrong name - nothing of the first is written
+================================================================================================================================
+400 BadRequest: entity id: a non-empty string is mandatory
+400 BadRequest: entity id 'R1' is not a URI
+400 BadRequest: attribute name 'a b': not an NGSI-LD name - a letter, then letters, digits or '_' (TS 104 175 5.2.2.3), or an IRI
+200 [{"id": "urn:ngsi-ld:Room:R1", "name": "one", "type": "Room"}]
+
+17. What is not there: the entity, the attribute
+================================================
+404 NotFound: entity 'urn:ngsi-ld:Room:R2' not found
+404 NotFound: entity 'urn:ngsi-ld:Room:R2' not found
+404 NotFound: entity 'urn:ngsi-ld:Room:R2' not found
+404 NotFound: entity 'urn:ngsi-ld:Room:R2' not found
+404 NotFound: entity 'urn:ngsi-ld:Room:R2' not found
+404 NotFound: entity 'urn:ngsi-ld:Room:R2' not found
+404 NotFound: The entity does not have such an attribute
+404 NotFound: The entity does not have such an attribute
+404 NotFound: The entity does not have such an attribute
+404 NotFound: The entity does not have such an attribute
+
+18. A tenant that does not exist: 404 for a write, none is created; two tenants in one request; a wrong name
+============================================================================================================
+404 NotFound: entity 'urn:ngsi-ld:Room:R1' not found
+404 NotFound: entity 'urn:ngsi-ld:Room:R1' not found
+404 NotFound: entity 'urn:ngsi-ld:Room:R1' not found
+404 NotFound: entity 'urn:ngsi-ld:Room:R1' not found
+404 NotFound: entity 'urn:ngsi-ld:Room:R1' not found
+404 NotFound: entity 'urn:ngsi-ld:Room:R1' not found
+404 NotFound: entity 'urn:ngsi-ld:Room:R1' not found
+404 NotFound: entity 'urn:ngsi-ld:Room:R1' not found
+404 NotFound: entity 'urn:ngsi-ld:Room:R1' not found
+404 NotFound: do not exist: urn:ngsi-ld:Room:R1/Room - [entity itself], urn:ngsi-ld:Room:R2 [entity itself]
+200
+200 []
+201
+400 BadRequest: Fiware-Service 'umbrella' and NGSILD-Tenant 'acme' name different tenants
+400 BadRequest: Fiware-Service 'umbrella' and NGSILD-Tenant 'acme' name different tenants
+400 BadRequest: Fiware-Service 'umbrella' and NGSILD-Tenant 'acme' name different tenants
+400 BadRequest: Fiware-Service 'umbrella' and NGSILD-Tenant 'acme' name different tenants
+200 [{"id": "urn:ngsi-ld:Room:R2", "type": "Thing"}]
+400 BadRequest: Fiware-Service: invalid tenant name: 'a-b' - letters, digits and '_' only
+
+19. A Fiware-ServicePath an update cannot have, and an unknown NGSILD-Features, on every route
+==============================================================================================
+400 BadRequest: Fiware-ServicePath '/a,/b': an update names one absolute service path, no '#'
+400 BadRequest: Fiware-ServicePath '/a/#': an update names one absolute service path, no '#'
+400 BadRequest: Fiware-ServicePath 'a': an update names one absolute service path, no '#'
+400 BadRequest: Fiware-ServicePath 'a': an update names one absolute service path, no '#'
+400 BadRequest: a character that a Scope level does not allow
+400 BadRequest: NGSILD-Features: unknown feature 'q2' (known: q)
+400 BadRequest: a character that a Scope level does not allow
+400 BadRequest: NGSILD-Features: unknown feature 'q2' (known: q)
+400 BadRequest: a character that a Scope level does not allow
+400 BadRequest: NGSILD-Features: unknown feature 'q2' (known: q)
+400 BadRequest: a character that a Scope level does not allow
+400 BadRequest: NGSILD-Features: unknown feature 'q2' (known: q)
+400 BadRequest: a character that a Scope level does not allow
+400 BadRequest: NGSILD-Features: unknown feature 'q2' (known: q)
+400 BadRequest: a character that a Scope level does not allow
+400 BadRequest: NGSILD-Features: unknown feature 'q2' (known: q)
+400 BadRequest: a character that a Scope level does not allow
+400 BadRequest: a character that a Scope level does not allow
+400 BadRequest: NGSILD-Features: unknown feature 'q2' (known: q)
+400 BadRequest: NGSILD-Features: unknown feature 'q2' (known: q)
+400 BadRequest: NGSILD-Features: unknown feature 'q2' (known: q)
+400 BadRequest: NGSILD-Features: unknown feature 'q2' (known: q)
+400 BadRequest: a character that a Scope level does not allow
+200 [{"id": "urn:ngsi-ld:Room:R1", "name": "one", "type": "Room"}]

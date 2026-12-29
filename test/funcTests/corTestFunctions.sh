@@ -114,14 +114,15 @@ portWait() {
 
 # -----------------------------------------------------------------------------
 #
-# brokerStart [broker options...] - start the broker with the plugin; returns once the port answers
+# brokerStart [broker options...] - start the broker with the plugin; returns once the port answers. V2_CONTEXT= before it:
+#                                   with no default user @context
 #
 brokerStart() {
   brokerStop
   mkdir -p "$V2_TEST_DIR"
 
   # shellcheck disable=SC2046
-  "$V2_BROKER" --port "$V2_PORT" $(v2StoreArgs) --apiPlugins "${V2_API_PLUGINS:-$V2_PLUGIN}" --defaultUserContext "$V2_CONTEXT" "$@" \
+  "$V2_BROKER" --port "$V2_PORT" $(v2StoreArgs) --apiPlugins "${V2_API_PLUGINS:-$V2_PLUGIN}" ${V2_CONTEXT:+--defaultUserContext "$V2_CONTEXT"} "$@" \
                > "$V2_TEST_DIR/broker.log" 2>&1 &
   echo $! > "$V2_TEST_DIR/broker.pid"
 
@@ -244,6 +245,51 @@ v2Send() {
   tr -d '\r' < "$hdr" | command grep -i '^Content-Type:' | sort
   python3 -c 'import sys, json
 print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' "$body" 2>/dev/null || cat "$body"
+}
+
+
+
+# -----------------------------------------------------------------------------
+#
+# v2Line <verb> <path and query> [payload] [header...] - an NGSIv2 request, its answer in one line: the status code, then an
+#                                                      error as "<error>: <description>" and any other body as JSON with
+#                                                      sorted members. No payload (or an empty one): no body is sent
+#
+v2Line() {
+  local body="$V2_TEST_DIR/v2Line.body" code verb="$1" path="$2" payload="$3" h
+  local -a aV=()
+  local ct='Content-Type: application/json'
+
+  shift $(($# < 3 ? $# : 3))
+  for h in "$@"; do
+    case "${h,,}" in content-type:*) ct="$h";; *) aV+=(-H "$h");; esac
+  done
+  [ -n "$payload" ] && aV+=(-H "$ct" --data-binary "$payload")
+
+  : > "$body"
+  code=$(curl -s -g -o "$body" -w '%{http_code}' -X "$verb" "${aV[@]}" "localhost:$V2_PORT/v2/$path")
+  python3 -c 'import sys, json
+text = open(sys.argv[2]).read()
+try:
+  body = json.loads(text)
+  if isinstance(body, dict) and sorted(body) == [ "description", "error" ]:
+    text = body["error"] + ": " + body["description"]
+  else:
+    text = json.dumps(body, sort_keys=True)
+except ValueError:
+  pass
+print((sys.argv[1] + " " + text).rstrip())' "$code" "$body"
+}
+
+
+# -----------------------------------------------------------------------------
+#
+# v2Step <title> - a step's title, underlined, an empty line above it
+#
+v2Step() {
+  echo
+  echo "$1"
+  printf '%*s\n' "${#1}" '' | tr ' ' '='
 }
 
 
