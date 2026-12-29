@@ -35,6 +35,7 @@
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
 #include <ctype.h>                                      // tolower
+#include <stdio.h>                                      // snprintf
 #include <string.h>                                     // strcmp, strncmp, strlen, memcpy, memset, strchr, strstr
 #include <strings.h>                                    // strcasecmp
 
@@ -227,7 +228,16 @@ typedef struct Macros
   CorNode*     evaluatedP;    // the ngsi template's attributes evaluated so far that the entity has not (name: value)
   CorNode*     metadataP;     // the JEXL context's 'metadata' (attribute: { metadata: value }), made when first named
   CorNode*     referencesP;   // the JEXL context's 'contextReferences' (referencesOf); NULL: the template has none
+  unsigned long long bytesMax; // allocP->bytesUsed may not pass it: more, and every macro is undefined
 } Macros;
+
+//
+// What the macros of a custom notification may use, for one entity - and for all the entities of one change. A template with values
+// made of values grows with every one
+//
+static const unsigned long long entityBytesMax = 32 * 1024 * 1024;
+static const unsigned long long notifyBytesMax = 256 * 1024 * 1024;
+static const size_t             textMax        = 16 * 1024 * 1024;   // one text, its macros replaced
 
 
 
@@ -308,6 +318,9 @@ static CorNode* macroValue(Macros* macrosP, const char* expr, int len)
 {
   char nameBuf[256];
 
+  if (macrosP->allocP->bytesUsed > macrosP->bytesMax)
+    return NULL;
+
   if (len < (int) sizeof(nameBuf))
   {
     memcpy(nameBuf, expr, len);
@@ -362,62 +375,70 @@ static const char* macroEnd(const char* p)
 
 // -----------------------------------------------------------------------------
 //
-// macroText - a text with each ${expression} replaced: a string as it is, any other value as JSON, nothing for an
-//             undefined one (an attribute the entity has not)
+// valueText - a macro's value in a text: a string as it is, any other value as JSON, nothing for an undefined one
 //
-static char* macroText(Macros* macrosP, const char* text)
+static const char* valueText(Macros* macrosP, CorNode* valueP)
 {
-  int   size = strlen(text) + 1;
-  char* outP   = NULL;
-  int   outLen = 0;
+  if (valueP == NULL)
+    return "";
 
-  //
-  // The size first: each value rendered once more is cheap, and texts are short
-  //
-  for (int pass = 0; pass < 2; pass++)
+  if (valueP->type == CorString)
+    return valueP->value.s;
+
+  char* json = corAlloc(macrosP->allocP, corJsonFastRenderSize(valueP) + 1);
+
+  corJsonFastRender(valueP, json);
+  return json;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// macroText - a text with each ${expression} replaced (valueText). Each expression evaluated once: a second time it could give
+//             another value (now). Longer than textMax: nothing at all, as a macro that is undefined
+//
+static const char* macroText(Macros* macrosP, const char* text)
+{
+  size_t size   = strlen(text) + 1;                 // of outP, that grows as the values come
+  char*  outP   = corAlloc(macrosP->allocP, size);
+  size_t outLen = 0;
+  int    noEnd  = 0;                                // each "${" with no end is a search through the rest: 100 of them, at most
+
+  for (const char* p = text; *p != 0; )
   {
-    const char* p = text;
+    const char* end = ((p[0] == '$') && (p[1] == '{') && (noEnd < 100)) ? macroEnd(p) : NULL;
+    const char* str = p;
+    size_t      len = 1;
 
-    if (pass == 1)
-      outP = corAlloc(macrosP->allocP, size);
-
-    outLen = 0;
-    while (*p != 0)
+    if (end != NULL)
     {
-      const char* end = ((p[0] == '$') && (p[1] == '{')) ? macroEnd(p) : NULL;
-
-      if (end == NULL)
-      {
-        if (pass == 1)
-          outP[outLen] = *p;
-        ++outLen;
-        ++p;
-        continue;
-      }
-
-      CorNode*    valueP = macroValue(macrosP, &p[2], (int) (end - &p[2]));
-      const char* str    = "";
-
-      if ((valueP != NULL) && (valueP->type == CorString))
-        str = valueP->value.s;
-      else if (valueP != NULL)
-      {
-        char* json = corAlloc(macrosP->allocP, corJsonFastRenderSize(valueP) + 1);
-
-        corJsonFastRender(valueP, json);
-        str = json;
-      }
-
-      int len = strlen(str);
-
-      if (pass == 0)
-        size += len;
-      else
-        memcpy(&outP[outLen], str, len);
-
-      outLen += len;
-      p       = end + 1;
+      str = valueText(macrosP, macroValue(macrosP, &p[2], (int) (end - &p[2])));
+      len = strlen(str);
+      p   = end + 1;
     }
+    else
+    {
+      if ((p[0] == '$') && (p[1] == '{'))
+        ++noEnd;
+      ++p;
+    }
+
+    if (outLen + len > textMax)
+      return "";
+
+    if (outLen + len + 1 > size)
+    {
+      size = 2 * (outLen + len) + strlen(p) + 1;
+
+      char* newP = corAlloc(macrosP->allocP, size);
+
+      memcpy(newP, outP, outLen);
+      outP = newP;
+    }
+
+    memcpy(&outP[outLen], str, len);
+    outLen += len;
   }
 
   outP[outLen] = 0;
@@ -472,7 +493,7 @@ static void macroString(Macros* macrosP, CorNode* containerP, CorNode* nodeP)
     corTreeChildReplace(containerP, nodeP, newP);
   }
   else if (strstr(s, "${") != NULL)
-    nodeP->value.s = macroText(macrosP, s);
+    nodeP->value.s = (char*) macroText(macrosP, s);
 }
 
 
@@ -601,10 +622,23 @@ static int urlEncodeAdd(char* buf, int at, const char* s)
 //
 static const char* urlWithQs(Macros* macrosP, const char* url, CorNode* qsP)
 {
-  int size = strlen(url) + 1;
+  size_t size   = strlen(url) + 1;
+  int    params = 0;
 
   for (CorNode* paramP = qsP->value.head; paramP != NULL; paramP = paramP->next)
-    size += 3 * (strlen(paramP->name) + strlen(macroText(macrosP, paramP->value.s))) + 2;
+    ++params;
+
+  const char** valueV = (const char**) corAlloc(macrosP->allocP, (params + 1) * sizeof(char*));   // each evaluated once: macroText
+  int          ix     = 0;
+
+  for (CorNode* paramP = qsP->value.head; paramP != NULL; paramP = paramP->next, ix++)
+  {
+    valueV[ix] = macroText(macrosP, paramP->value.s);
+    size      += 3 * (strlen(paramP->name) + strlen(valueV[ix])) + 2;
+  }
+
+  if (size > 3 * textMax)
+    return url;
 
   char* buf = corAlloc(macrosP->allocP, size);
   int   at  = strlen(url);
@@ -612,22 +646,63 @@ static const char* urlWithQs(Macros* macrosP, const char* url, CorNode* qsP)
 
   memcpy(buf, url, at);
 
-  for (CorNode* paramP = qsP->value.head; paramP != NULL; paramP = paramP->next)
+  ix = 0;
+  for (CorNode* paramP = qsP->value.head; paramP != NULL; paramP = paramP->next, ix++)
   {
-    const char* value = macroText(macrosP, paramP->value.s);
-
-    if (value[0] == 0)
+    if (valueV[ix][0] == 0)
       continue;
 
     buf[at++] = sep;
     at        = urlEncodeAdd(buf, at, paramP->name);
     buf[at++] = '=';
-    at        = urlEncodeAdd(buf, at, value);
+    at        = urlEncodeAdd(buf, at, valueV[ix]);
     sep       = '&';
   }
 
   buf[at] = 0;
   return buf;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// lineSafe - a text for the head of an HTTP request, which its line breaks would end: control characters as spaces in a
+//            header's value (RFC 9110 5.5); in a URL them and the spaces percent-encoded
+//
+static const char* lineSafe(const char* text, bool url, CorAlloc* allocP)
+{
+  size_t unsafe = 0;
+  size_t len    = 0;
+
+  for (; text[len] != 0; len++)
+  {
+    unsigned char c = (unsigned char) text[len];
+
+    if (((c < ' ') && (c != '\t')) || (c == 0x7F) || ((url == true) && ((c == ' ') || (c == '\t'))))
+      ++unsafe;
+  }
+
+  if (unsafe == 0)
+    return text;
+
+  char* outP = corAlloc(allocP, len + 2 * unsafe + 1);
+  int   ix   = 0;
+
+  for (; *text != 0; text++)
+  {
+    unsigned char c = (unsigned char) *text;
+
+    if ((c > ' ') && (c != 0x7F))
+      outP[ix++] = c;
+    else if (url == true)
+      ix += snprintf(&outP[ix], 4, "%%%02X", c);
+    else
+      outP[ix++] = (c == '\t') ? '\t' : ' ';
+  }
+  outP[ix] = 0;
+
+  return outP;
 }
 
 
@@ -768,7 +843,7 @@ static CorNode* referencesOf(Macros* macrosP, CorNode* referencesTplP, CorLdCont
 // the body's); qs added to the URL - the template's url, else the endpoint's uri; method and timeout. MQTT and Kafka: the topic
 // rendered (Kafka: the key too), in the endpoint's uri. contextReferences: the entities its items name, in the macros' context.
 //
-static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* entityP, CorNode* macroEntityP, CorLdContext* contextP, const char* tenant, const char* servicePath, char** attrsV, CorAlloc* allocP)
+static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* entityP, CorNode* macroEntityP, CorLdContext* contextP, const char* tenant, const char* servicePath, char** attrsV, unsigned long long bytesMax, CorAlloc* allocP)
 {
   bool        kafka       = (itemP->v2KafkaCustom != NULL);
   CorNode*    hcP         = (kafka == true) ? itemP->v2KafkaCustom : (itemP->v2HttpCustom != NULL) ? itemP->v2HttpCustom : itemP->v2MqttCustom;
@@ -785,7 +860,7 @@ static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* en
   LdFormat    format      = itemP->format;
   const char* attrsFormat = ((payloadP != NULL) || (jsonP != NULL)) ? "custom" : &ldFormatToString(format)[sizeof("x-ngsiv2-") - 1];
   int         headers     = 0;
-  Macros      macros      = { macroEntityP, (tenant != NULL) ? tenant : "", servicePath, allocP, NULL, NULL, NULL };
+  Macros      macros      = { macroEntityP, (tenant != NULL) ? tenant : "", servicePath, allocP, NULL, NULL, NULL, bytesMax };
   CorNode*    refsTplP    = corTreeLookup(hcP, "contextReferences");
 
   if (refsTplP != NULL)
@@ -862,6 +937,9 @@ static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* en
     {
       const char* value = macroText(&macros, hP->value.s);
 
+      if (kafka == false)
+        value = lineSafe(value, false, allocP);
+
       if (kafka == true)                                       // names in lowercase, as Orion; Content-Type a header as any
       {
         int   len  = strlen(hP->name);
@@ -906,7 +984,7 @@ static void customRender(LdNotifyBody* bodyP, LdSubCacheItem* itemP, CorNode* en
     return;
   }
 
-  const char* url = (urlP != NULL) ? macroText(&macros, urlP->value.s) : itemP->endpointUri;
+  const char* url = (urlP != NULL) ? lineSafe(macroText(&macros, urlP->value.s), true, allocP) : itemP->endpointUri;
 
   bodyP->url       = (qsP != NULL) ? urlWithQs(&macros, url, qsP) : ((urlP != NULL) ? url : NULL);
   bodyP->method    = (methodP != NULL) ? methodP->value.s : NULL;
@@ -1140,15 +1218,18 @@ int v2NotifyRender(LdSubCacheItem* itemP, CorNode* dataP, const char* tenant, Ld
   LdNotifyBody* bodyV   = (LdNotifyBody*) corAlloc(allocP, entities * sizeof(LdNotifyBody));
   CorNode*      entityP = dataP->value.head;
 
+  unsigned long long allMax = allocP->bytesUsed + notifyBytesMax;
+
   ix = 0;
   while (entityP != NULL)
   {
-    CorNode* nextP = entityP->next;
+    CorNode*           nextP    = entityP->next;
+    unsigned long long bytesMax = allocP->bytesUsed + entityBytesMax;
 
     corTreeChildRemove(dataP, entityP);
 
     if (custom == true)
-      customRender(&bodyV[ix], itemP, entityP, (contextV[ix] != NULL) ? contextV[ix] : entityP, contextP, tenant, servicePathV[ix], attrsV, allocP);
+      customRender(&bodyV[ix], itemP, entityP, (contextV[ix] != NULL) ? contextV[ix] : entityP, contextP, tenant, servicePathV[ix], attrsV, (bytesMax < allMax) ? bytesMax : allMax, allocP);
     else
     {
       bodyInit(&bodyV[ix], 0, itemP->endpointUri, attrsFormat, tenant, servicePathV[ix], allocP);
@@ -1194,7 +1275,7 @@ bool v2JexlMatch(LdSubCacheItem* itemP, CorNode* entityP, const char* tenant)
   else
     corLdCompactTree(ctxP, allocP);
 
-  Macros   macros  = { ctxP, (tenant != NULL) ? tenant : "", servicePath, allocP, NULL, NULL, NULL };
+  Macros   macros  = { ctxP, (tenant != NULL) ? tenant : "", servicePath, allocP, NULL, NULL, NULL, allocP->bytesUsed + entityBytesMax };
   CorNode* resultP = v2JexlEval(itemP->v2JexlExpression, strlen(itemP->v2JexlExpression), macroLookup, &macros, allocP);
 
   return (resultP != NULL) && (resultP->type == CorBoolean) && (resultP->value.b == true);
@@ -1215,6 +1296,23 @@ static bool stringMembers(CorNode* objectP)
   }
 
   return true;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// headerNameIs - can it be the name of an HTTP header: letters, digits and some signs (RFC 9110 5.6.2, a token)?
+//
+static bool headerNameIs(const char* name)
+{
+  for (const char* p = name; *p != 0; p++)
+  {
+    if (((*p < 'a') || (*p > 'z')) && ((*p < 'A') || (*p > 'Z')) && ((*p < '0') || (*p > '9')) && (strchr("!#$%&'*+-.^_`|~", *p) == NULL))
+      return false;
+  }
+
+  return (*name != 0);
 }
 
 
@@ -1285,6 +1383,12 @@ const char* v2NotifyCustomCheck(CorNode* hcP)
     {
       if ((memberP->type != CorObject) || (stringMembers(memberP) == false))
         return "headers must be an object of strings";
+
+      for (CorNode* hP = memberP->value.head; hP != NULL; hP = hP->next)
+      {
+        if (headerNameIs(hP->name) == false)
+          return "headers: a name has a character that the name of an HTTP header cannot have";
+      }
     }
     else if (strcmp(name, "qs") == 0)
     {

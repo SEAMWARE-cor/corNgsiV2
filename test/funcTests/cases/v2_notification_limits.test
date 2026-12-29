@@ -1,0 +1,166 @@
+#
+# FILE            v2_notification_limits.test
+#
+# Copyright 2026 Seamware
+# SPDX-License-Identifier: Apache-2.0
+#
+# What a subscription or a query can ask for has its limits: macros and jexlExpressions nested without end, a georel of many
+# modifiers, line breaks in what becomes the headers and the url of a notification.
+#
+--NAME--
+ngsiv2 - limits: nested expressions, regular expressions, long georels, line breaks in a notification's headers and url
+
+--TAGS--
+ngsiv2 subscriptions notifications geo jexl
+
+--INIT--
+brokerStart
+receiverStart
+
+--RUN--
+RCV="http://localhost:$V2_RCV_PORT"
+
+# nest <n> <text> - the text n times
+nest() { printf "%$1s" "" | sed "s/ /$2/g"; }
+
+# subFile - POST the subscription in $V2_TEST_DIR/sub.json: its status and error, if any
+subFile() { curl -s -w '%{http_code}\n' -X POST "localhost:$V2_PORT/v2/subscriptions" -H 'Content-Type: application/json' -d @"$V2_TEST_DIR/sub.json"; }
+
+# custom <id> <httpCustom members> - a subscription to the Room id, in $V2_TEST_DIR/sub.json
+custom() { echo '{ "subject": { "entities": [ { "id": "'$1'", "type": "Room" } ] }, "notification": { "httpCustom": { "url": "'$RCV'/'$1'", '"$2"' } } }' > "$V2_TEST_DIR/sub.json"; }
+
+v2Step "01. A macro of 30000 nested parentheses, one of 30000 signs, one of 90 parentheses: null, null and the value"
+custom urn:ngsi-ld:Room:N1 '"json": { "deep": "${'$(nest 30000 '(')'t'$(nest 30000 ')')'}", "signs": "${'$(nest 30000 '-')'t}", "ok": "${'$(nest 90 '(')'t'$(nest 90 ')')'}" }'
+subFile
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:N1", "type": "Room", "t": { "value": 7 } }'
+receiverWait 1; receiverDump
+
+
+v2Step "02. A regular expression of 30000 nested parentheses, one that repeats a repetition: null, null; a plain one works"
+custom urn:ngsi-ld:Room:N2 '"json": { "deep": "${s|replaceRegex('"'$(nest 30000 '(')a$(nest 30000 ')')'"',1)}", "repeat": "${s|replaceRegex('"'((((a{255}){255}){255}){255})'"','"'b'"')}", "ok": "${s|replaceRegex('"'(a{2})+'"','"'b'"')}" }'
+subFile
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:N2", "type": "Room", "s": { "value": "xaaaay" } }'
+receiverWait 1; receiverDump
+
+
+v2Step "03. A jexlExpression of 30000 nested parentheses is not true: the subscription is there, and no notification comes"
+echo '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:Room:N3", "type": "Room" } ], "condition": { "attrs": [], "jexlExpression": "'$(nest 30000 '(')'true'$(nest 30000 ')')'" } }, "notification": { "http": { "url": "'$RCV'/N3" } } }' > "$V2_TEST_DIR/sub.json"
+subFile
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:N3", "type": "Room", "t": { "value": 7 } }'
+v2Line GET types | cut -c1-3
+
+
+v2Step "04. A georel with maxDistance 200 times, in a query and in a subscription"
+GEOREL="near$(nest 200 ';maxDistance:1')"
+curl -s -w '%{http_code}\n' "localhost:$V2_PORT/v2/entities?georel=$GEOREL&geometry=point&coords=1,1"
+echo '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:Room:N4", "type": "Room" } ], "condition": { "expression": { "georel": "'$GEOREL'", "geometry": "point", "coords": "1,1" } } }, "notification": { "http": { "url": "'$RCV'/N4" } } }' > "$V2_TEST_DIR/sub.json"
+subFile
+
+
+# The receiver shows the url decoded: what is after a POST up to the Content-Type came as %0D%0A and %20
+v2Step "05. An attribute with a line break, in a header, the Content-Type, the url and the payload: a header more only in the payload"
+custom urn:ngsi-ld:Room:N5 '"headers": { "X-S": "<${s}>", "Content-Type": "text/${s}" }, "qs": { "q": "${s}" }, "payload": "[${s}]"'
+subFile
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:N5", "type": "Room", "s": { "value": "a\r\nX-Injected: b" } }'
+receiverWait 1; receiverDump
+sed -i 's|/urn:ngsi-ld:Room:N5"|/${s}"|; s|Room:N5"|Room:N6"|' "$V2_TEST_DIR/sub.json"
+subFile
+v2Line POST entities '{ "id": "urn:ngsi-ld:Room:N6", "type": "Room", "s": { "value": "a HTTP/1.1\r\nX-Injected: b" } }'
+receiverWait 1; receiverDump
+
+
+v2Step "06. A header whose name has a line break, a url with one: refused"
+custom urn:ngsi-ld:Room:N7 '"headers": { "X-S\r\nX-Injected": "b" }'
+subFile
+echo '{ "subject": { "entities": [ { "id": "urn:ngsi-ld:Room:N7", "type": "Room" } ] }, "notification": { "http": { "url": "'$RCV'/a\r\nX-Injected: b" } } }' > "$V2_TEST_DIR/sub.json"
+subFile
+
+
+v2Step "07. A Scope with a line break, that would be the Fiware-ServicePath of a notification: refused"
+curl -s -w '%{http_code}\n' "localhost:$V2_PORT/ngsi-ld/v1/entities" -H 'Content-Type: application/json' -d '{ "id": "urn:ngsi-ld:Room:N8", "type": "Room", "scope": "/a\r\nX-Injected: b" }'
+
+
+v2Step "08. The broker still answers"
+v2Line GET types | cut -c1-3
+
+--TEARDOWN--
+brokerStop
+receiverStop
+
+--EXPECT--
+
+01. A macro of 30000 nested parentheses, one of 30000 signs, one of 90 parentheses: null, null and the value
+============================================================================================================
+201
+201
+POST /urn:ngsi-ld:Room:N1
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: custom
+{
+  "deep": null,
+  "ok": 7,
+  "signs": null
+}
+
+02. A regular expression of 30000 nested parentheses, one that repeats a repetition: null, null; a plain one works
+==================================================================================================================
+201
+201
+POST /urn:ngsi-ld:Room:N2
+Content-Type: application/json
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: custom
+{
+  "deep": null,
+  "ok": "xby",
+  "repeat": null
+}
+
+03. A jexlExpression of 30000 nested parentheses is not true: the subscription is there, and no notification comes
+==================================================================================================================
+201
+201
+200
+
+04. A georel with maxDistance 200 times, in a query and in a subscription
+=========================================================================
+[]200
+201
+
+05. An attribute with a line break, in a header, the Content-Type, the url and the payload: a header more only in the payload
+=============================================================================================================================
+201
+201
+POST /urn:ngsi-ld:Room:N5?q=a
+X-Injected: b
+Content-Type: text/a  X-Injected: b
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: custom
+X-S: <a  X-Injected: b>
+[a
+X-Injected: b]
+201
+201
+POST /a HTTP/1.1
+X-Injected: b?q=a HTTP/1.1
+X-Injected: b
+Content-Type: text/a HTTP/1.1  X-Injected: b
+Fiware-ServicePath: /
+Ngsiv2-AttrsFormat: custom
+X-S: <a HTTP/1.1  X-Injected: b>
+[a HTTP/1.1
+X-Injected: b]
+
+06. A header whose name has a line break, a url with one: refused
+=================================================================
+{"error":"BadRequest","description":"'notification.endpoint.x-ngsiv2-httpCustom': headers: a name has a character that the name of an HTTP header cannot have"}400
+{"error":"BadRequest","description":"Not a valid URI: 'http://localhost:19162/a\r\nX-Injected: b'"}400
+
+07. A Scope with a line break, that would be the Fiware-ServicePath of a notification: refused
+==============================================================================================
+{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","title":"Invalid Scope","status":400,"detail":"a character that a Scope level does not allow"}400
+
+08. The broker still answers
+============================
+200

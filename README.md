@@ -259,6 +259,11 @@ transformations, `value|name` or `value|name(arguments)`: `uppercase`, `lowercas
 `arrReverse`, `now`, `toIsoString`, `getTime`. A failure is `null`: a syntax error, an unknown transformation, an
 operation on an undefined identifier (`||`, `&&`, `?:` and `!=` take one: it is falsy, and `!= null` is false).
 
+Limits: 100 expressions, and signs, inside each other; 16 MiB for the evaluation of one expression and for one text; 32 MiB for an
+entity's notification and 256 MiB for all those of a request; a regular expression of 100 nested parentheses and 10000 characters, its
+`{n}` written out. Beyond them a macro is `null`, or undefined (nothing, in a text). A control character that a macro gives is a space in
+a header's value and percent-encoded in the url, and so is a space in the url.
+
 An `ngsi` template's attributes are evaluated in order of their metadata `evalPriority` (1, first, to 100000, the
 default; ties by name). The value of one the entity has not is then an identifier of those after it; one the entity
 has keeps the entity's value in the context, as Orion's documented examples give. `id` and `type` last.
@@ -269,7 +274,7 @@ has keeps the entity's value in the context, as Orion's documented examples give
                                            "headers": { "X-Room": "${name}" },
                                            "json": { "room": "${id}", "t": "${temperature}" } } }
 
-Refused (400): an unknown member, a wrong type, two of `payload` / `json` / `ngsi`, a format that is not NGSIv2's,
+Refused (400): an unknown member, a wrong type, a header whose name is none (RFC 9110 5.6.2), two of `payload` / `json` / `ngsi`, a format that is not NGSIv2's,
 a broker without the plugin.
 
 ### Type patterns
@@ -597,7 +602,7 @@ the pure functions - JEXL, q, geo values, errors - and what no request brings ab
 set up. test/unit/broker.c stands in for the broker there. `make coverage` leaves each source with its counts in
 obj/coverage/<source>.gcov.
 
-Lines run, 2026-12-28:
+Lines run, 2026-12-29:
 
 | Source | Lines | Run |
 |---|---|---|
@@ -609,8 +614,8 @@ Lines run, 2026-12-28:
 | v2EntryPoint.c | 15 | 100.0 % |
 | v2Geo.c | 327 | 100.0 % |
 | v2Headers.c | 102 | 100.0 % |
-| v2Jexl.c | 788 | 99.9 % |
-| v2Notify.c | 613 | 100.0 % |
+| v2Jexl.c | 860 | 99.9 % |
+| v2Notify.c | 657 | 100.0 % |
 | v2OpQuery.c | 117 | 100.0 % |
 | v2Options.c | 33 | 100.0 % |
 | v2OrderBy.c | 56 | 100.0 % |
@@ -620,7 +625,7 @@ Lines run, 2026-12-28:
 | v2Subscriptions.c | 951 | 100.0 % |
 | v2Types.c | 177 | 100.0 % |
 | v2Values.c | 50 | 100.0 % |
-| all | 5186 | 99.98 % |
+| all | 5302 | 99.98 % |
 
 The line left is the `default` of a `switch` in v2Jexl.c over every arithmetic operator there is.
 

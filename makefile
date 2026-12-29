@@ -128,6 +128,7 @@ UNIT_CFLAGS   = -std=gnu11 -Wall -Werror $(INCLUDE) -Itest/unit -MMD -MP -g -O0 
 UNIT_LIB_DIRS = corNgsild corJsonld corRest corHttp corProm corPlugin corJson corTree corAlloc corLog corHash corBase
 UNIT_LIBS     = $(foreach d,$(UNIT_LIB_DIRS),$(COR_LIBS)/$(d)/lib$(d).a)
 UNIT_LDLIBS   = -lssl -lcrypto -lm -lpthread
+UNIT_MOCKS    = $(shell awk -F', *' '/^COR_MOCK/ { print $$2 }' test/unit/mocks.h)
 
 $(UNIT_DIR)/.flags: FORCE
 	@mkdir -p $(UNIT_DIR)
@@ -141,7 +142,7 @@ $(UNIT_DIR)/corUnitTest.o: $(COR_LIBS)/corBase/corUnitTest.c $(UNIT_DIR)/.flags
 	$(CC) $(UNIT_CFLAGS) -D_GNU_SOURCE -c $< -o $@
 
 $(UNIT_DIR)/unitTest: $(UNIT_OBJS) $(UNIT_LIBS)
-	$(CC) $(UNIT_EXTRA) -o $@ $(UNIT_OBJS) -Wl,--start-group $(UNIT_LIBS) -Wl,--end-group $(UNIT_LDLIBS)
+	$(CC) $(UNIT_EXTRA) -o $@ $(UNIT_OBJS) -Wl,--start-group $(UNIT_LIBS) -Wl,--end-group $(UNIT_LDLIBS) $(UNIT_MOCKS:%=-Wl,--wrap=%)
 
 unit: $(UNIT_DIR)/unitTest
 	$(UNIT_DIR)/unitTest $(T)
