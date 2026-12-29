@@ -33,6 +33,7 @@ Orion in [differences-from-orion.md](differences-from-orion.md). A decision mark
 | 2026-12-12 | The metadata `unitCode` is NGSI-LD's `unitCode` when it is a string on an attribute stored as a Property or a ListProperty; on any other attribute, or with a value that is not a string, it is the Sub-Attribute `https://uri.fiware.org/ns/v2#unitCode`. Both read back as the metadata `unitCode`, an update moves it between the two forms, and `mq=attr.unitCode` selects on either. | NGSI-LD gives only a Property and a ListProperty a `unitCode`, a string; NGSIv2 has one on every attribute. |
 | 2026-12-11 | NGSIv2 shows an attribute's default instance only (no `datasetId`); an attribute with none is not shown. | NGSIv2 has no `datasetId`. |
 | 2026-12-10, 2026-12-12 | A name is checked in this order: a URI is a long name, accepted whatever its characters (`urn:ex:temp.in`); else a short name must be a letter, then letters, digits or `_`; else 400 - on NGSIv2 and NGSI-LD writes alike. A short name NGSI-LD cannot hold (a `.`, a `-`, a leading digit) is renamed in the migration (`--rename`, the scan proposes; c3 asks the user). | TS 104 175 § 5.2.2.3 restricts short names to letters, digits and `_`; in q a `.` is a path. |
+| 2026-12-29 (proposed, KZ to confirm) | Attributes named `scope`, `createdAt`, `modifiedAt`, `deletedAt` or `expiresAt`, and metadata named `createdAt`, `modifiedAt` or `deletedAt`, are refused with a 400. | NGSI-LD has these names for itself. They were dropped in silence, the write answered as done. |
 
 ## Writes
 
