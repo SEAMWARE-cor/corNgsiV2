@@ -345,7 +345,7 @@ static char* georelFromV2(const char* georel)
     return NULL;
   }
 
-  char* out = corAlloc(corRest.kallocP, strlen(georel) + 16);
+  char* out = corAlloc(corRest.kallocP, 2 * strlen(georel) + 16);   // each ':' becomes "=="
   int   ix  = strlen(ldRel);
 
   memcpy(out, ldRel, ix);

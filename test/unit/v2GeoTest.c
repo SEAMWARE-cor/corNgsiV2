@@ -129,3 +129,27 @@ COR_TEST(fromGeoJson)
 
   COR_CHECK(v2GeoValueFromLd("geo:point", NULL, corRest.kallocP) == NULL);
 }
+
+
+//
+// A georel of many modifiers, each longer in NGSI-LD: its text has room for them all
+//
+COR_TEST(aGeorelOfManyModifiers)
+{
+  static const char one[]    = ";maxDistance:1";
+  int               n        = 200000;
+  char*             georel   = (char*) malloc(4 + n * (sizeof(one) - 1) + 1);
+  const char*       ldGeorel = NULL;
+  const char*       ldGeometry;
+  char*             ldCoordinates;
+
+  memcpy(georel, "near", 4);
+  for (int ix = 0; ix < n; ix++)
+    memcpy(&georel[4 + ix * (sizeof(one) - 1)], one, sizeof(one));
+
+  brokerRequest(NULL);
+  COR_CHECK(v2GeoToLd(georel, "point", "1,2", &ldGeorel, &ldGeometry, &ldCoordinates) == true);
+  COR_CHECK_INT(strlen(ldGeorel), 4 + n * sizeof(one));
+  COR_CHECK_STR(&ldGeorel[strlen(ldGeorel) - 15], ";maxDistance==1");
+  free(georel);
+}
