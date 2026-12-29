@@ -8,6 +8,8 @@
 //
 #include <stdbool.h>                                    // bool
 #include <stddef.h>                                     // NULL
+#include <stdio.h>                                      // snprintf
+#include <stdlib.h>                                     // strtod
 #include <string.h>                                     // strcmp, strlen, memcpy, strncmp
 #include <strings.h>                                    // strcasecmp, strncasecmp
 
@@ -375,7 +377,7 @@ static bool dateStarts(const char* s, const char* end)
 // atomTranslate - one NGSIv2 value (s up to end) as an NGSI-LD one
 //
 // 'text'          a string: "text"
-// a number        a number
+// a number        a number, as JSON writes it: ".5" is 0.5, "+1.5" is 1.5 (NGSI-LD's q has JSON's numbers only)
 // true, false     a boolean
 // a date          YYYY-MM-DD[Thh:mm:ss...] compared with a time (time: a builtin attribute or metadata, observedAt):
 //                 a date, unquoted as NGSI-LD's q takes it; with anything else a string, as NGSIv2's value is
@@ -387,6 +389,7 @@ static bool atomTranslate(Out* outP, const char* s, const char* end, bool time, 
     return qError(param, "empty value", s);
 
   double number;
+  bool   json = true;
 
   if (*s == '\'')
   {
@@ -395,9 +398,23 @@ static bool atomTranslate(Out* outP, const char* s, const char* end, bool time, 
     ++s;
     --end;
   }
-  else if (v2NumberParse(s, end - s, &number, NULL) == true)
+  else if (v2NumberParse(s, end - s, &number, &json) == true)
   {
-    outMem(outP, s, end - s);
+    if (json == true)
+      outMem(outP, s, end - s);
+    else
+    {
+      char text[32];
+      int  len = 0;
+
+      for (int digits = 15; digits <= 17; digits++)        // the shortest text that is the same number
+      {
+        len = snprintf(text, sizeof(text), "%.*g", digits, number);
+        if (strtod(text, NULL) == number)
+          break;
+      }
+      outMem(outP, text, len);
+    }
     return true;
   }
   else if (((end - s == 4) && (strncmp(s, "true", 4) == 0)) || ((end - s == 5) && (strncmp(s, "false", 5) == 0)))
