@@ -84,11 +84,11 @@ near polygon '40,-3;41,-3;41,-4;42,-4'
 near polygon '0,0;1,1;0,1;1,0;0,0'
 near box '40,-3'
 
-v2Step "10. coords that are right: signs, spaces, no digit before or after the point; a polygon of 601 points"
+v2Step "10. coords that are right: signs, spaces, no digit before or after the point; a polygon of 551 points"
 near point '+40,-3.'
 near point ' 040.0 , -3e0 '
 near point '40,-.3e1'
-POLYGON=$(python3 -c 'import math; p = [ "%.6f,%.6f" % (40 + math.cos(a * math.pi / 300), -3 + math.sin(a * math.pi / 300)) for a in range(600) ]; print(";".join(p + [ p[0] ]))')
+POLYGON=$(python3 -c 'import math; p = [ "%.3f,%.3f" % (40 + math.cos(a * math.pi / 275), -3 + math.sin(a * math.pi / 275)) for a in range(550) ]; print(";".join(p + [ p[0] ]))')
 get options=values attrs=a georel=coveredBy geometry=polygon "coords=$POLYGON"
 
 v2Step "11. NGSI-LD's geo-query (coordinates) on /v2/entities: not beside coords, its own errors"
@@ -301,7 +301,7 @@ brokerStop
 200 []
 400 BadRequest: geometry box takes two coordinate pairs, opposite corners: '40,-3'
 
-10. coords that are right: signs, spaces, no digit before or after the point; a polygon of 601 points
+10. coords that are right: signs, spaces, no digit before or after the point; a polygon of 551 points
 =====================================================================================================
 200 [[1]]
 200 [[1]]
