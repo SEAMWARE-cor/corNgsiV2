@@ -28,6 +28,8 @@
 
 #include "v2Jexl.h"                                      // v2JexlEval
 
+#include "broker.h"                                      // brokerRequest, brokerTree
+
 
 
 // -----------------------------------------------------------------------------
@@ -294,4 +296,89 @@ COR_TEST(aDateThatIsNone)
 {
   CASES({ "'2025-13-01'|getTime", "null" }, { "'2025-02-30'|getTime", "null" }, { "'2025-00-10'|getTime", "null" }, { "'2025-01-01T25:00:00Z'|getTime", "null" }, { "'2025-01-01T00:61:00Z'|getTime", "null" },
         { "'2024-02-29'|getTime", "1709164800" }, { "'2025-02-29'|getTime", "null" });
+}
+
+
+//
+// An expression nested deeper than any stack: refused, not followed
+//
+COR_TEST(nestedWithoutEnd)
+{
+  static const char* startV[] = { "(", "[", "!", "-", "a[", "{a:", "1?", "1^", "s|len(" };
+  int                repeat   = 200000;
+
+  for (int ix = 0; ix < (int) (sizeof(startV) / sizeof(startV[0])); ix++)
+  {
+    int   len  = strlen(startV[ix]);
+    char* expr = (char*) malloc(repeat * len + 1);
+
+    for (int jx = 0; jx < repeat; jx++)
+      memcpy(&expr[jx * len], startV[ix], len);
+    expr[repeat * len] = 0;
+
+    COR_CHECK_STR(evalN(expr, repeat * len), "null");
+    free(expr);
+  }
+
+  CASES({ "((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))", "1" }, { "no?1:no?2:no?3:no?4:no?5:no?6:no?7:no?8:no?9:10", "10" });
+}
+
+
+//
+// Regular expressions that the C library would compile with more stack or memory than there is: refused; a value, a pattern and a
+// replacement that make a text over 16 MiB too
+//
+COR_TEST(regularExpressionsThatGrow)
+{
+  char expr[1000];
+  char open[102];
+  char close[102];
+
+  for (int levels = 100; levels <= 101; levels++)
+  {
+    memset(open, '(', levels);
+    memset(close, ')', levels);
+    open[levels] = close[levels] = 0;
+    sprintf(expr, "'xay'|replaceRegex('%sa%s','b')", open, close);
+    COR_CHECK_STR(evalN(expr, strlen(expr)), (levels == 100) ? "\"xby\"" : "null");
+  }
+
+  CASES({ "'aab'|replaceRegex('(a{255}){255}','b')", "null" }, { "'aab'|replaceRegex('a{255}{255}','b')", "null" }, { "'aab'|replaceRegex('((a{1,99}){1,99}){9}','b')", "null" },
+        { "'aab'|replaceRegex('a{1,200}','c')", "\"cb\"" }, { "'aab'|replaceRegex('[(((]|a{2}','c')", "\"cb\"" }, { "'a]b'|replaceRegex('[]({]','c')", "\"acb\"" });
+}
+
+
+COR_TEST(textsThatGrow)
+{
+  int   size = 100000;
+  char* expr = (char*) malloc(4 * size);
+  int   len;
+
+  for (int regex = 0; regex < 2; regex++)                                 // 'aaa...'|replaceStr('a','aaaa...'): 100000 x 1000
+  {
+    memset(expr, 'a', size + 1);
+    expr[0] = '\'';
+    len     = size + 1;
+    len    += sprintf(&expr[len], "'|%s('a','", (regex == 1) ? "replaceRegex" : "replaceStr");
+    memset(&expr[len], 'a', 1000);
+    len    += 1000;
+    len    += sprintf(&expr[len], "')");
+    COR_CHECK_STR(evalN(expr, len), "null");
+  }
+  free(expr);
+}
+
+
+COR_TEST(valuesThatNest)
+{
+  char value[402];
+
+  brokerRequest(NULL);
+  memset(value, '[', 99);
+  memset(&value[99], ']', 99);
+  value[198] = 0;
+
+  CorNode* treeP = brokerTree(value);
+  COR_CHECK(v2DeeperThan(treeP, 98) == true);
+  COR_CHECK(v2DeeperThan(treeP, 99) == false);
 }
