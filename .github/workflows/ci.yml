@@ -14,6 +14,8 @@ name: CI
 
 on:
   pull_request:
+  schedule:
+    - cron: '36 4 * * 0'              # once a week, with the coverage
   workflow_dispatch:
 
 jobs:
@@ -108,6 +110,7 @@ jobs:
         run: make test CORTEST=../corLibs/bin/corTest
 
       - name: Coverage - the unit and the functional tests together, per source file
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         working-directory: stack/corNgsiV2
         env:
           CORJSON: ${{ github.workspace }}/stack/corJson/bin/corJson
